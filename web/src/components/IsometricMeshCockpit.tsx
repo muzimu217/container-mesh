@@ -899,8 +899,6 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     > = {};
 
     zones.forEach((zone) => {
-      const isAnchorZone = zone.zone_id === 'zone_anchor_hub';
-
       const gGroup = new THREE.Group();
       const surfacePos = latLngToVector3(zone.geo_lat, zone.geo_lng, GLOBE_RADIUS + 0.012);
       const normal = surfacePos.clone().normalize();
@@ -908,10 +906,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       gGroup.quaternion.setFromUnitVectors(_upVec, normal);
 
       // Compact regional calibration ring on the globe surface
-      const zoneRadius = isAnchorZone ? 0.44 : 0.64;
+      const zoneRadius = 0.64;
       const ringGeo = new THREE.RingGeometry(zoneRadius * 0.84, zoneRadius, 64);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: isAnchorZone ? 0x0284c7 : 0x64748b,
+        color: 0x64748b,
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.45,
@@ -925,7 +923,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       // Outer concentric pulsing halo for Smart Regional Cluster Ring mode
       const clusterHaloGeo = new THREE.RingGeometry(zoneRadius * 1.15, zoneRadius * 1.32, 64);
       const clusterHaloMat = new THREE.MeshBasicMaterial({
-        color: isAnchorZone ? 0x38bdf8 : 0x10b981,
+        color: 0x10b981,
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.0,
@@ -948,7 +946,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       const domeMesh = new THREE.Mesh(domeGeo, matGlassEnclosure.clone());
       domeMesh.position.y = 0.14;
       domeMesh.renderOrder = 3;
-      domeMesh.visible = !isAnchorZone;
+      domeMesh.visible = true;
       gGroup.add(domeMesh);
 
       gGroup.userData = { entityType: 'zone', zoneId: zone.zone_id };
@@ -957,8 +955,8 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       // Isometric Lab Zone Platform
       const lGroup = new THREE.Group();
       lGroup.position.set(zone.position_3d[0], zone.position_3d[1], zone.position_3d[2]);
-      const slabW = isAnchorZone ? 3.8 : 4.4;
-      const slabD = isAnchorZone ? 3.0 : 3.4;
+      const slabW = 4.4;
+      const slabD = 3.4;
 
       const baseGeo = new THREE.BoxGeometry(slabW, 0.22, slabD);
       const baseMesh = new THREE.Mesh(baseGeo, matMatteWhite);
@@ -976,14 +974,14 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       const canopyMesh = new THREE.Mesh(canopyGeo, matGlassEnclosure.clone());
       canopyMesh.position.y = 0.96;
       canopyMesh.renderOrder = 3;
-      canopyMesh.visible = !isAnchorZone;
+      canopyMesh.visible = true;
       lGroup.add(canopyMesh);
 
       const edgesGeo = new THREE.EdgesGeometry(canopyGeo);
       const edgesMat = new THREE.LineBasicMaterial({
-        color: isAnchorZone ? 0x0284c7 : 0x94a3b8,
+        color: 0x94a3b8,
         transparent: true,
-        opacity: isAnchorZone ? 0.35 : 0.55,
+        opacity: 0.55,
       });
       const borderFrame = new THREE.LineSegments(edgesGeo, edgesMat);
       borderFrame.position.copy(canopyMesh.position);
@@ -1722,7 +1720,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
               ringMat.color.setHex(0xd97706);
               ringMat.opacity = 0.65;
             } else {
-              ringMat.color.setHex(zone.zone_id === 'zone_anchor_hub' ? 0x0284c7 : 0x64748b);
+              ringMat.color.setHex(0x64748b);
               ringMat.opacity = 0.42;
             }
           }

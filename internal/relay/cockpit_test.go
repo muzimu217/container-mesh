@@ -687,6 +687,23 @@ func TestCockpitDemoResidueIsOnlyTheKnownOne(t *testing.T) {
 				r.token, hits, r.count)
 		}
 	}
+
+	// ★ THE TABLE IS EMPTY, SO THE ABSENCE OF EVERY FORMER RESIDUE IS
+	// PINNED TOO. cockpitDemoResidues was emptied on 2026-11-28 when the
+	// last entry (the prototype's anchor zone id) was taken out of the
+	// frontend and the artifact was rebuilt. A table that only shrank
+	// would let the id come back silently; this pins that it cannot.
+	for _, token := range []string{"zone_anchor_hub"} {
+		hits := 0
+		for _, f := range files {
+			hits += bytes.Count(f.data, []byte(token))
+		}
+		if hits != 0 {
+			t.Errorf("the former residue %q appears %d time(s) in the artifact, want 0: "+
+				"it was taken out on 2026-11-28 and must not come back without a new entry "+
+				"in cockpitDemoResidues", token, hits)
+		}
+	}
 }
 
 // TestCockpitLivePathNamesNoUnknownIdentity is the completeness guard for
@@ -816,21 +833,28 @@ func TestCockpitDemoCriterionMissesOnlyKnownIdentities(t *testing.T) {
 // Fixing it means editing web/src/components/IsometricMeshCockpit.tsx and
 // rebuilding the artifact, which is the frontend's line, not this one's.
 func TestCockpitPrototypeZoneResidueIsInert(t *testing.T) {
+	// ★ 2026-11-28: the residue was TAKEN OUT. The dead comparisons in
+	// web/src/components/IsometricMeshCockpit.tsx (a zone id that never
+	// matched the product's own) are gone, and the artifact was rebuilt —
+	// so the prototype's id no longer appears anywhere. This test now
+	// pins the ABSENCE: if the id ever comes back (a revert, a stale
+	// copy of the design source), this goes red.
 	const residue = "zone_anchor_hub"
 
 	files := cockpitArtifactFiles(t)
-	present := false
+	if len(files) == 0 {
+		t.Fatal("no file of the embedded cockpit was found to scan; the cockpit build is missing")
+	}
 	for _, f := range files {
 		if bytes.Contains(f.data, []byte(residue)) {
-			present = true
+			t.Errorf("the prototype's zone id %q is back in %s; take it out of the frontend "+
+				"and rebuild, or record it in cockpitDemoResidues with a region and an exact count",
+				residue, f.name)
 		}
 	}
-	if !present {
-		t.Errorf("the prototype's zone id %q is gone from the artifact; "+
-			"update this test and cockpitDemoResidues — the residue it pins no longer exists", residue)
-	}
 
-	// The residue is inert only if the anchor never emits that zone id.
+	// The behavioural half is unchanged: the anchor never emits that zone
+	// id, whatever the artifact says.
 	acc, err := identity.GenerateAccount()
 	if err != nil {
 		t.Fatal(err)
@@ -1117,10 +1141,8 @@ var cockpitDemoExemptions = []cockpitDemoExemption{
 	{"gpu-trainer-02", "design-specification page, printed as a placeholder next to the disclaimer", map[string]int{cockpitScopeSpec: 2}},
 	{"ci-runner-ephemeral", "design-specification page, printed as a placeholder next to the disclaimer", map[string]int{cockpitScopeSpec: 2}},
 	{"home-nas-vault", "design-specification page, printed as a placeholder next to the disclaimer", map[string]int{cockpitScopeSpec: 2}},
-	{"prod-container-mesh", "the network the panel claims to be connected to; also printed by the multi-mesh modal, which is the LIVE path", map[string]int{cockpitScopeSpec: 1, cockpitScopeMultiMesh: 1}},
-	{"acct_9f82c104", "the account the panel claims to belong to; also printed by the multi-mesh modal, which is the LIVE path", map[string]int{cockpitScopeSpec: 1, cockpitScopeMultiMesh: 1}},
-	{"ai-agent-sandbox-net", "a network the panel promises for the future; printed by the multi-mesh modal", map[string]int{cockpitScopeMultiMesh: 1}},
-	{"home-private-cloud", "a network the panel promises for the future; printed by the multi-mesh modal", map[string]int{cockpitScopeMultiMesh: 1}},
+	{"prod-container-mesh", "the design-specification page's example of what the panel's connection line looks like; the multi-mesh modal used to print it as the LIVE network and was cleaned (2026-11-28)", map[string]int{cockpitScopeSpec: 1}},
+	{"acct_9f82c104", "the design-specification page's example account id; the multi-mesh modal used to print it as the LIVE account and was cleaned (2026-11-28)", map[string]int{cockpitScopeSpec: 1}},
 	{"corp-dev-mesh", "a network the panel promises for the future; printed by the design-specification page", map[string]int{cockpitScopeSpec: 1}},
 	{"home-lab-mesh", "a network the panel promises for the future; printed by the design-specification page", map[string]int{cockpitScopeSpec: 1}},
 }
@@ -1128,24 +1150,18 @@ var cockpitDemoExemptions = []cockpitDemoExemption{
 // cockpitDemoResidues are the demo identities that are still in the
 // artifact and that NO region excuse covers.
 //
-// `zone_anchor_hub` is the PROTOTYPE's anchor zone id. The shipped 3D
-// scene compares a zone id against it in two places, to paint the anchor
-// zone differently — but the product's own zone id is `zone_self_hosted`
-// (cockpit_model.go), so those comparisons can never match.
+// ★ The table is EMPTY as of 2026-11-28: the last entry (`zone_anchor_hub`,
+// the PROTOTYPE's anchor zone id, compared in two dead branches of the 3D
+// scene's live code path) was taken OUT of web/src/components/
+// IsometricMeshCockpit.tsx and the artifact was rebuilt. The product's own
+// zone id is `zone_self_hosted` (cockpit_model.go); the prototype's id no
+// longer appears anywhere. TestCockpitPrototypeZoneResidueIsInert pins the
+// ABSENCE — if the id ever comes back, that test goes red.
 //
-// That makes it a leftover, not a fake device: it cannot make the scene
-// paint a zone that does not exist. But it IS prototype data in the
-// product, and an external `strings` scan of the binary hits it — so it
-// is written down here instead of being quietly accepted.
-//
-// Removing it means editing web/src/components/IsometricMeshCockpit.tsx
-// and rebuilding the artifact, which is the frontend's line, not this
-// one's. TestCockpitPrototypeZoneResidueIsInert pins that it is inert in
-// the meantime.
-var cockpitDemoResidues = []cockpitDemoResidue{
-	{"zone_anchor_hub", "the PROTOTYPE's anchor zone id, still compared in the 3D scene's live code path; " +
-		"inert (the product's own zone id is zone_self_hosted and never matches it), but strings hits it", 2},
-}
+// An empty table is the goal state: nothing in the shipped artifact needs
+// an excuse. New demo identities must go into cockpitDemoExemptions (with
+// a region and an exact count) or be deleted from the frontend.
+var cockpitDemoResidues = []cockpitDemoResidue{}
 
 // The regions of the artifact. Each is delimited by two markers that
 // occur exactly once in the shipped bundle, and each carries the sentence

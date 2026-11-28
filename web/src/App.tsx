@@ -826,13 +826,13 @@ export default function App() {
               </p>
               <div className="p-3 bg-slate-50 border border-slate-200 rounded font-mono space-y-1.5">
                 <div className="text-slate-900 font-semibold">
-                  ● 当前激活网络: prod-container-mesh (acct_9f82c104 · Roster v{meshData.roster_version})
+                  ● 当前激活网络: 本机自组网 (Roster v{meshData.roster_version} · {meshData.members.length} 台设备)
                 </div>
                 <div className="text-slate-400">
-                  ○ [未来预留槽位] ai-agent-sandbox-net (支持同一客户端同时挂载多张私有网)
+                  ○ [未来预留槽位] 多网挂载（同一客户端同时挂载多张私有网）
                 </div>
                 <div className="text-slate-400">
-                  ○ [未来预留槽位] home-private-cloud (支持统一凭证一键加入与吊销管理)
+                  ○ [未来预留槽位] 统一凭证一键加入与吊销管理
                 </div>
               </div>
             </div>
