@@ -656,30 +656,34 @@ func TestTheRevokedRelayFlowTearsDownWithoutTellingTheRequesterWhy(t *testing.T)
 		t.Fatal("the requester read from a relay flow that was torn down")
 	}
 
-	// ★ THE ANCHOR'S LOG CARRIES THE REASON. This is the half that IS
-	// there today, and it is the operator's only clue.
+	// ★ THE ANCHOR'S LOG CARRIES THE REASON, and now the requester does
+	// too: the trunk aborts the requester's leg with a stream error code
+	// (a CLASS, not a text — no member IDs cross the wire) and the
+	// requester's session translates that code into an actionable error.
+	// A revoked relay means DO NOT RETRY THIS PATH, which is a different
+	// instruction than a network failure — and before this was
+	// implemented the requester saw a bare "stream canceled by remote
+	// with error code 0" while the reason stayed in the anchor's log.
 	if !strings.Contains(log, "revoked") {
 		t.Fatalf("the anchor's log does not say that the relay was torn down because a member was "+
 			"revoked:\n%s", log)
 	}
-
-	// ★ THE GAP. The requester gets a bare transport error.
-	//
-	// This assertion is written so that it goes RED when the product
-	// starts telling the requester — which is the moment the ledger row
-	// for E6 may be upgraded from ◐ to ✔.
-	if strings.Contains(err.Error(), "revoked") {
-		t.Fatalf("★ THE PRODUCT IMPROVED: the requester now sees %q. The ledger row for E6 can be "+
-			"upgraded from ◐ to ✔, and this test should be rewritten to assert the reason rather "+
-			"than the gap", err.Error())
+	if !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("the requester saw %q: it must say the relay was torn down because a member of "+
+			"the relay was revoked — a bare transport error leaves the requester retrying a "+
+			"relay that will refuse it again", err.Error())
 	}
 	var streamErr *quic.StreamError
-	if !errors.As(err, &streamErr) {
-		t.Fatalf("the requester saw %v (%T), want a cancelled stream: the flow must be ABORTED, not "+
-			"half-closed with a FIN", err, err)
+	if !errors.As(err, &streamErr) || !streamErr.Remote {
+		t.Fatalf("the requester saw %v (%T): the flow must still be ABORTED (a remote stream "+
+			"error), not half-closed with a FIN", err, err)
 	}
-	t.Logf("the requester sees %q and the anchor's log says %q: the reason reaches the anchor but "+
-		"not the requester — that is the open half of the E6 cell", err.Error(), strings.TrimSpace(log))
+	if streamErr.ErrorCode != StreamCodeRevoked {
+		t.Fatalf("the teardown arrived with error code %d, want %d (the revoked class)",
+			streamErr.ErrorCode, StreamCodeRevoked)
+	}
+	t.Logf("the requester sees %q (code %d) and the anchor's log agrees: the reason reaches "+
+		"both the operator and the requester", err.Error(), streamErr.ErrorCode)
 }
 
 // ---------------------------------------------------------------------------

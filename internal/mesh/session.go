@@ -96,6 +96,44 @@ func abortSession(s Session) error {
 	return s.Close()
 }
 
+// streamCodeAborter is the OPTIONAL way to end a session on both sides
+// while telling the peer WHY, as a stream error code.
+//
+// A plain Abort resets the stream with code 0: the peer learns the flow
+// died, but not which class of death it was, so it cannot tell "the
+// trunk is shutting down" from "a member of this relay was revoked".
+// A transport that can carry a code implements this — the code is a
+// CLASS fixed by this package, so no member IDs and no business text
+// ride the wire.
+type streamCodeAborter interface {
+	// AbortWithCode ends the session on both sides; the peer's reads
+	// surface a stream error carrying that code.
+	AbortWithCode(code quic.StreamErrorCode) error
+}
+
+// Stream error codes this package aborts a relay leg with. They are the
+// CLASS of the teardown, not its text: the peer translates the code into
+// an actionable message locally, and nothing else crosses the wire.
+const (
+	// StreamCodeRevoked: the trunk tore the relay down because a member
+	// of the relay was revoked. The requester should re-establish over a
+	// different path (or wait for a new credential), not retry this one.
+	StreamCodeRevoked quic.StreamErrorCode = 1
+)
+
+// abortSessionWithCode ends a session, aborting it with a stream error
+// code when the transport can carry one, and falling back to a plain
+// abort (then to a half close) when it cannot.
+func abortSessionWithCode(s Session, code quic.StreamErrorCode) error {
+	if s == nil {
+		return nil
+	}
+	if a, ok := s.(streamCodeAborter); ok {
+		return a.AbortWithCode(code)
+	}
+	return abortSession(s)
+}
+
 // quicSession adapts a *quic.Stream to Session.
 //
 // The adapter is thin today (quic.Stream already has the right method
@@ -126,6 +164,18 @@ func (s quicSession) Close() error { return s.st.Close() }
 func (s quicSession) Abort() error {
 	s.st.CancelRead(0)
 	s.st.CancelWrite(0)
+	return nil
+}
+
+// AbortWithCode is Abort with a reason the peer can read: the reset that
+// reaches the other end carries this code, and the peer's pending reads
+// surface it as a stream error. The codes are the CLASSES this package
+// defines (see StreamCodeRevoked) — a class is something the peer can
+// translate into an actionable message; member IDs and business text are
+// not.
+func (s quicSession) AbortWithCode(code quic.StreamErrorCode) error {
+	s.st.CancelRead(code)
+	s.st.CancelWrite(code)
 	return nil
 }
 

@@ -1582,12 +1582,33 @@ func (t *RelayTrunk) tearDownFlow(id uint64, reason string, forced bool) {
 	}
 	flow.finish()
 	if forced {
-		_ = abortSession(flow.req)
+		// ★ THE REQUESTER LEARN WHY. The target leg gets a plain abort:
+		// the target did nothing wrong and does not need a class. The
+		// requester's leg carries a CODE when the teardown class has an
+		// actionable meaning for them — a revocation means "do not retry
+		// this relay, your session was torn down because a member of it
+		// was revoked". The code is a CLASS fixed by this package; no
+		// member IDs and no business text cross the wire (that is the
+		// same rule the log line above follows).
+		_ = abortSessionWithCode(flow.req, forcedAbortCode(reason))
 		_ = abortSession(flow.tgt)
 		return
 	}
 	_ = flow.req.Close()
 	_ = flow.tgt.Close()
+}
+
+// forcedAbortCode maps a teardown's FIXED reason string to the stream
+// error code the requester's leg is aborted with. Reasons are strings
+// this package chose (see the callers of closeFlowForced), so the
+// mapping is total over them: an unknown reason aborts with code 0 —
+// the plain "the flow died" the peer already handled before this
+// mechanism existed.
+func forcedAbortCode(reason string) quic.StreamErrorCode {
+	if reason == "a member of this relay was revoked" {
+		return StreamCodeRevoked
+	}
+	return 0
 }
 
 // FlowCount reports how many relays this trunk is carrying.
@@ -2461,6 +2482,20 @@ func (r *relaySession) Read(p []byte) (int, error) {
 		rec, err := r.rec.nextRecord()
 		if err != nil {
 			r.eof = true
+			// ★ A REMOTE RESET WITH A CLASS CODE IS THE TRUNK'S ANSWER to
+			// "why did my relay die". Without this translation the requester
+			// saw a bare transport error ("stream 0 canceled by remote with
+			// error code 0") while the reason stayed in the anchor's log —
+			// the operator had a clue and the requester did not. The code is
+			// translated into an error the caller can act on: a revoked
+			// relay means do-not-retry-this-path, which is a different
+			// instruction than a network failure.
+			var se *quic.StreamError
+			if errors.As(err, &se) && se.Remote && se.ErrorCode == StreamCodeRevoked {
+				return 0, fmt.Errorf("mesh: relay: this relay was torn down because a member of the relay "+
+					"was revoked: re-establish over a different path (a plain retry on this relay "+
+					"will be refused): %w", err)
+			}
 			return 0, err
 		}
 		switch rec.Type {
