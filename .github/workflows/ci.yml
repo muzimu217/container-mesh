@@ -104,6 +104,66 @@ jobs:
             exit 1
           fi
 
+      - name: 协调 Hub 的安装脚本必须能在远端自洽地跑
+        # ★ The hub was MISSING from the host for four days (Round 129):
+        # its systemd unit did not exist and nothing listened on 8787.
+        # The fix was to re-run the repo's own installer — and the
+        # installer turned out to be broken: its remote block is a
+        # heredoc, so the body runs in the REMOTE shell, where the
+        # function it calls does not exist. The first call failed and,
+        # with `set -e`, the install stopped after creating the user.
+        #
+        # A script whose stated purpose is "a reinstall should be a
+        # command, not an investigation" failed on its first step and
+        # named a shell function rather than the missing thing.
+        #
+        # So the check is in CI: the remote block must not call anything
+        # that only the outer script defines.
+        run: bash deploy/hub/selfcontained_test.sh
+
+      - name: 部署脚本的回归必须过
+        # ★ The installers are the ONE thing that talks to a machine
+        # that is not this one, and everything that crosses that
+        # boundary is a place where a LOCAL convention quietly means
+        # something ELSE on the other side — while the local script
+        # exits 0.
+        #
+        # Round 129 found thirteen such defects, in four shapes:
+        #
+        #   * a remote block calling a function that only exists
+        #     locally (the heredoc body runs in the REMOTE shell);
+        #   * "VAR=value" passed as a positional ARGUMENT instead of an
+        #     environment variable, so the payload never saw it;
+        #   * an unquoted heredoc, so the LOCAL shell expanded the
+        #     body before the remote machine saw it;
+        #   * a read-back that could not fail (`|| true`, a missing
+        #     restart, a `rm -rf`), so a broken rebuild reported
+        #     success.
+        #
+        # Each of those now has a test that goes red when the defect
+        # comes back, and each of those tests was proved able to fail.
+        run: go test ./deploy/... -count=1
+
+      - name: 锚点重建的幂等性必须过
+        # ★ The anchor payload's OWN regression was never in CI.
+        #
+        # It is the one check that proves the property the whole
+        # installer exists for: running it a second time changes
+        # NOTHING on the host — the account key, the device identity,
+        # the roster, the panel token and the binary are all byte-
+        # identical afterwards.
+        #
+        # That property is easy to lose and expensive to lose: one
+        # extra `cmesh init --force` and the network's account key is
+        # a NEW one, every member's certificate is worthless, and
+        # nobody notices until the joins start failing.
+        #
+        # It runs in a disposable prefix: no network, nothing outside
+        # $TMP. It DOES need root — the payload refuses to run as
+        # anyone else — so it runs under sudo, which the runner has
+        # without a password.
+        run: sudo bash deploy/anchor/host_test.sh
+
       - name: 发布资产的版本号必须是真版本，不是 dev
         # The published binaries are what users install, so a "dev" version
         # string reaches every user who follows the README. This step

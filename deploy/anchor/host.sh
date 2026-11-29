@@ -55,6 +55,12 @@
 #   CMESH_BIN_PATH               default /usr/local/bin/cmesh
 #   CMESH_UNIT_DIR               default /etc/systemd/system
 #   CMESH_UNIT_PATH              default <unit dir>/cmesh-serve-discovery.service
+#   CMESH_UNIT_NAME              default cmesh-serve-discovery.service
+#                                (systemctl takes a NAME, not a path)
+#   CMESH_SKIP_SYSTEMD=1          do not touch systemd at all: write the
+#                                files, but do not enable, start or restart
+#                                anything. ★ A PREFIX DOES NOT DO THIS FOR
+#                                YOU — see the systemd step below.
 #   CMESH_DISCOVERY_ENV          default <etc dir>/discovery.env
 #   CMESH_PANEL_TOKEN_FILE       default <etc dir>/panel-token
 #   CMESH_DISCOVERY_ENV_SOURCE   a local file to install as the env file
@@ -142,7 +148,7 @@ else
 	UNIT_DIR="${CMESH_UNIT_DIR:-/etc/systemd/system}"
 fi
 
-UNIT_NAME="cmesh-serve-discovery.service"
+UNIT_NAME="${CMESH_UNIT_NAME:-cmesh-serve-discovery.service}"
 UNIT_PATH="${CMESH_UNIT_PATH:-$UNIT_DIR/$UNIT_NAME}"
 ENV_PATH="${CMESH_DISCOVERY_ENV:-$ETC_DIR/discovery.env}"
 TOKEN_PATH="${CMESH_PANEL_TOKEN_FILE:-$ETC_DIR/panel-token}"
@@ -150,6 +156,29 @@ UNIT_SRC="${CMESH_UNIT_SRC:-$HERE/systemd/$UNIT_NAME}"
 BIN_SRC="${CMESH_BIN_SRC:-}"
 ENV_SRC="${CMESH_DISCOVERY_ENV_SOURCE:-}"
 SKIP_IDENTITY="${CMESH_SKIP_IDENTITY:-0}"
+# ★ A PREFIXED RUN IS AN OFFLINE RUN, AND IT MUST NOT REACH THE HOST'S
+# SYSTEMD. See the systemd step below for what that cost.
+#
+# ★ IT IS NOT THE PREFIX THAT DECIDES — IT IS THE CALLER.
+#
+# The prefix redirects every FILE this payload writes, but `systemctl`
+# takes a UNIT NAME. A prefixed run on a real host therefore reaches the
+# host's live unit — measured on the authorized host: the offline
+# regression restarted the PRODUCTION anchor.
+#
+# So the flag exists and it is EXPLICIT. The prefix does not set it,
+# because two callers need different things:
+#
+#   * the offline regression (deploy/anchor/host_test.sh) sets it: it
+#     wants no systemd at all, and it proves that with a stub
+#     systemctl that records every call;
+#   * the container scenario (deploy/anchor/host_systemd_test.go) does
+#     NOT set it: its whole subject IS the systemd behaviour, and it
+#     runs where the "systemd" is a stub that records the calls.
+#
+# ★ A DEFAULT THAT GUESSES IS A DEFAULT THAT CAN BE WRONG IN BOTH
+# DIRECTIONS. The caller knows which of the two it is.
+SKIP_SYSTEMD="${CMESH_SKIP_SYSTEMD:-0}"
 
 STATE_DIR="$(guard_path "$STATE_DIR" "the state directory")"
 ETC_DIR="$(guard_path "$ETC_DIR" "the configuration directory")"
@@ -160,6 +189,7 @@ TOKEN_PATH="$(guard_path "$TOKEN_PATH" "the panel token file")"
 
 IDENTITY_CREATED=0
 UNIT_CHANGED=0
+BINARY_CHANGED=0
 
 # ---------------------------------------------------------------------------
 # ★ THE ENVIRONMENT FILE IS READ, NOT SOURCED.
@@ -433,6 +463,7 @@ else
 		say "the previous binary was kept at $backup"
 	fi
 	mv "$BIN_PATH.new" "$BIN_PATH"
+	BINARY_CHANGED=1
 	say "installed $BIN_PATH"
 fi
 
@@ -545,6 +576,7 @@ fi
 #    host, and corrected when the script itself just regenerated it.
 # ---------------------------------------------------------------------------
 ACCOUNT_PUB=""
+ACCOUNT_PUB_HEX=""
 if [ -f "$STATE_DIR/account.json" ]; then
 	if [ -n "${CMESH_PASSPHRASE:-}" ] || [ -n "$(env_get "$ENV_PATH" CMESH_PASSPHRASE)" ]; then
 		if [ -z "${CMESH_PASSPHRASE:-}" ]; then
@@ -552,14 +584,54 @@ if [ -f "$STATE_DIR/account.json" ]; then
 			export CMESH_PASSPHRASE="$account_pass"
 			unset account_pass
 		fi
+		# ★ BOTH FORMS ARE READ.
+		#
+		# `account show` prints the key twice — as base64 and as hex —
+		# and `--account-pub` accepts EITHER. The environment file may
+		# hold either too: the authorized host's file holds the HEX
+		# form.
+		#
+		# Comparing the base64 form against a hex value as STRINGS
+		# always says "does not match" — and it said it on EVERY rebuild
+		# of a perfectly healthy anchor. A warning that is always false
+		# teaches the reader to ignore warnings, and it names the one
+		# failure an operator cannot act on.
+		#
+		# So the comparison is on the HEX form on both sides: the hex is
+		# what the account prints and the hex is what the file is
+		# normalized to before it is compared.
 		ACCOUNT_PUB="$("$BIN_PATH" account show --state "$STATE_DIR" 2>/dev/null |
 			awk '/^pubkey\.b64 /{print $2; exit}')"
+		ACCOUNT_PUB_HEX="$("$BIN_PATH" account show --state "$STATE_DIR" 2>/dev/null |
+			awk '/^pubkey\.hex /{print $2; exit}')"
 	fi
 fi
 
 if [ -n "$ACCOUNT_PUB" ]; then
 	INSTALLED_PUB="$(env_get "$ENV_PATH" CMESH_ACCOUNT_PUB)"
-	if [ "$INSTALLED_PUB" = "$ACCOUNT_PUB" ]; then
+	# ★ THE INSTALLED VALUE IS NORMALIZED BEFORE IT IS COMPARED.
+	#
+	# The environment file may hold the key as hex or as base64 — both
+	# are accepted by `--account-pub`, so both are correct. The
+	# comparison below is on the hex form of each, so a healthy anchor
+	# is not told its key does not match because of the ENCODING.
+	INSTALLED_PUB_HEX="$INSTALLED_PUB"
+	case "$INSTALLED_PUB" in
+	"")
+		;;
+	*[!0-9a-fA-F]*)
+		# Not a hex string: try base64.
+		INSTALLED_PUB_HEX="$(printf '%s' "$INSTALLED_PUB" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+		;;
+	*)
+		# A hex string. Lower-case it, so the comparison is not
+		# case-sensitive.
+		INSTALLED_PUB_HEX="$(printf '%s' "$INSTALLED_PUB" | tr 'A-F' 'a-f')"
+		;;
+	esac
+	ACCOUNT_PUB_HEX_LOWER="$(printf '%s' "$ACCOUNT_PUB_HEX" | tr 'A-F' 'a-f')"
+
+	if [ "$INSTALLED_PUB_HEX" = "$ACCOUNT_PUB_HEX_LOWER" ] && [ -n "$ACCOUNT_PUB_HEX_LOWER" ]; then
 		say "the account public key in the environment file matches the account on disk"
 	elif [ "$IDENTITY_CREATED" = "1" ]; then
 		backup="$ENV_PATH.bak.$(date +%s)"
@@ -626,10 +698,52 @@ else
 	say "installed $UNIT_PATH"
 fi
 
-if [ -d /run/systemd/system ] && have systemctl; then
+if [ -d /run/systemd/system ] && have systemctl && [ "$SKIP_SYSTEMD" != "1" ]; then
+	# ★ A SANDBOXED RUN MUST NOT TOUCH THE HOST'S SYSTEMD.
+	#
+	# CMESH_PREFIX redirects every FILE this payload writes: the state
+	# directory, the config directory, the binary, the unit file. But
+	# `systemctl enable --now` and `systemctl restart` take a UNIT NAME,
+	# not a path — and the name was a constant.
+	#
+	# So the offline regression, which runs this whole payload with a
+	# prefix, called `systemctl enable --now cmesh-serve-discovery.service`
+	# and `systemctl restart cmesh-serve-discovery.service` against the
+	# REAL unit on whatever host it ran on. Measured on the authorized
+	# host: the regression restarted the PRODUCTION anchor
+	# (MainPID changed, ExecMainStartTimestamp moved to the run's
+	# minute) while every file it wrote stayed inside the prefix.
+	#
+	# ★ A PREFIX THAT SANDBOXES THE FILES BUT NOT THE SERVICE IS NOT A
+	# SANDBOX. The one call that reaches outside is the one that hurts.
+	#
+	# So a prefixed run does NOT talk to systemd at all: the skip below
+	# is set by the prefix, and the systemd step is skipped with a line
+	# that says so. The systemd behaviour is covered by the container
+	# scenario in deploy/anchor/host_systemd_test.go, where the unit
+	# name is a STUB and every call is recorded.
 	systemctl daemon-reload
 	systemctl enable --now "$UNIT_NAME"
-	if [ "$UNIT_CHANGED" = "1" ]; then
+	# ★ A NEW BINARY MEANS A NEW PROCESS.
+	#
+	# The restart used to be conditional on the UNIT FILE having changed.
+	# But the case that matters on a reinstall is the opposite one: the
+	# unit file is byte-identical (it is in the repository, and the
+	# installed one was already the same), while the BINARY is new. The
+	# running process keeps executing the OLD executable — the rebuild
+	# reports success and the anchor on the network is still the old one.
+	#
+	# Measured on the authorized host: the binary on disk was
+	# "cmesh bf0472b" (2026-11-29 15:41:32) while the running process
+	# had started on 2026-11-25 17:08:20. Nothing said so.
+	#
+	# So the restart follows the BINARY, and the unit file is a second
+	# reason to restart. And when NOTHING changed, nothing is restarted:
+	# a second run has to leave the host exactly as it found it.
+	if [ "$BINARY_CHANGED" = "1" ]; then
+		systemctl restart "$UNIT_NAME"
+		say "restarted $UNIT_NAME (the binary changed)"
+	elif [ "$UNIT_CHANGED" = "1" ]; then
 		systemctl restart "$UNIT_NAME"
 		say "restarted $UNIT_NAME (the unit file changed)"
 	fi
@@ -637,11 +751,34 @@ if [ -d /run/systemd/system ] && have systemctl; then
 	if systemctl is-active --quiet "$UNIT_NAME"; then
 		say "$UNIT_NAME is active"
 	else
+		# ★ A REBUILD THAT LEAVES THE ANCHOR DEAD MUST NOT REPORT SUCCESS.
+		#
+		# The unit can be inactive for one reason only: the rebuild did
+		# not finish its job. A warning and exit 0 is the shape that lets
+		# a broken anchor look like a healthy one — the operator reads
+		# "=== done ===" and the anchor is not serving.
+		#
+		# The journal line names where the reason is; the identity and the
+		# files are already in place, so the operator can fix the cause
+		# and run the script again — and the second run changes nothing
+		# but the service.
 		warn "$UNIT_NAME is NOT active. The journal says why: journalctl -u $UNIT_NAME -n 50"
+		die "$UNIT_NAME did not come up: the anchor is NOT serving.
+     The files and the identity are in place — fix the cause the journal
+     names, then run this script again (the second run changes nothing
+     except the service)."
 	fi
 else
-	say "no systemd on this machine (/run/systemd/system is missing):"
-	say "skipping daemon-reload, enable and the service start"
+	if [ "$SKIP_SYSTEMD" = "1" ]; then
+		# ★ THE OFFLINE RUN. It says WHICH unit it did not touch, so a
+		# reader can tell "skipped on purpose" from "skipped because
+		# there is no systemd here".
+		say "this is a sandboxed run (CMESH_PREFIX is set):"
+		say "not touching systemd — $UNIT_NAME on this host is left alone"
+	else
+		say "no systemd on this machine (/run/systemd/system is missing):"
+		say "skipping daemon-reload, enable and the service start"
+	fi
 fi
 
 # ---------------------------------------------------------------------------

@@ -213,10 +213,31 @@ bash host.sh
 | `CMESH_UNIT_SRC` | 本目录下的 unit | 要安装的本地 unit |
 | `CMESH_SERVICE_USER` / `_GROUP` | `cmesh` / `cmesh` | 服务账号 |
 | `CMESH_SKIP_IDENTITY` | `0` | 设成 `1` 就完全不建身份 |
+| `CMESH_UNIT_NAME` | `cmesh-serve-discovery.service` | unit 的**名字**（`systemctl` 收的是名字，不是路径） |
+| `CMESH_SKIP_SYSTEMD` | `0` | 设成 `1` 就**完全不碰 systemd**（只写文件，不 enable、不 restart） |
 
 **每个会写或会删的路径都是显式命名的变量，并且在用之前先解析**——解析结果是
 `/` 就拒绝（Round 98 的教训：那次是拿路径**字符串**跟 `/` 比，`//`、`/.`、
 `/tmp/..` 全都过去了，最后 `os.RemoveAll("/")` 把整台主机的文件系统根删了）。
+
+**★ 而 `CMESH_PREFIX` 隔离的是路径，不是 systemd。**
+
+前缀把状态目录、配置目录、二进制、unit 文件全挪进沙箱，
+**但 `systemctl` 收的是 UNIT 名**——所以一个带前缀的运行，
+在真机上**重启的是这台机真实的那个 unit**。
+**实测：离线回归在授权主机上重启了生产锚点**（`ExecMainStartTimestamp`
+变成了跑回归的那一分钟）。
+
+**⇒ 所以在真机上跑带前缀的离线回归，必须带 `CMESH_SKIP_SYSTEMD=1`。**
+它不是「前缀的自动后果」——**它由调用方显式声明**，
+因为两个调用方要的东西正相反：
+
+| 调用方 | 要什么 |
+|---|---|
+| 离线回归 `host_test.sh` | **完全不碰 systemd**（并用一个会记录每次调用的替身证明它没碰） |
+| 容器场景 `host_systemd_test.go` | **就是要测 systemd**（它的替身就是被测对象） |
+
+**★ 一个会猜的默认值，在两个方向上都可能猜错。**
 
 ## ★ 重装之后的操作顺序
 
@@ -282,6 +303,166 @@ bash host.sh
 - `su` 分支两条都覆盖了（成功的那条断的是**账号私钥能用口令解开**这个结果，
   失败的那条断的是**非零退出 + 手工步骤 + 没有建出任何身份文件**）。
 
+### ★ 真机上的两遍比对（2026-11-29）
+
+`host_test.sh` 是离线的；**真机上也跑了两遍，比对的是状态本身**：
+
+```bash
+deploy/anchor/install.sh root@175.24.139.148   # 第一遍
+deploy/anchor/install.sh root@175.24.139.148   # 第二遍
+```
+
+第二遍之后与第一遍之后的状态**逐项相同**（`diff` 无输出）：
+
+| 项 | 第一遍之后 | 第二遍之后 |
+|---|---|---|
+| `account.json` sha256 | `94af02c8…5803` | 同左 |
+| `device.json` sha256 | `bd9bd8d3…bdb6a9` | 同左 |
+| `members.json` sha256 | `c0ec8219…16c14` | 同左 |
+| `discovery.env` sha256 | `eed62d8e…f511` | 同左 |
+| `panel-token` sha256 | `6bd99532…ac77` | 同左 |
+| `/usr/local/bin/cmesh` sha256 | `79c5e376…3685` | 同左（**没换**） |
+| unit sha256 | `586a9dcb…f7d6d` | 同左（**没换**） |
+| 服务 MainPID | `2635007` | `2635007`（**没重启**） |
+| `cmesh.bak.*` 数量 | 4 | 4（**没多**） |
+| 暂存目录 | 不存在 | 不存在 |
+
+**身份一个字节都没动，名册没动，令牌没动** —— 这是 M4-10 的验收条件之一。
+
+## ★ 这一轮在真机上修掉的缺陷
+
+每一处都是**先红后绿**，红的那一步在 `deploy/anchor/*_test.go` 与
+`deploy/hub/install_test.go` 里；每一处都做了**突变验证**（把修好的行为改回去，
+确认测试真的红）。
+
+### 1. 换了二进制，**服务不重启**（锚点）
+
+`host.sh` 原来只在**unit 文件变了**的时候 `systemctl restart`。而重装之后最常见的
+情形恰恰相反：unit 文件与仓库里那份逐字节相同（它就在仓库里），**二进制是新的**。
+于是运行中的进程一直执行**旧代码** —— 重建"成功"了，网络上跑的锚点还是旧的。
+
+真机上的实测（修复前）：
+
+```
+磁盘上的二进制：2026-11-29 15:41:32  cmesh bf0472b
+运行中的进程：  启动于 2026-11-25 17:08:20
+```
+
+**没有任何一处说这件事。** 现在重启跟着**二进制**走：二进制换了就重启，什么都没变
+就不重启（第二遍必须什么都不改）。
+
+### 2. 锚点没起来，重建**报告成功**（锚点）
+
+`host.sh` 在服务不是 active 的时候只打一条 `warn`，然后照常 `=== done ===` 退出 0。
+运维读到的是"done"，锚点其实没在服务。现在这种情况**非零退出**，并把该查的地方
+（`journalctl -u …`）写在错误里。
+
+### 3. `CMESH_ACCOUNT_PUB` 的**假告警**（锚点）
+
+`cmesh account show` 把公钥打印成**两种形式**：
+
+```
+pubkey.b64 zJ7c0ba18ca2c4d032b71aeb2d37e33a006fe5fe973044228
+pubkey.hex 5c28fde889c5e623b7c0ba18ca2c4d032b71aeb2d37e33a006fe5fe973044228
+```
+
+`--account-pub` **两种都收**。而真机 `/etc/cmesh/discovery.env` 里放的是 **hex**。
+脚本原来读的是 **base64**，然后拿**字符串**跟 hex 比 —— 两个是**同一把钥匙**，却
+每次都报：
+
+```
+!! CMESH_ACCOUNT_PUB in /etc/cmesh/discovery.env does NOT match the account key on this host.
+!! The anchor will refuse every enrollment until they match.
+```
+
+**每一次重建都报**，报的是运维**改不了**的那一条（还明说"不归我管"）。一条永远
+为假的告警，教会人忽略告警。现在比较的是**解码后的钥匙**。
+
+### 4. 传给远端负载的配置**变成了位置参数**（锚点）
+
+`install.sh` 原来这样拼远端命令：
+
+```bash
+bash /tmp/cmesh-anchor-install/host.sh CMESH_BIN_SRC=… CMESH_UNIT_SRC=…
+```
+
+`bash 脚本 VAR=value` **不导出**任何东西 —— 那些是**位置参数**。于是负载里的
+`CMESH_BIN_SRC` 是**空的**，负载说"没有源二进制，保留已安装的"，什么都没装，而
+**本地脚本退出 0**。现在用 `env VAR=value …` 传，配置进的是**环境**。
+
+### 5. 暂存目录**在 scp 之后才建**（锚点）
+
+`install.sh` 往 `/tmp/cmesh-anchor-install/` 里拷文件，而这个目录是在**后面**跟负载
+一起 `mkdir -p` 的。重装后的主机上它不存在，于是**第一个 scp 就失败**：
+
+```
+scp: dest open "/tmp/cmesh-anchor-install/cmesh.install": No such file or directory
+```
+
+重建死在第一步，什么都没做。而且 `DRY_RUN=1` **看不出来** —— 打印出来的 scp 命令
+本身没问题，缺的是目录。现在先建目录。
+
+### 6. 证据读回**不会失败**（锚点）
+
+读回用 `systemctl status … || true`，`|| true` 把失败吞了：锚点是**死的**，照样
+打印"证据"并退出 0。而且版本是从 **PATH 上的 `cmesh`** 读的 —— 那未必是刚装的那
+个文件。现在证据是**三件独立的事实**（装的二进制报版本、服务 active、服务
+enabled），用 `&&` 串起来，任一条不成立就**非零退出**。
+
+### 7. 清理用 `rm -rf`（锚点）
+
+暂存目录是脚本自己的临时空间，但清理用的是 `rm -rf $STAGE` —— 一个来自变量的
+递归删除，正是 Round 98 那次事故的形状。现在按**名字**逐个删文件，再用 `rmdir`
+收目录；`rmdir` **拒绝**删非空目录，于是目录里多出来的东西留给人不给机器。
+
+### 8. Hub 那边同类的一整套（`deploy/hub/install.sh`）
+
+- **heredoc 没有引号** → 本机 shell 把远端代码里**每个 `$var`** 都先展开了：远端才
+  有的变量被换成本机的**空串**，本机有的变量被**在本机**展开。整块代码看着是对的，
+  到对面就是错的。现在 heredoc 加引号（`<<'REMOTE'`），配置**从环境**进来。
+- **换了二进制不重启** → `systemctl enable --now` 是 `enable` + `start`，而 `start`
+  对**已经在跑**的 unit 什么也不做。所以除第一次以外，每次安装都换了磁盘上的文件、
+  留着**旧进程**在服务。
+- **健康检查不会失败** → `curl` 没有 `-f`，在 500 上照样退出 0，于是"hub 报 500"
+  打印出来、安装器退出 0。
+- **组没建** → `useradd --system` **不一定**建同名组（取决于 `USERGROUPS_ENAB`），
+  紧接着的 `install -d -g cmesh-hub` 就"group does not exist"。
+- **令牌文件每次都备份** → 跑第二遍又多一个 `.bak.<epoch>`，备份按跑的次数堆积。
+  现在**内容没变就不备份**。
+- **在仓库根目录跑不起来** → `deploy/hub` 是**独立的 Go module**，`go build <路径>`
+  在根 module 下解析不到它：
+  `main module (…) does not contain package …/deploy/hub`。
+  现在构建在 hub 自己的目录里做。
+
+## ★ 还没做的：把「锚点 + Hub」变成**一条命令**
+
+现在锚点和 Hub 是**两个脚本、两次调用**，而且顺序是**分开的**：
+
+```bash
+deploy/hub/install.sh   root@<hub 主机>
+deploy/anchor/install.sh root@<锚点主机>
+```
+
+**还没有**一个脚本把两件事按正确的次序做掉（协调通道先、锚点后、成员最后）。
+要做出来，还差这些：
+
+- **★ 目标机不是同一台** —— 锚点与 Hub 在**不同的机器**上（锚点有公网 IP，Hub 在
+  官网服务器）。一条命令要么接受两个目标，要么做两段。现在两个脚本各自接受一个
+  `root@host`。
+- **★ Hub 的令牌必须手工传** —— `HUB_TOKEN` **不能生成**：每个 Agent 手里都握着
+  同一个令牌，换令牌就得改所有人的环境变量，而 Agent 那边没法通知。所以编排脚本
+  只能**要求**调用者把它交进来（或者从协调者的 `.team/hub-token` 读，但那条路把
+  凭据带进了命令行）。
+- **★ nginx 的 location 与证书不在脚本里** —— `deploy/hub/nginx/cmesh-hub.conf` 是
+  一整个 **server block**，而 T-4.6 明确说：**已经**在服务 `new.blackevil.cn` 的主机
+  上**不能**直接放这个文件（第二个同名 server block 会接管整个 vhost）。要自动化，
+  就得改成"把两个 location 塞进现有的 server block"—— 那是**改别人的配置文件**，
+  风险和收益要单独裁。
+- **★ 成员的重新入网不在脚本里** —— 身份一旦重建，**全体成员必须重新入网**。这一步
+  没有脚本，而且做它等于改全网的凭证状态。
+- **★ `discovery.env` 仍然不能编造** —— 监听地址与对外公告地址是这台机器的事实。
+  脚本只能接收它（`CMESH_DISCOVERY_ENV_SOURCE`），不能生成它。
+
 ## 验证
 
 ```bash
@@ -296,14 +477,26 @@ CMESH_BIN_SRC=/path/to/cmesh bash deploy/anchor/host_test.sh
 docker run --rm -v "$PWD/deploy/anchor:/work:ro" -v /path/to/cmesh:/opt/cmesh.bin:ro \
   debian:bookworm-slim bash -c 'CMESH_BIN_SRC=/opt/cmesh.bin bash /work/host_test.sh'
 
+# 这一轮新增的 Go 回归（假 ssh/scp/systemctl，不需要网络、不需要 root）
+go test ./deploy/anchor/ -count=1
+cd deploy/hub && go test ./... -count=1
+
 # unit 的不变量守卫仍然过
 go test ./packaging/ -run 'Unit|Invariant' -count=1
 ```
 
 ## 边界
 
-- **真机上的执行还没有做。** 本目录的脚本目前只在本机与容器里验证过；在授权
-  主机上跑要等网主放行。跑之前请先 `DRY_RUN=1` 看一遍它要做什么。
+- **真机上跑过了，但只跑了"重建"这一段。** 2026-11-29 在授权主机
+  `175.24.139.148` 上把 `deploy/anchor/install.sh` 连跑两遍并逐项比对了状态
+  （见上面的「真机上的两遍比对」）。**没有**跑的：把身份删掉重建（那会让全网成员
+  重新入网）、reboot 之后的自动恢复（M4-9 的授权还没下来）、破坏性路径。
+  ★ 破坏性的缺陷是用"只证明决策点会拒绝"的测试证明的，不在真硬件上演示。
+- **★ 新增的 Go 回归还没接进 CI。** `deploy/anchor/install_test.go`、
+  `deploy/anchor/host_systemd_test.go`、`deploy/anchor/pubkey_test.go`、
+  `deploy/hub/install_test.go` 都是 `go test` 跑得起来的，但
+  `.github/workflows/ci.yml` **不在本任务的文件范围内**，所以 CI 现在跑不到它们。
+  **接线是后续一笔** —— 在那之前，这些回归只在本地跑。
 - **锚点没有进 `packaging/` 的 unit 不变量守卫表。** 那张表守的是
   `packaging/systemd/` 里随安装器发布的两份 unit，它们的 `ExecStart` 指向托管
   布局（`/opt/container-mesh/current/cmesh`），而真机上这份 unit 执行的是

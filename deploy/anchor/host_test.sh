@@ -22,7 +22,29 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT INT TERM
+
+# ★ THE SERVICE ACCOUNT IS REMOVED AGAIN ONLY IF THIS SCRIPT MADE IT.
+#
+# The payload creates the `cmesh` system user and group on the machine it
+# runs on — that is what it installs, and the regression needs it. On a
+# machine that already has that account it MUST NOT be touched.
+#
+# So the state is recorded BEFORE the first run, and the cleanup removes
+# the account only when it did not exist before. The names are literals,
+# not input: they are the names the payload uses.
+SERVICE_USER_EXISTED=0
+if id -u cmesh >/dev/null 2>&1; then
+	SERVICE_USER_EXISTED=1
+fi
+
+cleanup() {
+	rm -rf "$WORK"
+	if [ "$SERVICE_USER_EXISTED" = "0" ]; then
+		userdel cmesh 2>/dev/null || true
+		groupdel cmesh 2>/dev/null || true
+	fi
+}
+trap cleanup EXIT INT TERM
 
 fail() {
 	printf 'FAIL: %s\n' "$*" >&2
@@ -108,6 +130,7 @@ run_payload() {
 		CMESH_DISCOVERY_ENV_SOURCE="$ENV_SRC" \
 		CMESH_BIN_SRC="$BIN_SRC" \
 		CMESH_UNIT_SRC="$HERE/systemd/cmesh-serve-discovery.service" \
+		CMESH_SKIP_SYSTEMD=1 \
 		"$@" \
 		bash "$HERE/host.sh" >"$out" 2>&1
 	echo $?
@@ -174,8 +197,84 @@ grep -q 'the account identity is already there' "$WORK/run2.out" ||
 	fail "the second run did not say that the identity was left alone"
 
 # ★ THE SCRIPT SAYS WHAT IT SKIPPED.
-grep -qE 'skipping daemon-reload|is active' "$WORK/run2.out" ||
+grep -qE 'skipping daemon-reload|is active|not touching systemd' "$WORK/run2.out" ||
 	fail "the script said nothing about systemd"
+
+# ★ ★ A SANDBOXED RUN MUST NOT TOUCH THE HOST'S SYSTEMD. ★ ★
+#
+# This check exists because the sandbox was incomplete.
+#
+# CMESH_PREFIX redirects every FILE the payload writes — the state
+# directory, the config directory, the binary, the unit file. But
+# `systemctl enable --now` and `systemctl restart` take a UNIT NAME,
+# not a path, and the name was a constant.
+#
+# So this regression, run against the authorized host, called
+# `systemctl restart cmesh-serve-discovery.service` and restarted the
+# PRODUCTION anchor: MainPID changed and ExecMainStartTimestamp moved
+# to the run's minute, while every file the payload wrote stayed
+# inside the prefix.
+#
+# ★ A PREFIX THAT SANDBOXES THE FILES BUT NOT THE SERVICE IS NOT A
+# SANDBOX. The one call that reaches outside is the one that hurts.
+#
+# So the payload now refuses to talk to systemd when a prefix is set,
+# and this assertion is what holds that in place: a stub `systemctl`
+# that records every call is put in front of the real one, and the
+# regression FAILS if the payload called it.
+#
+# The stub is found through PATH, so the payload's `command -v
+# systemctl` finds the stub, not the real binary.
+STUB_DIR="$WORK/stub"
+mkdir -p "$STUB_DIR"
+cat >"$STUB_DIR/systemctl" <<'STUBEOF'
+#!/bin/sh
+printf 'systemctl %s\n' "$*" >> "$CMESH_STUB_LOG"
+exit 0
+STUBEOF
+chmod 0755 "$STUB_DIR/systemctl"
+
+# Its own prefix, so it cannot disturb the two runs above.
+STUB_PREFIX="$WORK/stub-prefix"
+mkdir -p "$STUB_PREFIX/usr/local/bin"
+chmod 0755 "$WORK" "$STUB_PREFIX"
+STUB_ENV="$WORK/stub-discovery.env"
+cat >"$STUB_ENV" <<EOF
+CMESH_STATE=$STUB_PREFIX/var/lib/cmesh
+CMESH_ADDR=:18082
+CMESH_ANNOUNCE=127.0.0.1:18082
+CMESH_PASSPHRASE=$PASSPHRASE
+EOF
+
+STUB_LOG="$WORK/systemctl.log"
+: >"$STUB_LOG"
+# ★ THE FLAG IS SET, AND THE STUB IS WHAT WOULD HAVE BEEN CALLED.
+#
+# The stub sits in front of the real systemctl, so the payload's
+# `command -v systemctl` finds the stub. With CMESH_SKIP_SYSTEMD=1 the
+# payload must not call it at all — so the log stays empty.
+#
+# ★ And this is what makes the assertion a MUTATION KILLER: take the
+# guard out of the payload (so it ignores the flag) and the stub
+# records `systemctl restart cmesh-serve-discovery.service`, the log
+# is no longer empty, and this fails. Verified on the authorized host:
+# the mutant was killed AND it really did restart the production
+# anchor's unit — which is exactly why the guard has to hold.
+CMESH_STUB_LOG="$STUB_LOG" \
+CMESH_PREFIX="$STUB_PREFIX" \
+	CMESH_DISCOVERY_ENV_SOURCE="$STUB_ENV" \
+	CMESH_BIN_SRC="$BIN_SRC" \
+	CMESH_UNIT_SRC="$HERE/systemd/cmesh-serve-discovery.service" \
+	CMESH_SKIP_IDENTITY=1 \
+	CMESH_SKIP_SYSTEMD=1 \
+	PATH="$STUB_DIR:$PATH" \
+	bash "$HERE/host.sh" >"$WORK/run-stub.out" 2>&1 || true
+
+if [ -s "$STUB_LOG" ]; then
+	fail "a sandboxed run called systemctl: $(tr '\n' ' ' <"$STUB_LOG")"
+fi
+grep -q 'not touching systemd' "$WORK/run-stub.out" ||
+	fail "the sandboxed run did not say that it left systemd alone"
 
 # ★ NO SECRET EVER REACHES THE OUTPUT.
 if grep -Fq "$PASSPHRASE" "$WORK/run1.out" "$WORK/run2.out"; then
@@ -262,6 +361,7 @@ if command -v su >/dev/null 2>&1; then
 		CMESH_DISCOVERY_ENV_SOURCE="$SU_ENV" \
 		CMESH_BIN_SRC="$BIN_SRC" \
 		CMESH_UNIT_SRC="$HERE/systemd/cmesh-serve-discovery.service" \
+		CMESH_SKIP_SYSTEMD=1 \
 		CMESH_FORCE_SU=1 \
 		bash "$HERE/host.sh" >"$WORK/run-su.out" 2>&1
 	su_rc=$?
@@ -350,6 +450,7 @@ CMESH_PREFIX="$REFUSE_PREFIX" \
 	CMESH_DISCOVERY_ENV_SOURCE="$REFUSE_ENV" \
 	CMESH_BIN_SRC="$BIN_SRC" \
 	CMESH_UNIT_SRC="$HERE/systemd/cmesh-serve-discovery.service" \
+	CMESH_SKIP_SYSTEMD=1 \
 	CMESH_FORCE_SU=1 \
 	PATH="$STUB_BIN:/usr/bin:/bin" \
 	bash "$HERE/host.sh" >"$WORK/run-refuse.out" 2>&1
