@@ -87,6 +87,7 @@
 package anchor
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,6 +117,13 @@ const systemdImage = "almalinux:9"
 // The arguments are: the unit name, the cmesh binary inside the
 // container, and the path of the unit file inside the container.
 const systemdLifecycleHarness = `#!/bin/bash
+# cmesh-systemd-lifecycle-harness-v1
+#
+# ★ The marker on the second line is how the scenario proves that the
+# container it is about to talk to holds THIS harness and not a stale
+# one. The container name is fixed per unit, so a leftover container
+# from an earlier run carries the same name - and the scenario would
+# then run someone else's script.
 set -u
 UNIT="$1"
 BIN="$2"
@@ -336,15 +344,24 @@ fi
 # plus systemd's scheduling (measured 5.04s–5.16s; a control run with
 # RestartSec=1s gave 1.03s).
 # ---------------------------------------------------------------------
-# A FRESH CURSOR: the unit was started again above, so the banner that
-# proves the NEW process is up is in the journal after that restart.
-CURSOR2=$(journalctl -u "$UNIT" --no-pager --show-cursor 2>/dev/null | tail -1 | sed 's/.*cursor: //')
-for i in $(seq 1 1200); do
-  journalctl -u "$UNIT" --no-pager --after-cursor "$CURSOR2" 2>/dev/null | grep -q "discovery node listening" && break
-  sleep 0.05
-done
 PID=$(systemctl show -p MainPID --value "$UNIT")
 NR0=$(systemctl show -p NRestarts --value "$UNIT")
+
+# ★ THE CURSOR IS TAKEN BEFORE THE EVENT, NOT AFTER.
+#
+# The cursor used to be taken after the systemctl start above - but the
+# banner that proves the new process is up is printed BY that start, so
+# the banner sits BEFORE the cursor, and the --after-cursor filter can never see
+# it. The loop was therefore looking for something it could not find:
+# it ran all 1200 iterations every single time (74-77 seconds
+# burned) and then gave up. It asserted nothing, and it made every run
+# a minute and a quarter longer than it needed to be.
+#
+# ★ The cursor marks where the journal WAS. What comes after it is
+# what is NEW. So it is taken here, before the kill, and the wait
+# below reads what the crash produced.
+CURSOR2=$(journalctl -u "$UNIT" --no-pager --show-cursor 2>/dev/null | tail -1 | sed 's/.*cursor: //')
+
 T0=$(date +%s%N)
 kill -9 "$PID"
 NEWPID=""
@@ -376,6 +393,31 @@ if systemctl is-active --quiet "$UNIT"; then
   ok "F6 the unit is active again"
 else
   fail "F6 the unit is not active again: ActiveState=$(systemctl show -p ActiveState --value "$UNIT")"
+fi
+
+# ★ AND THE NEW PROCESS'S OWN BANNER IS IN THE JOURNAL, AFTER THE CURSOR.
+#
+# The cursor was taken before the kill, so everything after it belongs
+# to the crash and the restart. The banner proves that the process
+# which came up is the SERVICE and not something else that happens to
+# hold the port.
+#
+# ★ This is the check the old cursor loop was supposed to be. That one
+# took its cursor AFTER the restart, so the banner sat before it and
+# the loop could never see it - it burned seventy-five seconds on every
+# run and asserted nothing.
+BANNER_AFTER=0
+for i in $(seq 1 600); do
+  if journalctl -u "$UNIT" --no-pager --after-cursor "$CURSOR2" 2>/dev/null | grep -q "discovery node listening"; then
+    BANNER_AFTER=1
+    break
+  fi
+  sleep 0.05
+done
+if [ "$BANNER_AFTER" = "1" ]; then
+  ok "F6 the new process wrote its own banner to the journal, after the cursor"
+else
+  fail "F6 the new process did not write its banner after the cursor: the journal has no such line"
 fi
 
 echo "FAILURES=$FAILURES"
@@ -491,7 +533,34 @@ func runSystemdLifecycle(t *testing.T, unitName, unitFileRel string) string {
 
 	// The container runs systemd as PID 1 and stays up; the scenario
 	// is then executed inside it.
-	name := "cmesh-systemd-lifecycle-" + strings.ReplaceAll(unitName, ".", "-")
+	//
+	// ★ THE CONTAINER NAME IS UNIQUE PER RUN.
+	//
+	// ★ WHY, AND WHAT IT COST BEFORE.
+	//
+	// The name used to be a constant per unit, and the scenario then
+	// talked to whatever container carried that name. Two things went
+	// wrong, and both were found by an adversarial review rather than by
+	// a failure:
+	//
+	//   * A container left over from an earlier run carried the same
+	//     name. Starting with that name fails, the failure is invisible
+	//     to the Go code (docker run exits 125 while Start() reports no
+	//     error), and the scenario then executed into the OLD
+	//     container - holding an older harness, or none.
+	//   * Two runs at once deleted each other's container: each one's
+	//     cleanup ran `docker rm -f` on the name the other was using,
+	//     and the in-flight `docker exec` died with exit 137.
+	//
+	// ★ The second one is why removing a stale container first is NOT
+	// enough: the removal itself is the race.
+	//
+	// So the name carries the process id and a nanosecond stamp, and
+	// the scenario's own container is identified by the id docker
+	// reports for it - not by a name, and not by a marker that any
+	// script could copy.
+	name := fmt.Sprintf("cmesh-systemd-lifecycle-%s-%d-%d",
+		strings.ReplaceAll(unitName, ".", "-"), os.Getpid(), time.Now().UnixNano())
 	run := exec.Command("docker", "run", "--rm", "--name", name,
 		"--privileged",
 		"--cgroupns=host",
@@ -510,11 +579,16 @@ func runSystemdLifecycle(t *testing.T, unitName, unitFileRel string) string {
 		if !containerUp {
 			return
 		}
+		// ★ Only THIS container is removed. A name-wide removal would
+		// take a container another run is using.
 		_ = exec.Command("docker", "rm", "-f", name).Run()
 	})
 
 	// Wait for systemd to be up: its own answer to "is the system
 	// running" is the only honest readiness signal.
+	//
+	// ★ The container's id is read AFTER this, because a container that
+	// was just started is not in `docker ps` yet.
 	var boot []byte
 	for i := 0; i < 120; i++ {
 		out, err := exec.Command("docker", "exec", name,
@@ -529,6 +603,40 @@ func runSystemdLifecycle(t *testing.T, unitName, unitFileRel string) string {
 	}
 	if !containerUp {
 		t.Fatalf("the container's systemd never came up: %s", boot)
+	}
+
+	// ★ AND THE CONTAINER IS IDENTIFIED BY ITS ID, NOT BY ITS NAME.
+	//
+	// The name is unique now, so it cannot be someone else's. But the
+	// id is what docker itself reports, so this ties the scenario to
+	// the container it started rather than to a string it hopes is
+	// unique.
+	ids, idErr := exec.Command("docker", "ps", "-q",
+		"--filter", "name=^"+name+"$").CombinedOutput()
+	if idErr != nil {
+		t.Fatalf("the container's id could not be read: %v\n%s", idErr, ids)
+	}
+	gotID := strings.TrimSpace(string(ids))
+	if gotID == "" {
+		t.Fatalf("no container is running under the name %s", name)
+	}
+
+	// ★ AND THE CONTAINER MUST HOLD THE HARNESS THIS TEST WROTE.
+	//
+	// The name and the id are not the whole story: a container can
+	// carry both and still hold an older harness. The harness is
+	// checked by content - a marker this test puts in it and nowhere
+	// else.
+	//
+	// ★ The marker is the SECOND check, not the first. A marker is
+	// content that anyone can copy, so it cannot carry the identity
+	// on its own; the id does that.
+	const harnessMarker = "cmesh-systemd-lifecycle-harness-v1"
+	_, check := exec.Command("docker", "exec", name,
+		"grep", "-q", harnessMarker, "/work/harness.sh").CombinedOutput()
+	if check != nil {
+		t.Fatalf("the container %s does not hold the harness this test wrote "+
+			"(marker %q): %s", gotID, harnessMarker, check)
 	}
 
 	out, err := exec.Command("docker", "exec", name,

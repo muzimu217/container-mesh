@@ -46,6 +46,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -115,16 +116,44 @@ func buildForContainer() (string, error) {
 // It asks the daemon rather than the host: on an arm64 laptop the
 // daemon can still be running linux/amd64 (a remote or a colima VM in
 // amd64 mode), and then a container started from it is amd64 too.
+//
+// ★ THE FALLBACK IS THE HOST'S ARCHITECTURE, NOT A CONSTANT.
+//
+// The first version of this returned "amd64" when the daemon could not
+// be asked, and that was the very bug this function exists to fix: on
+// an arm64 host the fallback built an amd64 binary, the kernel refused
+// it, and the payload's helper fell back to running it through a
+// shell, which produced a hundred lines of binary garbage and the word
+// "not found".
+//
+// ★ And the fallback is nearly unreachable: the scenario skips when
+// docker is missing, so a broken daemon means the test does not run at
+// all. A fallback that is both wrong and unreachable is worth fixing
+// anyway — but it must not be the wrong answer.
+//
+// The host's architecture is the right guess when the daemon cannot
+// answer, because a local daemon almost always shares the host's.
 func containerArch() string {
 	cmd := exec.Command("docker", "version", "--format", "{{.Server.Arch}}")
 	b, err := cmd.Output()
-	if err != nil {
-		return "amd64"
+	if err == nil {
+		arch := strings.TrimSpace(string(b))
+		switch arch {
+		case "arm64", "amd64":
+			return arch
+		}
 	}
-	arch := strings.TrimSpace(string(b))
-	switch arch {
-	case "arm64", "amd64":
-		return arch
+	// ★ The daemon did not answer. The host is the best guess left.
+	//
+	// ★ It is NOT the host's GOARCH: this binary is built for LINUX,
+	// and a darwin host's GOARCH is still the right CPU family — but
+	// the spelling differs (arm64 on both, but "amd64" for linux/386
+	// would be "386" on darwin). So the two are mapped explicitly.
+	switch runtime.GOARCH {
+	case "arm64":
+		return "arm64"
+	case "amd64":
+		return "amd64"
 	default:
 		return "amd64"
 	}
