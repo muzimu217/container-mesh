@@ -46,6 +46,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -64,9 +65,30 @@ const (
 // buildForContainer builds a cmesh for the container's platform.
 //
 // The scenario needs a real binary: it creates a real account and reads
-// the real public key back. The container is linux/amd64, so that is
-// what is built — and the build is cached per test run in a temporary
-// directory that is removed with it.
+// the real public key back. So the binary has to be the one the
+// CONTAINER can execute.
+//
+// ★ THE ARCHITECTURE IS THE CONTAINER'S, NOT A CONSTANT.
+//
+// The comment used to say "the container is linux/amd64, so that is
+// what is built" — and that was a hard-coded assumption that broke on
+// an arm64 host.
+//
+// ★ What it looked like: the binary was mounted into the container and
+// the payload ran it. The kernel refused it with "Exec format error",
+// and because the payload's helper falls back to running a command
+// through a shell, the shell then tried to INTERPRET the ELF file as a
+// script. The output was a hundred lines of
+//
+//	/work/prefix/usr/local/bin/cmesh: 1: <binary garbage>: not found
+//
+// ★ ★ which names neither the architecture nor the real cause — and
+// the shell's "not found" is about a SCRIPT, not about a kernel that
+// would not exec a binary. I read that output for a long time before
+// checking the daemon's architecture.
+//
+// So the architecture is now taken from the daemon that will run the
+// container, and the build follows it.
 func buildForContainer() (string, error) {
 	repoRoot, err := filepath.Abs("../..")
 	if err != nil {
@@ -79,12 +101,33 @@ func buildForContainer() (string, error) {
 	out := filepath.Join(dir, "cmesh")
 	cmd := exec.Command("go", "build", "-o", out, "./cmd/cm")
 	cmd.Dir = repoRoot
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=amd64")
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+containerArch())
 	if b, err := cmd.CombinedOutput(); err != nil {
 		os.RemoveAll(dir)
 		return "", fmt.Errorf("go build: %v\n%s", err, b)
 	}
 	return out, nil
+}
+
+// containerArch returns the architecture of the Docker daemon, which is
+// the architecture every container it runs has.
+//
+// It asks the daemon rather than the host: on an arm64 laptop the
+// daemon can still be running linux/amd64 (a remote or a colima VM in
+// amd64 mode), and then a container started from it is amd64 too.
+func containerArch() string {
+	cmd := exec.Command("docker", "version", "--format", "{{.Server.Arch}}")
+	b, err := cmd.Output()
+	if err != nil {
+		return "amd64"
+	}
+	arch := strings.TrimSpace(string(b))
+	switch arch {
+	case "arm64", "amd64":
+		return arch
+	default:
+		return "amd64"
+	}
 }
 
 // ★ THE TWO FORMS MUST BE RECOGNIZED AS THE SAME KEY.

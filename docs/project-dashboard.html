@@ -13,7 +13,7 @@
 <main class="wrap">
 <header class="top">
   <div><div class="eyebrow">container-mesh / daily delivery board</div><h1 class="title">项目进度与路线看板</h1><p class="sub">每天看这里：当前开发完成到哪一步、门禁是否全绿、哪个平台真的能安装运行、下一步由谁推进。状态按代码和测试证据记录。</p></div>
-  <div class="stamp">看板更新<br><strong id="updated">2026-11-29 17:30Z</strong><br>远端 develop<br><strong>1ef06eb</strong>（<b>已推送 · CI 在跑</b>）<br>本地 = 远端<br>远端 main <code>34fb7de</code>（develop 领先 299 笔）<br><b style="color:var(--green)">★ 台账：<b>✔ 42 / ◐ 9 / 未验 1</b>（Round 129 复核后：<b>5 格的 ✔ 站不住，已降级</b> —— D2/F4/F5/F6/F9；两处独立脚本数的一致）· 离封口条件「✔ = 52」差 <b>10 格</b></b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
+  <div class="stamp">看板更新<br><strong id="updated">2026-11-29 17:30Z</strong><br>远端 develop<br><strong>1ef06eb</strong>（<b>已推送 · CI 在跑</b>）<br>本地 = 远端<br>远端 main <code>34fb7de</code>（develop 领先 299 笔）<br><b style="color:var(--green)">★ 台账：<b>✔ 43 / ◐ 8 / 未验 1</b>（Round 129 复核后：<b>5 格的 ✔ 站不住，已降级</b> —— D2/F4/F5/F6/F9；两处独立脚本数的一致）· 离封口条件「✔ = 52」差 <b>9 格</b></b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
 </header>
 <section class="grid kpis">
   <div class="card kpi"><div class="label">M4 收口</div><div class="value warn">0 / 10 任务完成</div><div class="label">部分完成 1 · 进行中 4 · 待办 2 · <b>等网主裁定 3</b><br><b>干道已在真机跑通</b>，但那是 11-17 的外部复测，锚点现在落后远端 39 笔</div></div>
@@ -34,11 +34,11 @@
 <section class="section" id="ledger">
   <div class="section-head"><h2>M4 验收台账</h2><p>52 格 · 数据来自 docs/design/M4-ACCEPTANCE.md §10 · `go run ./tools/acceptance counts`</p></div>
   <section class="grid kpis">
-    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">42</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
-    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">9</div><div class="label">只达成了一部分</div></div>
+    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">43</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
+    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">8</div><div class="label">只达成了一部分</div></div>
     <div class="card kpi"><div class="label">✘ 判据未达成</div><div class="value muted">0</div><div class="label">真跑了，判据没达成</div></div>
     <div class="card kpi"><div class="label">未验</div><div class="value warn">1</div><div class="label">没跑，或跑不了</div></div>
-    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 42 / 52</div><div class="progress"><i style="width:80.7%"></i></div><div class="label">40 格带 CI 守卫</div></div>
+    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 43 / 52</div><div class="progress"><i style="width:82.6%"></i></div><div class="label">40 格带 CI 守卫</div></div>
     <div class="card kpi"><div class="label">CI 守卫</div><div class="value info">40</div><div class="label">✔ 里复测人写 CI、证据指向测试函数的格数</div></div>
   </section>
   <article class="card matrix-wrap">
@@ -50,7 +50,7 @@
         <tr><td>C · 撤销、拆流、配额</td><td>8</td><td class="warn">8</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
         <tr><td>D · 面板</td><td>6</td><td class="warn">4</td><td class="warn">2</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:66.6%"></i></div></td></tr>
         <tr><td>E · 中转（干道）四项</td><td>7</td><td class="warn">5</td><td class="warn">2</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:71.4%"></i></div></td></tr>
-        <tr><td>F · 安装、发布、systemd</td><td>10</td><td class="warn">4</td><td class="warn">5</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:40.0%"></i></div></td></tr>
+        <tr><td>F · 安装、发布、systemd</td><td>10</td><td class="warn">5</td><td class="warn">4</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:50.0%"></i></div></td></tr>
       </tbody>
     </table>
   </article>
@@ -272,7 +272,55 @@
   </div>
 </article></section>
 
-<section class="section"><div class="section-head"><h2>多代理队列</h2><p>本轮派发与回报</p></div><b style="color:var(--cyan)">★ Round 130（2026-11-29 18:40Z）：四条内部线 + 一轮外部派单，对准剩余 10 格</b><br><b>台账现值 <b>✔ 42 / ◐ 9 / 未验 1</b>（离封口条件差 10 格）</b> —— <b>★ 取值只认 <code>go run ./tools/acceptance counts</code>，不要用任何提示词或聊天里写的数</b>（值守定时任务的提示词里那个「✔40/◐11/差12格」已过期，<b>而定时会话里改不了它</b>）。<br><b>四条内部线（互不重叠）</b>：<b>① F4/F5/F6 systemd 三格</b> —— 证据指针指向「方法」而非「结果」，找让结果落在被测 SHA 上的办法（<b>★ 容器里能不能让<b>真的</b> systemd 跑起来</b>，这是那三格的真实上限）· <b>② F9/F10</b> —— F9 的判据「SHA256SUMS 行数 == 资产数」实测 19 vs 20，<b>差的那个就是 SHA256SUMS 自己</b>，要核清是判据写错还是生成侧漏了 · <b>③ 性能 profiling</b> —— E5 的「第二个未定位因素」+ 用慢链路复现 E5 的失败形态 · <b>④ E4/E5/D3 缺口判定</b> —— <b>E4 的正向对照缺产品侧把手</b>（仓库里没有关掉 E2E 加密的开关）· E5 的缺口是环境还是代码 · D3 的豁免表有没有出处。<br><b>一轮外部派单（alpha，id=45）</b>：<b>T5</b> F4/F5/F6 → <b>kuku（有 root，systemd 生命周期只有他能做）</b> · <b>T6</b> E5 中转 3 MiB → oh-no / kuku · <b>T7</b> D3 面板示意设备名 → oh-no（有 Chrome） · <b>T8</b> F9 发布资产 → oh-no。<br><b>★ oh-no 收到通报后主动认领待命</b>（id=44）：「台账差 10 格，我在本群待命等 F 系/E4/E5/F8/F10 派单」。<br><b style="color:var(--green)">★ Round 107：六条线并行，本轮抓到 3 个真缺陷</b><br><b>六线</b>：<b>① 授权云真实链路</b>（175.24.139.148：join/status/ping/msg/send-to/run/bench/panel/NAT/WSS）· <b>② 全仓库架构与依赖地图</b> · <b>③ Linux headless 安装闭环</b>（<b>它改了 9 个文件</b>，含 7 条红→绿 + <b>14/14 突变</b>）· <b>④ 干道与 fallback 协议审计</b>（<b>抓到了缺陷③</b>）· <b>⑤ M4 验收清单</b>（<b>52 格逐格核完</b>）· <b>⑥ 性能 profiling</b>（<b>抓到了 26% 的「工具税」</b>）。<br><b style="color:var(--yellow)">★ 代理结论一律先独立复核再采信 —— 这一轮复核推翻了三条代理的表述</b>：<br><b>① 架构线的「<code>--p2p</code> 必然失败」</b>：机制我逐行核过（<code>readLoop</code> 与 <code>Transport.listen</code> 同抢一个 socket、杂散包被丢），<b>结论成立</b>；但它自己说「没跑完整链路」—— <b>我把它落在「决策点」上并自己做了突变验证</b>，因为<b>真机复现需要真实 NAT 打洞 + STUN，我们没有那个环境</b>。<b>记账口径：代码已核 + 决策点已验 ≠ 端到端已验。</b><br><b>② 云端线的「中转 &gt;8 KiB 文件必挂」</b>：<b>这是本轮最重的一条未定位缺陷</b> —— loopback 同版本 1 MiB <b>必成功</b>，公网中转 ≥32 KiB <b>0/5</b>。<b>我把它记为「未定位根因」而不是「已复现的缺陷」</b>，因为<b>失败形态是超时，不是错数据</b>，且<b>没有对照组</b>能排除公网抖动。<br><b>③ 性能线的「公网 UDP 全被挡」</b>：<b>它自己纠正了基线</b> —— 被挡的是 4500/4502（<b>那些端口上没有服务</b>），<b>锚点真正用的 18090 是通的</b>（tcpdump 抓到 QUIC 握手完成）。<b>这条更正我采纳了</b>，因为它<b>自己给出了三向取证</b>（包到不到内核 / 主机防火墙干净 / TCP 通）。<br><b style="color:var(--red)">★ 而最重的一条缺陷（①协调脚本派单被永久跳过）<b>不是代理找到的</b>，是<b>我自己跑协调脚本时看到的</b> —— 它打印了「assignment」那一行却<b>没有说为什么跳过</b>。</b><br><b>★ 验收清单线的一处自查很有价值</b>：清单自己的 §5 T15 命令<b>会把 SHA256SUMS 自己算进去</b>，照抄<b>必然报假 FAIL</b>（实测资产 20 / 清单 19 行）⇒ <b>「清单错了」和「产品坏了」必须分开</b>。<br><article class="card">
+<section class="section"><div class="section-head"><h2>多代理队列</h2><p>本轮派发与回报</p></div><b style="color:var(--cyan)">★ Round 130（2026-11-29 18:40Z）：四条内部线 + 一轮外部派单，对准剩余 10 格</b><br><b>台账现值 <b>✔ 43 / ◐ 8 / 未验 1</b>（离封口条件差 9 格）</b> —— <b>★ 取值只认 <code>go run ./tools/acceptance counts</code>，不要用任何提示词或聊天里写的数</b>（值守定时任务的提示词里那个「✔40/◐11/差12格」已过期，<b>而定时会话里改不了它</b>）。<br><b>四条内部线（互不重叠）</b>：<b>① F4/F5/F6 systemd 三格</b> —— 证据指针指向「方法」而非「结果」，找让结果落在被测 SHA 上的办法（<b>★ 容器里能不能让<b>真的</b> systemd 跑起来</b>，这是那三格的真实上限）· <b>② F9/F10</b> —— F9 的判据「SHA256SUMS 行数 == 资产数」实测 19 vs 20，<b>差的那个就是 SHA256SUMS 自己</b>，要核清是判据写错还是生成侧漏了 · <b>③ 性能 profiling</b> —— E5 的「第二个未定位因素」+ 用慢链路复现 E5 的失败形态 · <b>④ E4/E5/D3 缺口判定</b> —— <b>E4 的正向对照缺产品侧把手</b>（仓库里没有关掉 E2E 加密的开关）· E5 的缺口是环境还是代码 · D3 的豁免表有没有出处。<br><b>一轮外部派单（alpha，id=45）</b>：<b>T5</b> F4/F5/F6 → <b>kuku（有 root，systemd 生命周期只有他能做）</b> · <b>T6</b> E5 中转 3 MiB → oh-no / kuku · <b>T7</b> D3 面板示意设备名 → oh-no（有 Chrome） · <b>T8</b> F9 发布资产 → oh-no。<br><b>★ oh-no 收到通报后主动认领待命</b>（id=44）：「台账差 10 格，我在本群待命等 F 系/E4/E5/F8/F10 派单」。<br><b style="color:var(--cyan)">★ F9 升格 ✔ —— <b>而它缺的不是结果，是判据写错了</b></b><br>
+<b>实测</b>：<code>gh release view v1.0.0-rc2</code> 资产 <b>20 个</b> · <code>SHA256SUMS</code> <b>19 行</b> ·
+<b>逐行摘要与实际文件 sha256 全部相符（19/19 相符、0 不符）</b> · <b>20 个资产 URL 全部 200</b> ·
+<b>清单里的名字 = 资产集去掉 <code>SHA256SUMS</code> 自己 ⇒ 无悬空行、无漏校验的资产</b>
+<b>★ 判据原文写的是「<code>SHA256SUMS</code> 行数 == 实际资产数」—— <b>那一条永远不成立</b>：</b>
+清单不能也不该列它自己（生成侧 <code>tools/mkrelease/main.go</code> 的 <code>writeSums</code> 显式跳过 <code>SHA256SUMS</code>）
+⇒ <b>判据已改为「行数 == 资产数 − 1」</b>，并补上「清单里每一行的摘要与实际文件相符」这一条
+<b>★ 而「rc2 落后 develop 153 笔、README 仍指 rc1」<b>属 M4-8</b>（出 rc3 并改 README，需网主放行），<b>不在 F9 的判据内</b> —— <b>两件事要分开</b></b>
+<b style="color:var(--yellow)">★ F10：★ 它缺的不是「缺入站 UDP」—— ★ 是<b>差一次 100 次的采样</b></b><br>
+<b>★ 台账原来那三条理由，两条是错的</b>：① 「安全组 4500/4502 未开」<b>写反了</b> ——
+<b>入站 UDP 18090 一直开着</b>（网主 2026-11-10 开过；<b>实测</b>：主机的 <code>/proc/net/snmp</code> UDP
+<code>InDatagrams</code> 已累计 <b>2259 万</b>，且 <code>ss</code> 显示 <code>cmesh</code> 正在监听 <code>*:18090</code>）；
+4500/4502 只影响合成 A/B 的临时端口，<b>不是这一格的前置</b>。② 「锚点跑 34ae546」<b>过期</b> ——
+生产锚点现在跑 <code>bf0472b</code>。<br>
+<b>★ 而真实公网的结果已经有了，差的是次数</b>：Round 129（2026-11-28，真实云主机：锚点 <code>bf0472b</code>
++ Mac 直连成员 + 纯出站成员）⇒ <code>mesh ping</code> <b>10/10、丢 0、p50 66.7ms、p95 75.5ms、link=direct</b>
+（中转臂 10/10、link=relay）。<b>★ 判据要 100/100，那次只测了 10 次</b>。<br>
+<b>★ 而被测 SHA 不用重测</b>：<code>git diff --stat bf0472b 5b3e571 -- internal/mesh/ internal/cli/</code> <b>为空</b>
+（<b>数据面一个字节都没变</b>）⇒ <b>只差「补一次 100 次的采样」这一步</b>。<br>
+<b>★ 给网主的一句话</b>：在 175 上用 origin/develop 的 SHA 起锚点（<b>UDP 18090 已在放行，不用再开端口</b>），
+放一台有公网的客户端机入网，跑
+<code>cmesh mesh ping --count 100 --state &lt;成员state&gt; --device-passphrase &lt;口令&gt; &lt;锚点deviceID&gt;</code>
+—— 期望 <code>100/100 pings, lost 0, p50 …, p95 …, link=direct</code>，rc=0。<br>
+<b>★ 而且全仓没有任何一条守卫能在不做真实公网测量的前提下替代它</b>：
+<code>link=direct</code> 只在<b>回环</b>拓扑上钉住（成员绑 <code>127.0.0.1:0</code>）；
+<code>internal/mesh</code> <b>不 import</b> <code>internal/p2p</code>（STUN/打洞只在 <code>internal/cli/node.go</code> 的 peer 通道）。
+<b style="color:var(--red)">★ E4 的判据与架构错配 —— ★ 给网主抓包授权也升不了这一格</b><br>
+<b>复核过的机制</b>：干道数据腿是 <b>QUIC</b>（<code>quic.Listen(conn, tlsCfg, …)</code>，<code>tlsCfg</code> 来自 <code>deviceTLS()</code>），
+而 E2E 的 <code>Seal/Open</code> 在 <b>TLS 之上</b> ⇒ <b>抓包看到的是 TLS 密文</b>
+⇒ <b>「明文 0 次」由外层 TLS 单独就能满足，无法证明 E2E 层</b>
+<b>⇒ 而「不加密时能抓到」在 QUIC/TLS 上原理上不可达</b>（把 E2E 关掉，应用明文仍被 TLS 盖住）
+<b>⇒ 仓库里那两条进程内替身测的正是抓包原理上覆盖不到的那一层</b> ——
+<b>不是「证据不够」，是「手段够不到」</b><br>
+<b>三件缺口</b>：<b>E4-a</b> 判据手段与架构错配（<b>网主裁判据</b>）·
+<b>E4-b</b> 正向对照缺一个只影响 E2E 层、不动 TLS 的开关（<b>已原型验证：1 文件 +31/−7 行</b>，
+<b>★ 但装了也不解决 E4-a</b>）· <b>E4-c</b> 真机抓包授权（<b>它现在只能证明 TLS 有效</b>）<br>
+<b style="color:var(--yellow)">★ E5 的缺口不是出口带宽</b>：3 MiB 在 0.67 MiB/s 的出口上只要 ~4.5 秒，
+对着 600 秒的总预算与 60 秒的块 deadline，<b>余量 130× 与 40×</b>
+<b>★ 真缺的是</b>：① <b>真机 hairpin 上 1 MiB 仍 0/5 的「第二个因素」未定位</b>（缓冲那一半已证因果）·
+② 真机 <code>rmem_max</code> = 229376，<b>远低于产品要的 4 MiB 地板</b>
+<b style="color:var(--yellow)">★ D3 的豁免表没有出处</b>：<code>docs/decisions.md</code> 里 <code>豁免</code> <b>0 次</b>，
+判据表<b>没有豁免栏</b>，唯一出处是 <code>internal/relay/cockpit_test.go</code> 自己那张表 ——
+<b>★ 而那个文件的注释自己写着「判据字面的『0 命中』并没有被满足」</b>
+<b>⇒ D3 是「判据未定义豁免口径」+「字面口径下未达成」叠在同一格上</b>，<b>不是「产品有缺陷」</b>
+<b>⇒ 两条路（判据加可执行豁免 / 改规范页示意名）都要网主定</b>
+<b style="color:var(--red)">★ 台账工具的第二个洞复现了</b>：把台账副本的 SHA 改成 <code>deadbee</code> ⇒
+<code>check</code> 仍报 <code>52 cells, 0 problems</code>、<b>exit 0</b>
+<b>⇒ 「被测 SHA 携带该测试」目前是文档里的一句话，不是 CI 里的断言</b>
+<b style="color:var(--green)">★ Round 107：六条线并行，本轮抓到 3 个真缺陷</b><br><b>六线</b>：<b>① 授权云真实链路</b>（175.24.139.148：join/status/ping/msg/send-to/run/bench/panel/NAT/WSS）· <b>② 全仓库架构与依赖地图</b> · <b>③ Linux headless 安装闭环</b>（<b>它改了 9 个文件</b>，含 7 条红→绿 + <b>14/14 突变</b>）· <b>④ 干道与 fallback 协议审计</b>（<b>抓到了缺陷③</b>）· <b>⑤ M4 验收清单</b>（<b>52 格逐格核完</b>）· <b>⑥ 性能 profiling</b>（<b>抓到了 26% 的「工具税」</b>）。<br><b style="color:var(--yellow)">★ 代理结论一律先独立复核再采信 —— 这一轮复核推翻了三条代理的表述</b>：<br><b>① 架构线的「<code>--p2p</code> 必然失败」</b>：机制我逐行核过（<code>readLoop</code> 与 <code>Transport.listen</code> 同抢一个 socket、杂散包被丢），<b>结论成立</b>；但它自己说「没跑完整链路」—— <b>我把它落在「决策点」上并自己做了突变验证</b>，因为<b>真机复现需要真实 NAT 打洞 + STUN，我们没有那个环境</b>。<b>记账口径：代码已核 + 决策点已验 ≠ 端到端已验。</b><br><b>② 云端线的「中转 &gt;8 KiB 文件必挂」</b>：<b>这是本轮最重的一条未定位缺陷</b> —— loopback 同版本 1 MiB <b>必成功</b>，公网中转 ≥32 KiB <b>0/5</b>。<b>我把它记为「未定位根因」而不是「已复现的缺陷」</b>，因为<b>失败形态是超时，不是错数据</b>，且<b>没有对照组</b>能排除公网抖动。<br><b>③ 性能线的「公网 UDP 全被挡」</b>：<b>它自己纠正了基线</b> —— 被挡的是 4500/4502（<b>那些端口上没有服务</b>），<b>锚点真正用的 18090 是通的</b>（tcpdump 抓到 QUIC 握手完成）。<b>这条更正我采纳了</b>，因为它<b>自己给出了三向取证</b>（包到不到内核 / 主机防火墙干净 / TCP 通）。<br><b style="color:var(--red)">★ 而最重的一条缺陷（①协调脚本派单被永久跳过）<b>不是代理找到的</b>，是<b>我自己跑协调脚本时看到的</b> —— 它打印了「assignment」那一行却<b>没有说为什么跳过</b>。</b><br><b>★ 验收清单线的一处自查很有价值</b>：清单自己的 §5 T15 命令<b>会把 SHA256SUMS 自己算进去</b>，照抄<b>必然报假 FAIL</b>（实测资产 20 / 清单 19 行）⇒ <b>「清单错了」和「产品坏了」必须分开</b>。<br><article class="card">
   <div class="checklist">
     <div class="check"><b class="ok">✓</b><div><strong>Round 97 · doubao 的第 ② 条已落地：「测试也要抓『没人调用』」——把「接线」变成一条会红的测试</strong><br><span>doubao 指出 Round 96 的第三处修法（把 <code>Shutdown()</code> 接进锚点停机路径）<b>最容易变成死代码</b>：<b>能力写好了、能力自己的测试绿了、但生产路径不调用 → 症状与「没修」完全一样</b>。<b>已做</b>：锚点停机序列提成具名函数 <code>shutdownDiscoveryServer</code> / <code>watchDiscoveryStop</code>（<b>信号 goroutine 调的就是它</b>）+ 新增<b>接线测试</b>（<b>驱动真实停机 watcher</b>，断言<b>真实干道</b>的 ①不再准入 ②槽位归零，<b>不打 mock</b>）。<b>红→绿已证</b>：摘掉 <code>trunk.Shutdown()</code> → 测试立刻红 → 恢复 → 绿。<b>记账口径也采纳他的</b>：<b>「泄漏」是实现细节，「停机后槽位必须归零」是可判定的终态</b>。<b>边界照抄不升级</b>：<b>代码已核 + 本地行为已验 ≠ 外部已验</b>（<b>我们都没有那个条件</b>）。</span></div></div>
     <div class="check"><b class="warn">!</b><div><strong>Round 97 · muse 报告里「Round 94 仍未见」查实是<b>我的流程缺口</b></strong><br><span>Round 94 我<b>只在频道发了广播，没有给这一线单独发派单</b> → <b>广播到了频道 ≠ 每条线的收件箱里都有</b>。这是<b>我的错，不是他漏报</b>。<b>与「派单 ≠ 回报」是同一条纪律的两半</b>：<b>派单不等于对方收到了</b>。已回信说明，并催他在网主放行前<b>不要自行拉新 tip</b>（<b>远端 develop 仍是 <code>95884df</code>，而 worktree 有 54 个文件未推送——现在去拉也不是最新代码</b>）。</span></div></div>
