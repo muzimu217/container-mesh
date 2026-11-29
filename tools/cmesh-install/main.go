@@ -970,6 +970,19 @@ func rollback(root, version string) error {
 // packaging name and is NOT what a deployed machine has. Stopping the
 // wrong list leaves the real unit running and enabled — and the next
 // boot starts it with a removed binary.
+//
+// ★ "cmesh-hub.service" IS STILL HERE ON PURPOSE.
+//
+// The coordination hub's own module was retired with the channel (2026-11-29),
+// so nothing installs that unit any more. But this list is what an UNINSTALL
+// stops, and it stops the units that are PRESENT on the machine — not the
+// ones this repository can install. A machine that still carries the hub
+// unit from an earlier deployment must have it stopped and disabled by an
+// uninstall, or the next boot starts it with a removed binary.
+//
+// ★ So the name is a fact about the machine, not about a module in this
+// repository. Removing it from the list would re-open the very defect the
+// list exists to prevent.
 var unitNames = []string{
 	"cmesh-serve-discovery.service",
 	"cmesh-discovery.service",

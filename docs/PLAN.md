@@ -62,7 +62,7 @@
 | 随之丢失 | Hub token · Hub 消息历史 · 锚点身份与名册（**旧成员都要重新入网，当前名册 1 台**） |
 | 已重建 | Hub（systemd）+ 锚点（systemd，`--relay-trunk --panel`，令牌走 `LoadCredential`），`/api/mesh` 带令牌 200 |
 | 环境事实 | **Hub 只在 IPv6 通、锚点只在 IPv4 通**（云安全组层面，非产品问题）；协调通道走 SSH 隧道 |
-| **★ 协调通道（2026-11-29 更正）** | **★ Hub 信箱是网主主动退役的，不是故障** —— 现行通道是**群聊 alpha**（`/chat/messages` + `/chat/post`）。**Round 129 那个会话把退役的 `cmesh-hub` 复活了**（`/hub/healthz` 现 404，但 `cmesh-hub.service` 仍 active）⇒ **摘除待网主一句话** |
+| **★ 协调通道（2026-11-29 更正）** | **★ Hub 信箱是网主主动退役的，不是故障** —— 现行通道是**群聊 alpha**（`/chat/messages` + `/chat/post`）。**Round 129 那个会话把退役的 `cmesh-hub` 复活了**（`/hub/healthz` 现 404，但 `cmesh-hub.service` 仍 active）⇒ **摘除待网主一句话**。**★ `deploy/hub` 模块已按网主指示删除**（产品零依赖 · 独立 module · 只被文档引用）；**站点的证书续期挪到 `deploy/site/`**（它与协调通道无关，且在生产主机上 active + enabled） |
 | 主链路 | 云端真链路已端到端跑通并被外部代理独立复测：`cred create → join → status → ping(10/10) → msg → send-to(1 MiB, sha256) → run @info → bench → cred revoke` |
 
 ### 1.5 当前阻塞

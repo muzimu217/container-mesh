@@ -255,6 +255,7 @@ cat <<EOF
      is in /etc/cmesh/panel-token on the host (root:cmesh, 0640); read
      it there when the panel asks for it.
 
-  4. the order: the coordination channel first (the hub, deploy/hub/),
-     then the anchor, then the members rejoin. See README.md.
+  4. the order: the anchor first, then the members rejoin. The
+     coordination channel is not in this list any more: it moved to the
+     group chat and its own module was retired with it. See README.md.
 EOF

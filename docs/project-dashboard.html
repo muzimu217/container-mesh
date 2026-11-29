@@ -356,6 +356,26 @@ MainPID 未变，备份数未增）
 <b>★ 而「负载敏感的失败」这条纪律缺了前半句</b>：
 不是「这台机器慢」，而是 <b>「谁在跟门禁抢机器」</b>
 ⇒ <b>派单规则已改</b>：要跑 <code>go test</code> 的线，<b>回信里必须写上跑它时的负载</b>
+<b style="color:var(--yellow)">★ ★ <code>deploy/hub</code> 模块已删除（网主：「那个模块放仓库里干嘛？根本没有用啊」）</b>
+<b>核实过三件事</b>：<b>产品零依赖</b>（<code>grep -rn "deploy/hub|cmesh-hub" internal/ cmd/</code> → <b>0 命中</b>）·
+<b>独立 Go module</b>（根模块不 require 它，<code>go test ./...</code> 本来就跳过它）·
+<b>只被文档和它自己引用</b>
+<b>★ 删掉的</b>：<code>deploy/hub/</code> 全目录 · CI 里跑它的三个步骤 ·
+<code>.team/hub-certify-loop.sh</code> 整套值守脚本（<b>它读的就是那条退役的通道</b>）·
+它的守卫 · <code>.team/certification.md</code>（<b>新台账在 <code>docs/design/M4-ACCEPTANCE.md</code></b>）
+<b style="color:var(--yellow)">★ ★ 但有一件必须留下：★ <code>cmesh-acme-renew</code>（站点的证书续期）</b>
+<b>它曾经在 <code>deploy/hub/systemd/</code> 里</b> —— <b>和 Hub 是同一次部署搭起来的，
+但它是站点的事，不是 mesh 的事</b>，而且<b>它现在在生产主机上 active + enabled</b>
+（续 <code>new.blackevil.cn</code>，2027-02-21 到期）
+<b>★ 跟着删，就等于让主机上那个还在跑的 timer 变成「没有源文件」</b> ——
+<b>它还能跑，但下次有人重装主机时它没法被复原</b>
+<b>⇒ 已挪到 <code>deploy/site/</code></b>，附 README 说清它是什么、为什么与协调通道无关
+<b>★ 那六个同形状的缺陷没跟着消失</b>：heredoc 没引号 · 换了二进制不重启 · 证据读回不会失败 ·
+组没建 · 备份堆积 · <code>rm -rf</code> —— <b>在锚点这一侧全部已修</b>
+<b>★ 一处故意留下的引用</b>：<code>tools/cmesh-install/main.go</code> 的卸载 unit 名单里
+<b>仍有 <code>cmesh-hub.service</code></b> —— <b>那个名单是「机器上真实存在的 unit」，
+不是「本仓库能装的 unit」</b>；留着它，早期部署过 hub 的机器卸载时才会把它停掉
+（<b>否则下次开机 systemd 会用已删的二进制启动它</b>）
 <b style="color:var(--red)">★ ★ 我自己烧了四个小时 CPU —— ★ 测试替身死循环</b>
 <b>现象</b>：进程表里一个 <code>/bin/sh .../stub/install -d -g</code> 已经跑了
 <b>4 小时 21 分，CPU 64%</b>，父进程是 <code>deploy/hub/install.sh root@test.invalid</code>

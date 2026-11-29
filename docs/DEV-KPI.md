@@ -617,6 +617,31 @@ maxRelayPayloadForLegs(binary,json) =  785408   ← 写方被告知的上限
 **★ 负载降下来之后的完整门禁**：`go test ./... -race -count=1` → **21 包全绿 · exit 0** ·
 `internal/cli` 全包 ok 351.736s · `internal/mesh` 全包 ok（连跑两次）· e2e 49-0 · 验收工具 12 条全过。
 
+**★ ★ 协调 Hub 模块已从仓库删除（2026-11-29 网主：「那个模块放仓库里干嘛？根本没有用啊」）**
+
+**★ 核实过的三件事**（不是推断）：
+- **产品零依赖** —— `grep -rn "deploy/hub|cmesh-hub" internal/ cmd/` **0 命中**；
+- **它是独立 Go module**（`deploy/hub/go.mod`，`module cmesh-hub`），**根模块不 require 它**
+  ⇒ `go test ./...` 本来就完全跳过它；
+- **它只被文档和它自己引用** —— 没有任何生产代码、CI 步骤或别的脚本依赖它。
+
+**★ 删掉的东西**：`deploy/hub/`（主程序 · 安装脚本 · nginx conf · README · 三个测试文件 ·
+systemd unit）· CI 里跑它的三个步骤 · `.team/hub-certify-loop.sh` 整套值守脚本
+（**它读的就是那条退役的通道**）· 它的守卫 `deploy/hub/selfcontained_test.sh` ·
+`.team/certification.md`（Hub 时代的认证台账）· `.gitignore` 里那几行。
+
+**★ ★ 但有一件必须留下：★ `cmesh-acme-renew`（站点的证书续期）**
+它**曾经在 `deploy/hub/systemd/` 里** —— 因为和 Hub 是同一次部署搭起来的，
+**但它是站点的事，不是 mesh 的事**，而且**它现在在生产主机上是 active + enabled**
+（续 `new.blackevil.cn` 的证书，2027-02-21 到期）。
+**★ 跟着 Hub 一起删，就等于让主机上那个还在跑的 timer 变成「没有源文件」**
+—— 它还能跑（unit 已装在主机上），**但下一次有人重装主机时它就没法被复原了。**
+**⇒ 已挪到 `deploy/site/`**，附一份 README 说清它是什么、为什么与协调通道无关。
+
+**★ 而它的同形状的发现（heredoc 没引号 · 换了二进制不重启 · 健康检查不会失败 ·
+组没建 · 令牌文件每次都备份）在锚点这一侧都还成立并已修** ——
+**★ 那些发现是真的，模块没了，但形状留下了。**
+
 **★ 台账最新：✔ 42 / ◐ 9 / 未验 1（离封口条件「✔ = 52」差 10 格）**
 
 | 变化 | 格 | 依据 |

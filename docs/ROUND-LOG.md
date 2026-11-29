@@ -6306,3 +6306,101 @@ install: -d -g                                       ← ★ -g 没有值
 **★ 更要紧的是：我在「不确定是不是故障」的情况下，按「故障」处理了 ——
 **那正是「先问『它为什么被停』」这条纪律的反面。**
 
+## 三十三、★ Round 129 收尾四：★ `deploy/hub` 模块删除，★ 证书续期**留下来**
+
+### 一、★ 网主的话
+
+> 「那个模块放仓库里干嘛？根本没有用啊。」
+
+**★ 而这句话是对的 —— 我核实了三件事（不是推断）**：
+
+| 核实 | 方法 | 结果 |
+|---|---|---|
+| **产品依赖它吗** | `grep -rn "deploy/hub\|cmesh-hub" internal/ cmd/` | **0 命中** |
+| **根模块 require 它吗** | `grep "deploy/hub" go.mod go.sum` | **无**（它是独立 module，根的 `go test ./...` 本来就完全跳过它） |
+| **谁在用它** | 全仓 `grep -rn "deploy/hub"` | **只有文档和它自己** |
+
+**⇒ 删。**
+
+### 二、★ ★ 但删之前发现了一件必须拦下来的事
+
+`deploy/hub/systemd/` 里有两个文件，**和 Hub 无关**：
+
+```
+cmesh-acme-renew.service
+cmesh-acme-renew.timer
+```
+
+**★ 它们是站点的证书续期** —— `certbot renew --quiet` + `systemctl reload nginx`。
+
+**★ 而它们现在在生产主机上是 active + enabled**（实测）：
+```
+systemctl is-active cmesh-acme-renew.timer   → active
+systemctl is-enabled cmesh-acme-renew.timer  → enabled
+certbot certificates → new.blackevil.cn · 2027-02-21 到期（还有 83 天）
+```
+
+**★ 为什么它们会在 Hub 的目录里**：因为当初是同一次部署搭起来的
+（Hub 需要 nginx 的证书 → 顺手把续期器也做了 → 放在同一个目录）。
+**★ 但「同一个目录」不是「同一个东西」。**
+
+**★ 跟着 Hub 一起删的后果**：主机上那个 timer 还能跑（unit 文件已装在 `/etc/systemd/system/`），
+**但下一次有人重装主机时，它就没有源文件可以复原了** ——
+**而那是一个会让网站证书静默过期的形状。**
+
+**⇒ 已挪到 `deploy/site/`，并写了一份 README** 说清三件事：
+它是什么 · 为什么与协调通道无关 · **以及那个仍在生产的现状**。
+
+**★ 顺带记下一条形状**：「同一个目录里挨着的东西」不一定是同一个东西 ——
+**而删除是按目录走的，不是按依赖走的。**
+
+### 三、★ 删掉的清单
+
+| 删了什么 | 为什么 |
+|---|---|
+| `deploy/hub/`（主程序 · 安装脚本 · nginx conf · README · `main.go`/`store.go` · 三个测试文件 · `cmesh-hub.service`） | 通道退役，模块无用 |
+| CI 里跑它的**三个步骤**（单元测试 · 交叉编译 · 安装脚本自洽守卫） | 模块没了，步骤会红 |
+| `deploy/hub/selfcontained_test.sh` | 它守的是 Hub 安装器 |
+| `.team/hub-certify-loop.sh` + 它的测试 | **它读的就是那条退役的通道** ⇒ 留着就是留着一台「每轮去修退役通道」的机器 |
+| `.team/certification.md` | Hub 时代的认证台账（`◐ 11 / 未验 1` 那套）—— **新台账在 `docs/design/M4-ACCEPTANCE.md`** |
+| `.gitignore` 里的 `.team/hub-token` / `.team/hub-watermark` / `deploy/hub/cmesh-hub` | 对应的文件都没了 |
+
+**★ 而 `.team/` 里剩下的三样都还在**：`ROSTER.md` 与 `WORKTEAM.md`
+（**那是本地评审代理的清单 claude / qoder / codebuddy / codearts…，与协调通道无关**）·
+`prompts/`（十二个提示词）· `chat-token` + `chat-cursor`（**现行通道的凭据与游标**）。
+
+### 四、★ 「同形状的发现」没有跟着模块一起消失
+
+Hub 安装器上找到的那六个缺陷，**模块没了，但形状还在**：
+
+| 形状 | 锚点这一侧 |
+|---|---|
+| heredoc 没引号 ⇒ 本机 shell 先展开远端块 | **已修**（`<<'REMOTE'`，配置从环境进来） |
+| 换了二进制不重启 ⇒ `enable --now` 对已 ACTIVE 的 unit 什么也不做 | **已修**（按 BINARY_CHANGED 重启） |
+| 证据读回不会失败 ⇒ `\|\| true` 吞掉失败 | **已修**（三件独立事实 `&&` 串联） |
+| `useradd --system` 不一定建同名组 | **已修**（组先建、用户再给组） |
+| 令牌/凭据文件每次都备份 ⇒ 备份按跑的次数堆积 | **已修**（内容没变就不备份） |
+| `rm -rf` 清理一个来自变量的路径 | **已修**（按名字逐个删 + `rmdir` 拒删非空目录） |
+
+**★ 而且那个「测试替身死循环」也是同一族的** ——
+**它守的那个模块没了，但那个形状（一个失败的 `shift` 不推进循环）还在别的脚本里潜伏着。**
+
+### 五、★ 一处**故意留下**的引用
+
+`tools/cmesh-install/main.go` 的卸载 unit 名单里**仍有 `cmesh-hub.service`**。
+
+**★ 那个名单是「卸载时要停的、机器上真实存在的 unit」，不是「本仓库能装的 unit」。**
+**★ 一台还留着早期部署的 hub unit 的机器，卸载时必须把它停掉并 disable** ——
+**否则下一次开机 systemd 会用已经删掉的二进制启动它**（`Restart=always` ⇒ 无限重启）。
+
+**⇒ 留着它，并在代码里写明「这是关于机器的事实，不是关于仓库里的模块」。**
+
+### 六、★ 而生产主机上那个**被我复活**的 hub，还没摘
+
+**★ 仓库里删干净了，主机上还留着** —— `cmesh-hub.service` 仍 active，
+二进制在 `/usr/local/bin/cmesh-hub`，数据在 `/var/lib/cmesh-hub`，
+env 在 `/etc/default/cmesh-hub`，用户 `cmesh-hub` 还在。
+
+**★ 摘除要动生产主机 ⇒ 等网主一句话**（网主 11-29 已授权过「删除在线多余的 hub」）。
+**★ 这一轮我不再自行处置。**
+
