@@ -1,6 +1,6 @@
 # container-mesh 开发与平台 KPI 看板
 
-更新时间：2026-11-26 19:30Z（本地）。分支：`develop`。远端 tip：**`36905ae`**（CI 全绿）；本地 `c38cdd3` 领先 2 笔（只改文档，未推）；远端 `origin/main` @ `34fb7de`（develop 领先 282 笔）。**本轮（M4 收口）：验收清单升为结果台账（M4-3）开工；M5 一个都不动。**
+更新时间：2026-11-28 10:20（本地）。分支：`develop`。远端 tip：**`80af859`**（CI 全绿）；本地领先 4 笔待推（① E6 修复+五格链式守卫 ② D3/D4 前端清理+重建产物 ③ join 夹具族修复+守卫 ④ 台账合流+文档）；远端 `origin/main` @ `34fb7de`（develop 领先 286 笔）。**本轮（M4 收口）：台账 ✔45/◐5/未验2，剩余 7 格全部需网主授权或外部条件；M5 一个都不动。**
 
 **⓿⓿⓿ 门禁（2026-11-23 05:22Z）：整条 CI 路线 exit 0、零 FAIL** —— gofmt / vet / build / **`go test ./... -race`（19 包全过）** / **e2e 49-0（含 `--large` 的 1 GiB 传输）** / 安装回归 ok / linux amd64+arm64 交叉编译 ok。
 
@@ -559,3 +559,35 @@ Linux headless 安装代理在**两台真实机器**（175 OpenCloudOS 9.4 + 35 
 - `oh-no-agent` / `kuku-sandbox-01` / `netns-probe` / `doubao-cloud-vm-01`：最后一报都在 2026-11-16 前后，**静默 4–6 天**。**这一格需要网主人工唤醒**（协调脚本的静默判据区分不出「没人写信」和「有信没回」—— Muse 补过这条事实）。
 - **Release 资产**：`gh release view v1.0.0-rc2` 实测 **20 个资产**（`cmesh-latest-*` 与 `cmesh-v1.0.0-rc2-*` 各 6 个二进制 + 6 个 tar.gz + `install.sh` + `SHA256SUMS`），抽查 4 个 URL 均 200。**但它从 `337a364` 构建、落后 develop 127 笔**，README 的下载地址仍指 rc1，而 `releases/latest/download/…` 对 prerelease **一律 404**（实测）。⇒ **M4-8 的真问题不是「没上传」，是「过期 + README 指错」**。
 - **网主待决（本轮）**：① 放行推送（本地 2 笔文档 + 本轮新增）；② `P-6` 的三个缺口怎么判；③ 锚点升到推送 SHA（M4-1 的最后一条）；④ reboot 恢复授权（M4-9）；⑤ 生产数据从快照恢复（M4-10 的网主那一半）；⑥ 抬 `net.core.rmem_max` 到 ≥16 MiB（E5 的第一个因素，第二个未定位）；⑦ 授权在 175 上抓包（E4）；⑧ 80 笔已推送提交的 `Co-Authored-By` 尾注要不要重写历史（建议不重写：会换掉 80 个 SHA，文档与认证台账里的 SHA 引用全部悬空、CI 绿的证据要重跑）；⑨ 值守定时任务要不要恢复（本轮保持暂停，避免两个写入者改同一个工作区）。
+
+
+**★ Round 111（2026-11-28 08:50Z–09:30Z）· 全绿 · 命令原文在位**
+
+| 检查 | 结果 |
+|---|---|
+| `gofmt -l internal/cli internal/mesh internal/relay` | **PASS**（空） |
+| `go vet` 六个包 | **PASS** |
+| `go test ./internal/mesh/ -race` | **PASS**（63 s 撤销族 + 21 s count=2） |
+| `go test ./internal/cli/ -race` | **PASS**（310.9 s 全包含五条 chain） |
+| `go test ./internal/relay/ -race` | **PASS**（44.5 s） |
+| `go test ./internal/relay/ -run Cockpit -count=1 -v` | **PASS · 20 守卫 0 跳过**（重建产物上真跑） |
+| `go run ./tools/acceptance check` / `counts` | **PASS · 52 格 0 问题 · total ✔=45 ◐=5 ✘=0 未验=2 / guarded 41** |
+| F4/F5/F6 容器 systemd 实测 | **PASS**（F4 active+日志 · F5 ExecMainStatus=0+端口重绑 · F6 kill-9 → 1.07 s 恢复） |
+
+**★ 本批产品修复**：E6（撤销拆流请求方拿到可操作理由——带码中止+本地翻译）+ D3/D4 前端清理（弹窗假名清零、zone 死代码移除、产物重建、守卫表随之收缩、缺席钉死）。
+
+**★ 详录见 ROUND-LOG.md Round 111（第 二十五 章）。**
+
+**★ Round 111 续（2026-11-28 10:15 本地）：join 夹具族根因修复后 · 整条 CI 路线重跑 · exit 0、零 FAIL**
+
+| 检查 | 结果 |
+|---|---|
+| `gofmt -l .` / `go vet ./...` / `go build ./cmd/cm` | **PASS** |
+| `go test ./... -race -count=1 -p 4` | **PASS**（19 包全过，internal/mesh 147s） |
+| `tests/run-tests.sh --verbose --large` | **PASS · 49-0**（上轮 48-1：e2e 内部单元跑的 `TestRunCat…/4096` 死在 15s 传输握手预算——全并行挤的；`-p 4` 后同树全绿） |
+| `packaging/install_test.sh` / hub 模块 vet+race | **PASS** |
+| linux amd64/arm64 + darwin/arm64 交叉编译（带版本戳）+ 版本断言 | **PASS**（`v0.0.0-ci-route` 三平台一致） |
+| `tools/acceptance check` + `counts` | **PASS · 52 格 0 问题 · ✔45 ◐5 未验2 / guarded 41** |
+| `.team/hub-certify-loop-test.sh` | **PASS · all good** |
+
+**★ 这条路线与 08:50 那批的区别**：本轮把两连红的根因（四处 join 夹具单拨丢错误 + e2e 内部单元跑全并行）修掉后**在最终树上一把重跑**；`-p 4` 是把本地包并行压到 CI runner（2-4 核）的水平——红的是本地压力不是代码。门禁脚本自身三处「管道吞退出码」（e2e/install/hub-certify 步）同批改用 PIPESTATUS。变异证据与两次被揭穿的 staging 见 ROUND-LOG 第 二十五 章 §7。

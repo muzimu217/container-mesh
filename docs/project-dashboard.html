@@ -13,14 +13,14 @@
 <main class="wrap">
 <header class="top">
   <div><div class="eyebrow">container-mesh / daily delivery board</div><h1 class="title">项目进度与路线看板</h1><p class="sub">每天看这里：当前开发完成到哪一步、门禁是否全绿、哪个平台真的能安装运行、下一步由谁推进。状态按代码和测试证据记录。</p></div>
-  <div class="stamp">看板更新<br><strong id="updated">2026-11-28 08:40Z</strong><br>远端 develop<br><strong>99bab60</strong>（<b>已推送 · CI 绿</b>）<br>远端 main <code>34fb7de</code>（develop 领先 286 笔）<br><b style="color:var(--green)">★ 台账：✔ 35 / ◐ 15 / 未验 2（M4-4 四线并行补 21 格，每格一条变异证明）</b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
+  <div class="stamp">看板更新<br><strong id="updated">2026-11-28 10:20（本地）</strong><br>远端 develop<br><strong>80af859</strong>（<b>已推送 · CI 绿</b> · 本地领先 4 笔待推）<br>远端 main <code>34fb7de</code>（develop 领先 286 笔）<br><b style="color:var(--green)">★ 台账：✔ 45 / ◐ 5 / 未验 2（从 ✔21 起 Round 110/111 两批补 26 格守卫，每格一条变异证明）</b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
 </header>
 <section class="grid kpis">
   <div class="card kpi"><div class="label">M4 收口</div><div class="value warn">0 / 10 任务完成</div><div class="label">部分完成 1 · 进行中 4 · 待办 2 · <b>等网主裁定 3</b><br><b>干道已在真机跑通</b>，但那是 11-17 的外部复测，锚点现在落后远端 39 笔</div></div>
   <div class="card kpi"><div class="label">传输 CLI</div><div class="value warn">真机端到端 PASS</div><div class="label">本轮真机全链路：join → ping 10/10 → msg → send-to(sha256) → run → bench<br><b>★ 但 B8（<code>run @cat</code> 大输出）仍零自动断言</b>；B5 / B6 / B7 / B9 / B10 已有运行期断言</div></div>
-  <div class="card kpi"><div class="label">Go 全量测试</div><div class="value muted">未重跑</div><div class="label">最后一次整条路线：<code>02:10Z</code> · 19 包 · <b>本轮改动后未重跑</b></div></div>
-  <div class="card kpi"><div class="label">Race detector</div><div class="value muted">未重跑</div><div class="label">最后一次：<code>-race</code> exit 0 · <code>02:10Z</code> · 全路线 fail=0</div></div>
-  <div class="card kpi"><div class="label">本地 e2e</div><div class="value muted">未重跑</div><div class="label">最后一次：49/49 · rc=0 · <code>02:10Z</code>（含 <code>--large</code> 1 GiB 传输）</div></div>
+  <div class="card kpi"><div class="label">Go 全量测试</div><div class="value ok">全绿</div><div class="label">整条路线 <b>11-28 10:15（本地）exit 0</b> · <code>-p 4</code>（CI runner 同压）· join 夹具族修复后重跑</div></div>
+  <div class="card kpi"><div class="label">Race detector</div><div class="value ok">19 包全过</div><div class="label"><code>-race -p 4</code> exit 0 · internal/mesh 147s · <b>11-28</b></div></div>
+  <div class="card kpi"><div class="label">本地 e2e</div><div class="value ok">49 / 49</div><div class="label">rc=0 · <b>11-28</b>（含 <code>--large</code>；上轮 48-1 系全并行挤爆 15s 握手预算，已修）</div></div>
   <div class="card kpi"><div class="label">P-6 资源 KPI</div><div class="value warn">PASS（擦线）</div><div class="label">锚点带 <b>20 台设备在线</b>（名册 21 / 面板 online 21 / 20 个 join 进程全程存活）· <b>Linux 容器实测</b>（load ≤ 1.07）<br>post-GC 稳态 <b>30.29 MiB</b>（线 100 MiB）· <b>GC 前峰值 99.62 MiB —— 只差 0.38 MiB 没超</b><br><b>★ 口径沿用 D74（post-GC）；若要求任何相位都不超，则是擦线通过</b></div></div>
   <div class="card kpi"><div class="label">P-5b 优雅下线</div><div class="value ok">PASS</div><div class="label">真实公网实测 1128ms &lt; 3s（11-17）· 锚点现落后 39 笔，<b>待用推送 SHA 复测</b></div></div>
   <div class="card kpi"><div class="label">性能研究</div><div class="value ok">干道天花板已定位</div><div class="label">★ <b>mesh 协议只收 7.3% 的税</b>（141.1 vs 无协议两跳 152.3 MiB/s）<br><b>天花板是宿主机的包 I/O</b>（syscall 占锚点 CPU 45–62%，干道自己只占 0.82%）<br><b>令牌桶只在 ~200 MiB/s 以下才是天花板</b>（预测 55.41/124.27 vs 实测 55.61/124.77，差 0.4%）<br><b>本地回环</b> —— <b>真 WAN 未测</b></div></div>
@@ -34,23 +34,23 @@
 <section class="section" id="ledger">
   <div class="section-head"><h2>M4 验收台账</h2><p>52 格 · 数据来自 docs/design/M4-ACCEPTANCE.md §10 · `go run ./tools/acceptance counts`</p></div>
   <section class="grid kpis">
-    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">35</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
-    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">15</div><div class="label">只达成了一部分</div></div>
+    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">45</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
+    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">5</div><div class="label">只达成了一部分</div></div>
     <div class="card kpi"><div class="label">✘ 判据未达成</div><div class="value muted">0</div><div class="label">真跑了，判据没达成</div></div>
     <div class="card kpi"><div class="label">未验</div><div class="value warn">2</div><div class="label">没跑，或跑不了</div></div>
-    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 35 / 52</div><div class="progress"><i style="width:67.3%"></i></div><div class="label">35 格带 CI 守卫</div></div>
-    <div class="card kpi"><div class="label">CI 守卫</div><div class="value info">35</div><div class="label">✔ 里复测人写 CI、证据指向测试函数的格数</div></div>
+    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 45 / 52</div><div class="progress"><i style="width:86.5%"></i></div><div class="label">41 格带 CI 守卫</div></div>
+    <div class="card kpi"><div class="label">CI 守卫</div><div class="value info">41</div><div class="label">✔ 里复测人写 CI、证据指向测试函数的格数</div></div>
   </section>
   <article class="card matrix-wrap">
     <table class="matrix">
       <thead><tr><th>组</th><th>格</th><th>✔</th><th>◐</th><th>✘</th><th>未验</th><th>进度</th></tr></thead>
       <tbody>
         <tr><td>A · 组网与身份</td><td>11</td><td class="warn">11</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
-        <tr><td>B · 状态与连通性</td><td>10</td><td class="warn">9</td><td class="warn">1</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:90.0%"></i></div></td></tr>
-        <tr><td>C · 撤销、拆流、配额</td><td>8</td><td class="warn">6</td><td class="warn">2</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:75.0%"></i></div></td></tr>
+        <tr><td>B · 状态与连通性</td><td>10</td><td class="warn">10</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
+        <tr><td>C · 撤销、拆流、配额</td><td>8</td><td class="warn">8</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
         <tr><td>D · 面板</td><td>6</td><td class="warn">3</td><td class="warn">2</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:50.0%"></i></div></td></tr>
-        <tr><td>E · 中转（干道）四项</td><td>7</td><td class="warn">2</td><td class="warn">5</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:28.5%"></i></div></td></tr>
-        <tr><td>F · 安装、发布、systemd</td><td>10</td><td class="warn">4</td><td class="warn">5</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:40.0%"></i></div></td></tr>
+        <tr><td>E · 中转（干道）四项</td><td>7</td><td class="warn">5</td><td class="warn">2</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:71.4%"></i></div></td></tr>
+        <tr><td>F · 安装、发布、systemd</td><td>10</td><td class="warn">8</td><td class="warn">1</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:80.0%"></i></div></td></tr>
       </tbody>
     </table>
   </article>

@@ -5339,3 +5339,56 @@ if _, err := os.Stat(filepath.Join(state, "identity.enc")); err == nil {
 - **★ 台账的「被测 SHA」与「复测人」也是契约** —— SHA 必须携带证据；「CI」只在已推且 CI 绿的提交上成立。工具现在把这两条守住了。
 - **★ 复核代理被中断 ≠ 复核白做** —— 线 2 那个被中断的复核留下了「有一次红」这个事实，接手的人按这个线索把 flaky 排查做完（未复现）并把变异实验补完。
 
+
+
+## 二十五、Round 111（2026-11-28）：★ 五格链式守卫 + E6 产品缺口修复 + F4/F5/F6 容器 systemd 实测 + D3/D4 前端清理 → 台账 ✔45 / ◐5 / 未验2
+
+### 一、五格链式守卫（internal/cli/acceptance_chain_test.go，957 行）
+
+| 格 | 测试 | 钉住的可观测量 | 变异红证据 |
+|---|---|---|---|
+| B6 | TestChainSendToReceiverPrintsItsArrivalAndTheDigestMatches | 接收端 join 进程 stderr 的 `📬 from <id>` 行 + digest 前缀一致 | 删 runJoin 直连监听 OnFile 的打印（discovery.go:928）⇒ 「📬 行 30 秒未出现」红 |
+| E2 | TestChainJoinCarriesTheTrunkFlagsAndJoinsTheTrunk | 真 join 进程 argv 带两个干道旗标 + 经干道可达 | 删 `go joinRelayTrunk(...)` ⇒ 92 s 红 |
+| E3 | TestChainSendToDeliversThroughTheRelayToAPureOutboundPeer | 纯出站目标经中转 send-to 成功且 sha256 相等 | 删 runSendTo 的 Picker ⇒ 99 s 红 |
+| C1 | TestChainCredRevokeTearsDownAnEstablishedDirectSessionThroughTheAnchor | 整链：真 cred revoke → 名册落盘 → 锚点热加载 → 拆流 | 跳过 SaveMembersMerged ⇒ 14.7 s 红 |
+| C8 | TestChainTheRateQuotaFlagThrottlesTheAnchorsTrunk | `--relay-max-bytes-per-sec` 真的节流 | 限额 ×0 ⇒ 44.2 s 红 |
+
+### 二、E6 产品缺口修复（主代理亲手）
+
+撤销拆中转活流时，请求方现在看到完整可操作理由（"this relay was torn down because a member of the relay was revoked: re-establish over a different path"）。实现：trunk 中止请求方腿时带 QUIC 流错误码 `StreamCodeRevoked=1`（**错误码=类**，不带成员 ID 与业务文本），请求方 `relaySession.Read` 翻译成类型化错误。**变异证明**：回退成码 0 ⇒ 请求方退回裸传输错 ⇒ 测试红；恢复 ⇒ 绿；`-race -count=2` 撤销族全绿。
+
+### 三、F4/F5/F6 容器 systemd 实测（Docker Desktop，Ubuntu 22.04，systemd 为 init，linux/arm64）
+
+- **F4**：`enable --now` → is-active=active，journalctl 有服务自身日志
+- **F5**：SIGTERM → 0.2 秒 inactive，`ExecMainStatus=0`（干净退出），同端口重启成功
+- **F6**：kill -9 → **1.07 秒**自动拉起新 PID（预算 5 秒），NRestarts 0→1
+
+环境诚实边界：容器非裸机、无真实 reboot（那是 F8）；一次性测试 unit，测完清理无残留。
+
+### 四、D3/D4 前端清理（web/src + 产物重建）
+
+- **多网切换弹窗**：`prod-container-mesh`/`acct_9f82c104`（假身份混真实 roster 版本）与 `ai-agent-sandbox-net`/`home-private-cloud` 全部移除；「当前激活网络」改为真实的本机自组网描述
+- **IsometricMeshCockpit.tsx**：`zone_anchor_hub` 的 9 处恒假三元取真分支（行为不变的机械清理）
+- **产物重建**：tsc 干净、vite 构建成功、`Cho0DJiV` 同步进 cockpit-dist
+- **活路径假名归零**：zone_anchor_hub/ai-agent-sandbox-net/home-private-cloud = 0；`prod-container-mesh`/`acct_9f82c104` 各剩 1 次 = 规范页豁免区内的文档示例（带免责句）
+- **守卫 20 个真跑 0 跳过全 PASS**：豁免表缩至规范页 8 项、残留表清空并钉缺席、三个 D4 场景守卫在新 bundle 上重推（五种造假变异子测试全部真拒）
+
+### 五、台账现值：✔45 / ◐5 / 未验2（guarded 41）
+
+剩余 7 格全部需网主或外部：D3（豁免口径裁定）· D4/D6（浏览器人工，oh-no T4）· E4（授权抓包）· E5（真公网 + rmem_max）· F8（reboot 授权）· F10（推送 SHA 真机复测）。
+
+### 六、本轮教训
+
+- **暂存漏文件的变体**：`git add -u <两个目录>` 按目录范围暂存，漏了第三个目录里另一条线改的文件 ⇒ CI 红（台账引用的测试在干净检出不存在）。**多线并行时暂存从 git status 清单出发，提交后必须看 git status 还剩什么。**
+- **守卫钉的是形状还是行为**——D4 静态守卫复核实证三种真实造假恒绿（`M=t.filter(...)` 前缀匹配逃逸）⇒ 改成「直接引用 vs 变换」后五种变换全拒。**一条守卫只钉住「当前产物的字面形状」，它就不是守卫，是快照。**
+- **extra-rows 无表头被 FNR>1 跳过**——ETL 管道里「每个文件的第一行都是表头」是隐含假设，写明才不会静默丢数据。
+
+### 七、★ join 夹具族的根因定位与修复（本轮收尾追加）
+
+之前记为「成因未知、负载敏感」的那族失败（Round 92/93/108/110 与本轮两连红），根因已定位并修掉——**是夹具的错，不是产品的错，也不是机器的错**：
+
+- **机制**：`JoinRelayTrunk` 按设计不自带重试（注释明说重试是调用方的职责，因为只有调用方知道一次失败值不值得重试）。而四处夹具（listener/bigfile/lossrepro/acceptance_more 的 joinBob 系）**单拨一次、用 `_ =` 把错误丢掉**。拨号预算 20 秒（`quicHandshakeTimeout`，direct.go:425）：-race 全量并行时一个被饿死的握手死掉后**无声无息**，轮询干等满 45–60 秒预算，报「the target never joined the trunk」却不带任何原因。隔离跑 3/3 秒绿是因为没东西饿它——19 个包的 race 负载才是变量。**每次红的测试不同**正是共享夹具病的外表。
+- **修复**：新共享 helper `dialJoinUntilJoined`（relaytrunk_joinfixture_test.go）——带退避重拨直到 join 条件成立；每条失败拨号把**原因**递给测试协程上日志（join 协程自己不 log，会 panic）。四处调用点全部改走它。**家族的第三位成员在 e2e 内部单元跑里现形**：`TestRunCatMovesEveryAcceptanceSizeByteExact/4096` 死在 15.00s——那是传输层自己的握手预算（`quicTransportHandshakeTimeout=15s`，direct.go:442），同一类「预算 × 负载」病、同一味药的一部分：`tests/run-tests.sh` 的内部 `go test ./...` 加 `-p 4`，把包并行压到 CI runner（2-4 核）的水平——红的是本地压力，不是代码。
+- **确定性守卫** `TestTheJoinFixtureRedialsWhenTheFirstDialFails`：staging 不靠时序——join 的第一步（`DialRelaySession` 拨号前先向 resolver 查干道公钥，direct.go:2045）被做成首错，任何握手重传都救不了第一拨，只有重拨能落地。**变异证据**：删掉重拨 ⇒ 60.03s 红（死前每条失败原因都在记录上）；恢复 ⇒ 0.14s 绿；`-race` 绿。
+- **staging 本身被变异体揭穿两次**：①死端口窗口 1.5s——短于拨号预算，首拨靠握手重传活到监听器上线，变异体照样过（守卫没钉住）；②窗口加到 11s——预算其实是 20s 不是 10s，变异体又过。③换 resolver 首错 staging 才把变异体打红。**给守卫造场景时，先问清被钉代码的真实预算，再让变异体当裁判。**
+- 处置更正：此前四轮记「成因未知」成立，今日起**不再成立**——本条即更正记录，family 状态改为「夹具已修、守卫已钉（变异红）」，不 claim 产品修复（产品不自带重试是 G 号缺陷修复后的正确设计，保持不变）。
