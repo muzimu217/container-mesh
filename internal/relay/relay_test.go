@@ -255,7 +255,14 @@ func TestRelayDuplicateRoleEvictsStaleWaiter(t *testing.T) {
 	// displaced peer is released promptly" is a real product property,
 	// and a slow machine must not be allowed to excuse a regression
 	// there. Widening this one does not weaken that one.
-	_ = b.SetReadDeadline(time.Now().Add(30 * time.Second))
+	//
+	// 30s was still not enough for the WORST box: oh-no-agent's round-130
+	// run (2-core container, -race, full-package load) timed this read out
+	// at 33.01s while the same build was green in isolation and on every
+	// other machine. The happy path still lands in 0-20ms — widening the
+	// FAILURE-path budget costs a green run nothing; it only stops a
+	// starved runner from reding a delivery that in fact arrived.
+	_ = b.SetReadDeadline(time.Now().Add(90 * time.Second))
 	got, err := b.Recv()
 	if err != nil {
 		t.Fatalf("B recv: %v", err)

@@ -452,6 +452,29 @@ Linux headless 安装代理在**两台真实机器**（175 OpenCloudOS 9.4 + 35 
 
 ## 当前门禁证据
 
+**★ Round 129 收尾（2026-11-29 12:24Z）· 提交后本地全绿**
+
+提交：`0cde3ebe`（部署修复）· `41de3cc`（静默判据）· `2f919fe`（台账降级）· `c74905fe`（两个夹具）
+**本地 tip `c74905f` · 领先远端 4 笔 · 未推**。
+
+| 检查 | 结果 |
+|---|---|
+| `gofmt -l .` / `go vet ./...` / `go build ./...` | 空 / PASS / PASS |
+| `go test ./... -race -count=1` | **PASS · 21 包 · exit 0**（负载 4.82） |
+| `bash .team/hub-certify-loop-test.sh` | **PASS · 16 条** |
+| `bash deploy/hub/selfcontained_test.sh` | PASS |
+| `bash tests/run-tests.sh --verbose --large` | **PASS · 49-0** |
+| `sh packaging/install_test.sh` | PASS |
+| `go run ./tools/acceptance check` | **ok · 52 cells, 0 problems** |
+| `go test ./tools/acceptance/...` | **12 条全过**（含看板与工具逐字节比对） |
+| `deploy/hub` 模块（独立 go.mod） | `go vet` + `go test -race` PASS |
+| 交叉编译 linux/amd64 · linux/arm64 · darwin/arm64 | PASS |
+
+**★ 期间又红过两次，同一个形状**：负载 20.63 时 `TestMeshBootstrapApprovalFlow` 红
+（`discovery.json` 还没落盘）、负载 7.37 时全量绿。
+**⇒ 那两个从周三就在跑的 WAN 实验成员（`/tmp/cmesh-wan-mac join`）已经停掉** ——
+**它们是常驻负载的来源之一**。
+
 **★ Round 129（2026-11-29 07:15Z）· 本地全绿**
 
 | 检查 | 结果 | 命令 |

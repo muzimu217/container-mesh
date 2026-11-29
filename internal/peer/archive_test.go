@@ -40,6 +40,15 @@ func TestDirectoryRoundTrip(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// ★ The fixture must obey the round-53 rule it wrote below: the umask
+	// only ever removes bits, so on a host running umask 0077 this
+	// WriteFile(0755) landed as 0700, the archive carried 0700, the
+	// extractor faithfully restored 0700 — and the exact-0755 assertion
+	// failed on the SOURCE side, before the extractor did anything
+	// (oh-no-agent round 130, reproduced locally). Re-state the mode.
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	// A PRIVATE-mode file must arrive no wider than sent (oh-no-agent round
 	// 53: the exec bit survived but 0700 landed as 0755 — the process umask
 	// only ever removes bits, so OpenFile cannot tighten a wide answer; the
