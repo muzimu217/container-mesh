@@ -105,9 +105,9 @@ M4 的外部四线（oh-no / doubao / kuku / netns）反复卡住的**不是产�
 | D1 | 面板页面可达 | `GET /panel` → **308** → `GET /panel/` → 200；308 带 `Cache-Control: no-store` | 锚点 + 面板令牌 | 外部代理（令牌由值守给） |
 | D2 | 面板令牌三态 | 无令牌 → 401；`?token=` 查询串 → **401**（只认 header）；`X-Panel-Token: <tok>` → 200 | 同上 | 外部代理 |
 | D3 | 面板无假数据 | 页面/产物里 `strings`/`grep` 命中 0 个演示设备名与假遥测字段 | 锚点二进制 | 外部代理 |
-| D4 | 面板名册真实性 | 3D 场景设备数 == `GET /api/mesh` 的 `members` 长度 | 同上 | 外部代理 |
+| D4 | 面板名册真实性 | 3D 场景设备数 == `GET /api/mesh` 的 `members` 长度。**渲染层**：真实浏览器、≥2 成员形态、图例与节点列表逐一对齐 payload；Go 侧另有场景来源/发布计数/载荷一致性三面守卫与五种造假变异 | 同上 | 外部代理 |
 | D5 | 离线成员保留 | 成员下线后仍出现在名册里，带 `last_seen` | 同上 | 外部代理 |
-| D6 | 聚合不把缺失当零 | 某成员遥测缺失时，聚合卡显示 `未采集`，**不是** `0.0 MB/s` | 同上 | 外部代理 |
+| D6 | 聚合不把缺失当零 | 某成员遥测缺失时，聚合卡显示 `未采集`，**不是** `0.0 MB/s`。**渲染层**：真实浏览器、全页扫描速率单位零命中；Go 侧另有 payload 守卫，三种名册形态下 9 个字段全为「未采集」 | 同上 | 外部代理 |
 
 ### 2.5 中转（干道）四项
 
@@ -1034,9 +1034,9 @@ rc=2 是用法错误（命令写错了），rc=1 是运行时失败（环境或�
 | D1 | ✔ | 787964d | internal/relay/cockpit_test.go:TestPanelRedirectsToItsSlashForm,TestCockpitAssetsLoadThroughTheMount,TestCockpitIsServedAtPanel | CI | 2026-11-14 |
 | D2 | ◐ — 缺：被测 SHA `b2cea76` **不携带**那个测试（引入它的是 `abf651f`，而 `abf651f` 不是 `b2cea76` 的祖先）⇒「在某个 SHA 上验过」不成立。Round 129 复核：`git show b2cea76:internal/relay/panel_test.go` 里该测试名 **0 命中** | b2cea76 | internal/relay/panel_test.go:TestPanelDataRequiresToken,TestPanelRejectsTokenInQueryString,TestPanelPayloadMatchesRoster | CI | 2026-11-12 |
 | D3 | ◐ — 缺：字面「命中 0 个」未达成——规范页 4 个示意设备名（anchor-hk-01/gpu-trainer-02/ci-runner-ephemeral/home-nas-vault）按豁免表保留在规范页区域内（带免责句、次数钉死）；活面板路径的 4 个假网络名/账号名已清零并重建产物（新 bundle Cho0DJiV）。需网主裁定豁免口径（正式写进判据）或接受当前状态记 ✔。 | 8e72672b399f6a6e2ecb060fac53a01748f8a4a5 | internal/relay/cockpit_test.go:TestCockpitHasNoDemoControls; internal/relay/cockpit_test.go:TestCockpitShippedBinaryCarriesNoDemoContent; internal/relay/cockpit_test.go:TestCockpitDemoNameExemptionStaysOnTheSpecPage; internal/relay/cockpit_test.go:TestCockpitLivePathNamesNoUnknownIdentity | CI | 2026-11-28 |
-| D4 | ◐ — 缺：渲染层人工验证——浏览器里数 3D 场景节点数并与 /api/mesh 的 members 长度对齐（oh-no 已认领 T4）。Go 侧：场景节点来源/发布计数/载荷一致性三面已钉，五种造假变异全拒（重建产物 Cho0DJiV 后重推）。 | 8e72672b399f6a6e2ecb060fac53a01748f8a4a5 | internal/relay/cockpit_test.go:TestCockpitSceneDrawsOneNodePerRosterMember; internal/relay/cockpit_test.go:TestCockpitSceneCountGuardRejectsAFakedRoster; internal/relay/cockpit_test.go:TestCockpitSceneDeviceCountMatchesTheRosterMembers | CI | 2026-11-28 |
+| D4 | ✔ | bf0472b0ec429d7d4d1503d43c973a45b554ee4f | internal/relay/cockpit_test.go:TestCockpitSceneDrawsOneNodePerRosterMember; internal/relay/cockpit_test.go:TestCockpitSceneCountGuardRejectsAFakedRoster; internal/relay/cockpit_test.go:TestCockpitSceneDeviceCountMatchesTheRosterMembers | 外部测试员（渲染层） | 2026-11-29 |
 | D5 | ✔ | 042013e | internal/relay/panel_test.go:TestPanelShowsLastSeenForOfflineMember; internal/cli/status_test.go:TestStatusReportJSONIsStableAndKeepsOfflineMembers | CI | 2026-11-14 |
-| D6 | ◐ — 缺：渲染层人工验证——浏览器里聚合卡显示「未采集」而不是 `0.0 MB/s`。**Go 那一半已补**（`internal/relay/cockpit_notcollected_test.go`，`TestThePayloadSaysNotCollectedInsteadOfAFakeZero`，`fa4cf60`，三种名册形态下 9 个字段全为「未采集」、payload 无任何速率单位）。**注**：原 note 写的「需实现线补一条 Go 断言」**已过期** ⇒ 本轮从「未验」升为「◐」（只剩渲染层） | fa4cf60 | internal/relay/cockpit_notcollected_test.go:TestThePayloadSaysNotCollectedInsteadOfAFakeZero | 外部测试员（渲染层） | 2026-11-29 |
+| D6 | ✔ | bf0472b0ec429d7d4d1503d43c973a45b554ee4f | internal/relay/cockpit_notcollected_test.go:TestThePayloadSaysNotCollectedInsteadOfAFakeZero | 外部测试员（渲染层） | 2026-11-29 |
 | E1 | ✔ | bb1e225 | internal/cli/m4acceptance_runtime_test.go:TestTheStartupBannerSaysWhetherTheTrunkIsOn | CI | 2026-11-25 |
 | E2 | ✔ | 8e72672b399f6a6e2ecb060fac53a01748f8a4a5 | TestChainJoinCarriesTheTrunkFlagsAndJoinsTheTrunk | CI | 2026-11-28 |
 | E3 | ✔ | 8e72672b399f6a6e2ecb060fac53a01748f8a4a5 | TestChainSendToDeliversThroughTheRelayToAPureOutboundPeer | CI | 2026-11-28 |
