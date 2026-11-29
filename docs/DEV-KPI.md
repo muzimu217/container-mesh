@@ -716,7 +716,40 @@ systemd unit）· CI 里跑它的三个步骤 · `.team/hub-certify-loop.sh` 整
 `check` 仍报 `52 cells, 0 problems`、**exit 0**。
 **⇒ 「被测 SHA 携带该测试」目前是文档里的一句话，不是 CI 里的断言。**
 
-**★ 台账最新：✔ 44 / ◐ 7 / 未验 1（离封口条件「✔ = 52」差 8 格）**
+**★ 台账最新：✔ 46 / ◐ 5 / 未验 1（离封口条件「✔ = 52」差 6 格）**
+
+**★ F4 / F5 升格 ✔ —— ★ 容器里能跑「真 systemd」**
+
+**★ 关键突破**：`almalinux:9` 里 `/usr/lib/systemd/systemd` **作 PID 1**
+⇒ `systemctl is-system-running` → `running`、`enable --now` 真能起服务、`journalctl` 真有日志。
+★ 容器以 `--privileged --cgroupns=host` 起，场景用 `docker exec` 在容器内跑
+（systemd 子进程连不上 systemd 私有 bus）；二进制按 **daemon 的架构**交叉编译。
+
+| 格 | 实测 |
+|---|---|
+| **F4** | `ActiveState=active` · `NRestarts=0` · journal 有服务自身日志 · unit 被 symlink 进 `multi-user.target.wants` —— **跑的是仓库里那份 unit** |
+| **F5** | `ExecMainCode=1 ExecMainStatus=0 Result=success`，停机 **0.035 s**，UDP 直连端口立刻可重绑，同端口立刻重启成功 |
+
+**★ 「场景不许自己写死答案」**：有一条守卫断言 harness 里**没有** `echo active` / `echo inactive`。
+**★ 还有一条守卫**说「出货 unit 仍声明着场景断言的那个机制」——
+**否则测试会绿着，而 unit 已经丢了 `Restart=on-failure`。**
+
+**★ F5 的一个真实陷阱**：SIGTERM 若落在**还没装上 signal handler** 的进程上，
+得到的是 `ExecMainCode=2 / ExecMainStatus=15`（被信号杀死）而不是 0 ——
+**两者从外面看一样，只有 code 能区分** ⇒ 场景用 journal cursor 等服务**自己打出 listening banner**
+之后才发信号，并**同时断言 code=1 与 status=0**。
+
+**★ F6 仍留 ◐ —— 判据的字面口径与出货 unit 自相矛盾（要网主裁）**：
+判据写「≤5 s 自动拉起」，而两个出货 unit 都写 `RestartSec=5s`
+⇒ **字面「≤5s」满足不了**；实测 **5.04–5.16 s**（8 轮），
+对照实验（改 `RestartSec` 为 1s/2s/5s）得 **1.03 / 2.05 / 5.04 s** ⇒ **恢复时间 = RestartSec + 调度**。
+**★ 机制本身已由 CI 自动断言并全绿**（旧 PID 162 → 新 PID 4325 · NRestarts 0→1），
+**★ 断言钉在机制上而时间只作事实上报 —— 收紧那个预算是产品决定。**
+
+**★ 偏离一处，是容器限制不是 unit 缺陷**：容器里 systemd 送不进 `LoadCredential` 的文件
+（252/255 都实测 · 约 20 种容器组合）⇒ 用容器专用 drop-in 换投递方式
+（`BindReadOnlyPaths` + 导出同一个 `${CREDENTIALS_DIRECTORY}`），
+**ExecStart 一字未改、令牌仍不进命令行与环境**。
 
 **★ 性能线找到了 E5 的「第二个因素」—— ★ 一个可量化、且与真机错误串逐字一致的机制**
 

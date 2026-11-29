@@ -7124,3 +7124,92 @@ load 一度 24.39 —— **它在那个状态下没有采信任何数字**，等
 **无条件逐字节校验，没有任何开关**；全仓 `grep "含校验|不含校验"` 只命中 `docs/PLAN.md:81` 那条待决记录本身。
 **⇒ bench 现在仍然只有一个数。**
 
+## 四十一、★ Round 130 续：★ F4 / F5 升格 —— ★ 容器里能跑**真 systemd**
+
+### 一、★ 那三格缺的是什么
+
+F4 / F5 / F6 卡在同一个形状上：**证据指针指向 unit 文件（方法），不是结果**；
+真正的结果在 ROUND-LOG（Round 79 裸机 / Round 111 容器），**但不在被测 SHA 上**。
+
+**★ 核心问题于是变成一个：★ 能不能让「结果」落在被测 SHA 上？**
+**★ 答案：能 —— 而且容器里能跑真 systemd。**
+
+### 二、★ 突破：`almalinux:9` 里 systemd **作 PID 1**
+
+```
+docker run --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw almalinux:9
+# /usr/lib/systemd/systemd 作 PID 1
+# systemctl is-system-running → running
+# systemctl enable --now 真能起服务 · journalctl 真有日志
+```
+
+**★ 为什么不用 `debian:bookworm-slim`** —— 它没有 systemd，装它会让每次跑都依赖包镜像。
+**★ 为什么用 `docker exec` 而不是 systemd 的子进程** —— **子进程连不上 systemd 的私有 bus。**
+**★ 二进制按「daemon 的架构」交叉编译**，不是宿主的架构。
+
+### 三、★ 实测
+
+| 格 | 实测 | 断言 |
+|---|---|---|
+| **F4** | `ActiveState=active` · `NRestarts=0` · journal 有服务自身日志 · unit 被 symlink 进 `multi-user.target.wants` | 全断言 |
+| **F5** | `ExecMainCode=1 ExecMainStatus=0 Result=success`，停机 **0.035 s**；UDP 端口立刻可重绑；同端口立刻重启成功 | 全断言 |
+| **F6** | `old_pid=162 new_pid=4325 NRestarts=0→1 recovery=5.043s` | **断言机制**，时间只上报 |
+
+**★ 跑的是仓库里那份 unit**（`packaging/systemd/cmesh-discovery.service` 与
+`deploy/anchor/systemd/cmesh-serve-discovery.service` 是不同文件，**各自独立跑一遍**）。
+
+### 四、★ 而它写了两条守卫，防的正是「测试绿着而东西已经变了」
+
+**① 「场景不许自己写死答案」** ——
+**有一条守卫断言 harness 里没有 `echo active` / `echo inactive`**：
+**一个替身会回答 active，真 systemd 不会。**
+
+**② 「出货 unit 仍声明着场景断言的那个机制」** ——
+**否则测试会绿着，而 unit 已经丢了 `Restart=on-failure`。**
+
+### 五、★ F5 的一个真实陷阱
+
+**SIGTERM 若落在「还没装上 signal handler」的进程上，得到的是
+`ExecMainCode=2 / ExecMainStatus=15`（被信号杀死）而不是 `0`。**
+**★ 两者从外面看一样，只有 code 能区分。**
+
+**⇒ 场景用 journal cursor 等服务「自己打出 listening banner」之后才发信号，
+并同时断言 code=1 与 status=0。**
+
+**★ 而「端口立即可重绑」指的是 UDP 直连端口** ——
+TCP 端口被节点自身 self-announce 的 TIME_WAIT 占着，**那是内核行为，不是产品承诺的范围**。
+
+### 六、★ ★ F6 仍留 ◐：★ 判据的字面口径与出货 unit **自相矛盾**
+
+判据原文：「kill -9 → **≤5 s** 自动拉起」。
+**★ 而两个出货 unit 都写 `RestartSec=5s`** ——
+**systemd 要等满 5 s 才拉新进程，最早也是 5 s + 调度 ⇒ 字面「≤5s」出货 unit 满足不了。**
+
+**★ 实测（真 systemd 252 · 8 轮）：5.04–5.16 s**
+**★ 对照实验**（同一个 unit 改 `RestartSec` 为 1s/2s/5s）得 **1.03 / 2.05 / 5.04 s**
+⇒ **恢复时间 = RestartSec + 调度。**
+
+**★ 所以断言钉在「机制」上**（systemd 自己把进程带回来了：新 PID + NRestarts 递增），
+**而时间只作事实上报** ——
+**★ 收紧那个预算是产品决定（更短的 RestartSec），不是这条回归能悄悄定的。**
+**★ 而改判据口径是网主的动作 —— 本轮未改。**
+
+### 七、★ 偏离一处：**是容器限制，不是 unit 缺陷**
+
+**容器里 systemd 送不进 `LoadCredential=` 的文件** ——
+systemd 252 与 255 都实测，`/run/credentials/<unit>/` 是空的，
+服务死于 `status=2/INVALIDARGUMENT`。
+**★ 试过约 20 种容器组合**（特权与否 · cgroupns · `/run` bind · `/dev/shm` 共享或私有 ·
+预建并 chown 凭据目录 · 有无 `container=docker`）—— **全部送不进。**
+
+**⇒ 用容器专用 drop-in 换投递方式**：`LoadCredential=` 清空，
+改成同文件 `BindReadOnlyPaths` + 导出同一个 `${CREDENTIALS_DIRECTORY}`。
+**★ ExecStart 一字未改，令牌仍不进命令行/环境，实测别的非特权用户读不到。**
+**★ 换的是「投递」，不是「契约」** —— **但这一层偏离必须由网主知情。**
+
+### 八、★ 还没做到的
+
+- **F8（reboot 恢复）没碰** —— 容器没有真 reboot，**仍需网主放行或一台可重启的 disposable VM**。
+- **不是裸机** —— 真机是 systemd 255 / OpenCloudOS 9.4，容器里是 252，CI 上是 249/252。
+- **台账本轮只升了 F4 / F5**；**F6 留 ◐ 并写清了原因与两个选项**。
+
