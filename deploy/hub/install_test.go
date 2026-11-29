@@ -95,6 +95,22 @@ func newFakeHost(t *testing.T) *fakeHost {
 // the machine — and in the sandbox the group is only a stub's idea of
 // one. So the stub drops the ownership flags and does the filesystem
 // part, which is what the assertions are about.
+//
+// ★ A FLAG THAT NEEDS A VALUE MUST HAVE ONE, OR THE STUB FAILS.
+//
+// The argument loop used to run `shift 2` for `-o` and `-g`. When the
+// flag was the LAST argument, `shift 2` failed — and a failed `shift`
+// does not advance the loop, so the loop spun forever on the same
+// argument.
+//
+// ★ That is not a theoretical bug: it happened. A test run left a
+// process burning 64% of a core for FOUR HOURS AND TWENTY-ONE
+// MINUTES, because `install -d -g` arrived with the `-g` value
+// missing. The process was still there hours later, still hot.
+//
+// So a flag that arrives without its value is now an ERROR: the stub
+// says so and exits non-zero. A stub that cannot answer must say it
+// cannot answer — it must never hang.
 const installStub = `#!/bin/sh
 printf 'install: %s\n' "$*" >> "$CMESH_FAKE_LOG"
 mode=""
@@ -104,8 +120,18 @@ dst=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-d) isdir=1; shift ;;
-	-m) mode="$2"; shift 2 ;;
-	-o|-g) shift 2 ;;
+	-m)
+		if [ $# -lt 2 ]; then
+			echo "install: -m needs a value" >&2
+			exit 2
+		fi
+		mode="$2"; shift 2 ;;
+	-o|-g)
+		if [ $# -lt 2 ]; then
+			echo "install: $1 needs a value" >&2
+			exit 2
+		fi
+		shift 2 ;;
 	-*) shift ;;
 	*) if [ "$isdir" = "1" ]; then dst="$1"; elif [ -z "$src" ]; then src="$1"; else dst="$1"; fi; shift ;;
 	esac
@@ -553,6 +579,80 @@ func TestTheHubInstallDoesNotCleanUpWithARecursiveDelete(t *testing.T) {
 	for _, c := range h.calls(t) {
 		if strings.Contains(c, "rm -rf") {
 			t.Errorf("the cleanup uses a recursive delete: %q", c)
+		}
+	}
+}
+
+// ★ THE REMOTE BLOCK MUST RECEIVE ITS CONFIGURATION.
+//
+// ★ This assertion exists because nothing checked it, and the failure it
+// would have caught is not hypothetical.
+//
+// A run of this test left a process burning 64% of a core for FOUR
+// HOURS AND TWENTY-ONE MINUTES. The call log it left behind said:
+//
+//	install: -d -o cmesh-hub -g cmesh-hub -m 0700
+//	useradd:
+//	install: -d -g
+//
+// Three things are wrong in three lines:
+//   - the `install` line has an EMPTY "$HUB_DIR" — the directory the
+//     remote block is supposed to create;
+//   - the `useradd` line has NO ARGUMENTS AT ALL;
+//   - the last `install` has a `-g` with NO VALUE.
+//
+// The third one is what kept the process alive: the stub's argument
+// loop ran `shift 2` for a flag that had no value, a failed `shift` does
+// not advance the loop, and the loop spun on the same argument forever.
+//
+// ★ So the configuration must be checked where it crosses the boundary:
+// the remote block must be given HUB_DIR, and the value it is given
+// must be the one the caller set. A stub that silently drops a
+// variable is worse than a stub that refuses one — because the test
+// still goes green.
+func TestTheRemoteBlockReceivesItsConfiguration(t *testing.T) {
+	h := newFakeHost(t)
+	out, rc := h.run(t, "active", "200")
+	t.Logf("install.sh exit=%d\n%s", rc, out)
+	if rc != 0 {
+		t.Fatalf("the installer exited %d:\n%s", rc, out)
+	}
+
+	wantDir := filepath.Join(h.Root, "hubdir")
+	calls := h.calls(t)
+
+	// The remote block must be handed the directory, and the directory
+	// it creates must be the one the caller named.
+	sawTheDirectory := false
+	for _, c := range calls {
+		if strings.Contains(c, "install:") && strings.Contains(c, wantDir) {
+			sawTheDirectory = true
+		}
+	}
+	if !sawTheDirectory {
+		t.Errorf("the remote block never created the directory it was given (%q).\nThe calls:\n%s",
+			wantDir, strings.Join(calls, "\n"))
+	}
+
+	// ★ AND NO CALL MAY CARRY A FLAG WITHOUT ITS VALUE.
+	//
+	// A flag without a value is what spun the stub for four hours, so
+	// the guard is on the CALL LOG, not on the stub: the stub now
+	// refuses such a flag, and this asserts that none was ever made.
+	for _, c := range calls {
+		for _, f := range []string{"install:", "useradd:", "groupadd:"} {
+			if !strings.HasPrefix(c, f) {
+				continue
+			}
+			fields := strings.Fields(strings.TrimPrefix(c, f))
+			for i, a := range fields {
+				if a != "-o" && a != "-g" && a != "-m" {
+					continue
+				}
+				if i+1 >= len(fields) {
+					t.Errorf("the call %q carries %s with NO value — that is what spun the stub for four hours", c, a)
+				}
+			}
 		}
 	}
 }

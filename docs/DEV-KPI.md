@@ -452,6 +452,26 @@ Linux headless 安装代理在**两台真实机器**（175 OpenCloudOS 9.4 + 35 
 
 ## 当前门禁证据
 
+**★ Round 129 收尾二（2026-11-29 13:01Z）· 清理后本地全绿**
+
+**★ 清理**：一个烧了 4 小时 21 分的死循环进程已停 · 两个周三遗留的实验成员
+（`/tmp/cmesh-wan-mac join`）已停 · `/tmp` 下 **324 MB** 的实验残留已删
+（`cmesh-anchor-*` / `cmesh-ci` / `cmesh-wan-lab` / `cmesh-work` / `cmesh-m4-7-run` 等）。
+**★ 无 cron 自动化在跑**（`CronList` 为空）。
+
+**★ 清理后的门禁（负载 3.45）**：
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./... -race -count=1` | **PASS · 21 包 · exit 0** |
+| `bash .team/hub-certify-loop-test.sh` | **PASS · 16 条** |
+| `bash deploy/hub/selfcontained_test.sh` | PASS |
+| `bash tests/run-tests.sh --verbose --large` | **PASS · 49-0** |
+| `sh packaging/install_test.sh` | PASS |
+| `go run ./tools/acceptance check` | **ok · 52 cells, 0 problems** |
+| `go test ./tools/acceptance/...` | **12 条全过** |
+| `deploy/hub` 模块 | `go vet` + `go test -race` PASS |
+
 **★ Round 129 收尾（2026-11-29 12:24Z）· 提交后本地全绿**
 
 提交：`0cde3ebe`（部署修复）· `41de3cc`（静默判据）· `2f919fe`（台账降级）· `c74905fe`（两个夹具）
@@ -596,6 +616,38 @@ maxRelayPayloadForLegs(binary,json) =  785408   ← 写方被告知的上限
 
 **★ 负载降下来之后的完整门禁**：`go test ./... -race -count=1` → **21 包全绿 · exit 0** ·
 `internal/cli` 全包 ok 351.736s · `internal/mesh` 全包 ok（连跑两次）· e2e 49-0 · 验收工具 12 条全过。
+
+**★ ★ 我自己烧了四个小时 CPU —— 测试替身死循环**
+
+**★ 现象**：进程表里一个 `/bin/sh .../stub/install -d -g` 已经跑了
+**4 小时 21 分，CPU 64%**，父进程是 `deploy/hub/install.sh root@test.invalid`
+—— **那是我这一轮写的回归的替身**。
+
+**★ 根因**：替身的参数循环对 `-o` / `-g` / `-m` 走 `shift 2`。
+**当旗标是最后一个参数时只剩 1 个参数，`shift 2` 失败 ——
+而一个失败的 `shift` 不推进循环 ⇒ 死循环。**
+
+**★ 它留下的日志把整条链写出来了**：
+`install: -d -o cmesh-hub -g cmesh-hub -m 0700`（`$HUB_DIR` 空）·
+`useradd:`（无参数）· `install: -d -g`（**`-g` 没有值 —— 就是它卡住的那次调用**）。
+
+**★ 修法**：**答不上来的替身必须说答不上来** —— 旗标缺值 ⇒ 报错退出，绝不空转。
+
+**★ 守卫**（`deploy/hub/stubhang_test.go`，三条）：
+缺值旗标必须被拒（**20 秒墙钟预算**）· 缺值 mode 必须被拒 ·
+**★ 而替身仍然干正事**（带值的调用必须仍然建出目录 ——
+**一条「什么都拒」的替身也能通过前两条 ⇒ 必须有第三条**）。
+
+**★ 突变验证**：变异体被杀，**而且它复现的正是那四小时的形状**（20 秒还在跑）。
+
+**★ ★ 而这条守卫的第一版自己也留了热进程**：
+用 `cmd.Run()`，超时后 `t.Fatalf` ⇒ **那个死循环被留在后台继续烧**。
+**⇒ 「一个失败的测试必须把热进程带走」** ——
+**一个抓挂起的守卫，如果自己留下一个挂起的进程，就是把一个热进程变成两个。**
+**⇒ 现在用 `cmd.Start()` + `t.Cleanup` kill + wait；变异体跑完后再查：进程数 = 0。**
+
+**★ 门禁红过两次的答案也是它**：负载 14.85 / 20.63 时红，3.27 / 4.82 时绿。
+**★ 另一个来源**：周三就在跑的两个实验成员（`/tmp/cmesh-wan-mac join`），已停掉。
 
 **★ 看板的标记错误也修了**：HEAD 7 处 → 现在 **0 处**（`html.parser` 逐标签核对：
 多一个 `</b>`、一个没闭合的 `<strong>`、一个 `</p>` 提前关闭、一处 `<span>` 多余闭合）。

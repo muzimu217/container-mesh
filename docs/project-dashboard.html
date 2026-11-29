@@ -355,6 +355,25 @@ MainPID 未变，备份数未增）
 <b>★ 而「负载敏感的失败」这条纪律缺了前半句</b>：
 不是「这台机器慢」，而是 <b>「谁在跟门禁抢机器」</b>
 ⇒ <b>派单规则已改</b>：要跑 <code>go test</code> 的线，<b>回信里必须写上跑它时的负载</b>
+<b style="color:var(--red)">★ ★ 我自己烧了四个小时 CPU —— ★ 测试替身死循环</b>
+<b>现象</b>：进程表里一个 <code>/bin/sh .../stub/install -d -g</code> 已经跑了
+<b>4 小时 21 分，CPU 64%</b>，父进程是 <code>deploy/hub/install.sh root@test.invalid</code>
+—— <b>那是我这一轮写的回归的替身</b>
+<b>根因</b>：替身的参数循环对 <code>-o</code> / <code>-g</code> / <code>-m</code> 走 <code>shift 2</code>。
+<b>当旗标是最后一个参数时只剩 1 个参数，<code>shift 2</code> 失败</b> ——
+<b>而一个失败的 <code>shift</code> 不推进循环 ⇒ 死循环</b>
+<b>它留下的日志把整条链写出来了</b>：
+<code>install: -d -o cmesh-hub -g cmesh-hub -m 0700</code>（<code>$HUB_DIR</code> 空）·
+<code>useradd:</code>（无参数）· <code>install: -d -g</code>（<b><code>-g</code> 没有值 —— 就是它卡住的那次调用</b>）
+<b>修法</b>：<b>答不上来的替身必须说答不上来</b> —— 旗标缺值 ⇒ 报错退出，绝不空转
+<b>守卫</b>（三条）：缺值旗标必须被拒（<b>20 秒墙钟预算</b>）· 缺值 mode 必须被拒 ·
+<b>★ 而替身仍然干正事</b>（带值的调用必须仍然建出目录 ——
+<b>一条「什么都拒」的替身也能通过前两条 ⇒ 必须有第三条</b>）
+<b>突变验证</b>：变异体被杀，<b>而且它复现的正是那四小时的形状</b>（20 秒还在跑）
+<b style="color:var(--yellow)">★ 而这条守卫的第一版自己也留了热进程</b>：
+用 <code>cmd.Run()</code>，超时后 <code>t.Fatalf</code> ⇒ <b>那个死循环被留在后台继续烧</b>
+<b>⇒ 「一个失败的测试必须把热进程带走」</b> ——
+<b>一个抓挂起的守卫，如果自己留下一个挂起的进程，就是把一个热进程变成两个</b>
 <b style="color:var(--cyan)">★ 这块看板自己的标记错误也修了</b>：<b>HEAD 7 处 → 现在 0 处</b>
 （<code>html.parser</code> 逐标签核对：<b>多一个 <code>&lt;/b&gt;</code></b>、<b>一个没闭合的
 <code>&lt;strong&gt;</code></b>、<b>一个 <code>&lt;/p&gt;</code> 提前关闭</b>、<b>一处 <code>&lt;span&gt;</code> 多余闭合</b>）
