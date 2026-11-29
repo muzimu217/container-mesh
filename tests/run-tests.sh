@@ -136,7 +136,12 @@ if [ "$QUICK" = "no" ]; then
     #
     # The rule is the same one the credential section follows: a red
     # prints its evidence.
-    if ( cd "$ROOT" && go test ./... ) > "$TMP/unit.log" 2>&1; then
+    #
+    # -p 4 把同时编译/运行的包数压到 CI runner 的水平（2-4 核）。核多的
+    # 机器上全并行会把 internal/mesh 里那些「预算只有 15-20 秒」的拨号挤
+    # 到超时（quicTransportHandshakeTimeout=15s、quicHandshakeTimeout=20s），
+    # 红的是本地压力而不是代码。同一个测试面，同一种压力口径。
+    if ( cd "$ROOT" && go test ./... -p 4 ) > "$TMP/unit.log" 2>&1; then
         ok "go test ./..."
     else
         bad "go test ./..." "单元测试失败"

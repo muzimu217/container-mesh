@@ -1082,30 +1082,21 @@ func TestTheRelayCarriesThreeMebibytesByteForByte(t *testing.T) {
 func (f *relayFixture) joinBobHolding(t *testing.T) <-chan Session {
 	t.Helper()
 	sessions := make(chan Session, 4)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() {
-		_ = JoinRelayTrunk(ctx, RelayJoinConfig{
-			Device:    f.bob,
-			Resolver:  MemberListAdapter{List: f.members},
-			Trunk:     f.hub.ID(),
-			Endpoints: []string{f.hubAddr},
-			OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
-				sessions <- sess
-				// HOLD the session until the test ends. A session that
-				// is released ends the relayed flow, and then a
-				// revocation would prove nothing.
-				<-time.After(2 * time.Minute)
-				return nil
-			},
-		})
-	}()
-	deadline := time.Now().Add(45 * time.Second)
-	for f.joiners.Count() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the target never joined the trunk")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// The shared fixture join: redials with every failure logged, the
+	// way the product tells a caller to (JoinRelayTrunk does not retry).
+	dialJoinUntilJoined(t, 45*time.Second, func() bool { return f.joiners.Count() > 0 }, RelayJoinConfig{
+		Device:    f.bob,
+		Resolver:  MemberListAdapter{List: f.members},
+		Trunk:     f.hub.ID(),
+		Endpoints: []string{f.hubAddr},
+		OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
+			sessions <- sess
+			// HOLD the session until the test ends. A session that
+			// is released ends the relayed flow, and then a
+			// revocation would prove nothing.
+			<-time.After(2 * time.Minute)
+			return nil
+		},
+	})
 	return sessions
 }

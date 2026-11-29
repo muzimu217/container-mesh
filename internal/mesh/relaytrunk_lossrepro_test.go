@@ -800,32 +800,25 @@ func TestTheRelayPathSurvivesTheMeasuredPathProfile(t *testing.T) {
 // (the proxy is what injects the path's loss or delay).
 func (f *bigFileFixture) joinBobAt(t *testing.T, addr string) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() {
-		_ = JoinRelayTrunk(ctx, RelayJoinConfig{
-			Device:    f.bob,
-			Resolver:  MemberListAdapter{List: f.members},
-			Trunk:     f.hub.ID(),
-			Endpoints: []string{addr},
-			OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
-				return ServeRelayedSession(kind, requester, sess, ListenerConfig{
-					InboxDir: f.inbox,
-					OnFile: func(from identity.DeviceID, savedPath string, h FileHeader) {
-						t.Logf("the target saved %s (%d bytes)", savedPath, h.Size)
-					},
-				})
-			},
-		})
-	}()
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		if f.joiners.Count() > 0 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("the target never joined the trunk")
+	// The target's leg goes through a proxy of its own (the proxy is
+	// what injects the path's loss or delay), so the endpoint is a
+	// parameter. The join itself is the shared fixture join: the one
+	// that redials, because a single starved dial used to cost the
+	// whole gate run.
+	dialJoinUntilJoined(t, 60*time.Second, func() bool { return f.joiners.Count() > 0 }, RelayJoinConfig{
+		Device:    f.bob,
+		Resolver:  MemberListAdapter{List: f.members},
+		Trunk:     f.hub.ID(),
+		Endpoints: []string{addr},
+		OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
+			return ServeRelayedSession(kind, requester, sess, ListenerConfig{
+				InboxDir: f.inbox,
+				OnFile: func(from identity.DeviceID, savedPath string, h FileHeader) {
+					t.Logf("the target saved %s (%d bytes)", savedPath, h.Size)
+				},
+			})
+		},
+	})
 }
 
 // isCorruptTransfer reports whether the error says the DATA was wrong

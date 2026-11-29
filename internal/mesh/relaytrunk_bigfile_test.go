@@ -119,34 +119,24 @@ func (f *bigFileFixture) startHub(t *testing.T) {
 // connected, and the anchor comes to it over that connection.
 func (f *bigFileFixture) joinBob(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() {
-		_ = JoinRelayTrunk(ctx, RelayJoinConfig{
-			Device:    f.bob,
-			Resolver:  MemberListAdapter{List: f.members},
-			Trunk:     f.hub.ID(),
-			Endpoints: []string{f.hubAddr},
-			OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
-				// The REAL dispatch: a file session is served by
-				// receiveFile, exactly as on the direct path.
-				return ServeRelayedSession(kind, requester, sess, ListenerConfig{
-					InboxDir: f.inbox,
-					OnFile: func(from identity.DeviceID, savedPath string, h FileHeader) {
-						t.Logf("the target saved %s (%d bytes)", savedPath, h.Size)
-					},
-				})
-			},
-		})
-	}()
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
-		if f.joiners.Count() > 0 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("the target never joined the trunk")
+	// The shared fixture join: redials with every failure logged, the
+	// way the product tells a caller to (JoinRelayTrunk does not retry).
+	dialJoinUntilJoined(t, 45*time.Second, func() bool { return f.joiners.Count() > 0 }, RelayJoinConfig{
+		Device:    f.bob,
+		Resolver:  MemberListAdapter{List: f.members},
+		Trunk:     f.hub.ID(),
+		Endpoints: []string{f.hubAddr},
+		OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
+			// The REAL dispatch: a file session is served by
+			// receiveFile, exactly as on the direct path.
+			return ServeRelayedSession(kind, requester, sess, ListenerConfig{
+				InboxDir: f.inbox,
+				OnFile: func(from identity.DeviceID, savedPath string, h FileHeader) {
+					t.Logf("the target saved %s (%d bytes)", savedPath, h.Size)
+				},
+			})
+		},
+	})
 }
 
 // relayOnlyPicker returns a picker that offers the relay path. The target

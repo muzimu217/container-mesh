@@ -140,34 +140,24 @@ func (f *relayFixture) startHub(t *testing.T, samePort bool) {
 func (f *relayFixture) joinBob(t *testing.T) <-chan Session {
 	t.Helper()
 	sessions := make(chan Session, 8)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go func() {
-		_ = JoinRelayTrunk(ctx, RelayJoinConfig{
-			Device:    f.bob,
-			Resolver:  MemberListAdapter{List: f.members},
-			Trunk:     f.hub.ID(),
-			Endpoints: []string{f.hubAddr},
-			OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
-				sessions <- sess
-				// The session is handed to the test, which owns it from
-				// here on: the handler must NOT read from it, or it would
-				// eat the payload the test is about to assert on.
-				return nil
-			},
-		})
-	}()
-	// The join must land before the request: the trunk refuses a relay
-	// to a member that has not joined.
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
-		if f.joiners.Count() > 0 {
-			return sessions
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatal("the target never joined the trunk")
-	return nil
+	// The shared fixture join: redials with every failure logged, the
+	// way the product tells a caller to (JoinRelayTrunk does not retry).
+	dialJoinUntilJoined(t, 45*time.Second, func() bool { return f.joiners.Count() > 0 }, RelayJoinConfig{
+		Device:    f.bob,
+		Resolver:  MemberListAdapter{List: f.members},
+		Trunk:     f.hub.ID(),
+		Endpoints: []string{f.hubAddr},
+		OnSession: func(sess Session, requester identity.DeviceID, kind string) error {
+			sessions <- sess
+			// The session is handed to the test, which owns it from
+			// here on: the handler must NOT read from it, or it would
+			// eat the payload the test is about to assert on.
+			return nil
+		},
+	})
+	// The join has landed; the trunk now refuses a relay to a member
+	// that has not joined, so the requester side can start.
+	return sessions
 }
 
 // TestRelayListenerServesARequesterEndToEnd is the test the round-61
