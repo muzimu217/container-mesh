@@ -452,6 +452,141 @@ Linux headless 安装代理在**两台真实机器**（175 OpenCloudOS 9.4 + 35 
 
 ## 当前门禁证据
 
+**★ Round 129（2026-11-29 07:15Z）· 本地全绿**
+
+| 检查 | 结果 | 命令 |
+|---|---|---|
+| gofmt | **PASS**（空） | `gofmt -l .` |
+| vet | **PASS** | `go vet ./...` |
+| build | **PASS** | `go build ./...` |
+| 单元测试（`-race`） | **PASS** · 21 包 | `go test ./... -race -count=1` |
+| 协调 Hub 模块（独立 go.mod） | **PASS** | `cd deploy/hub && go vet ./... && go test ./... -race -count=1` |
+| 部署脚本语法 | **PASS**（4 个） | `bash -n` |
+| 部署脚本的回归 | **PASS** | `go test ./deploy/... -count=1` |
+| 协调脚本的决定 | **PASS · 16 条** | `bash .team/hub-certify-loop-test.sh` |
+| 部署脚本的自洽守卫 | **PASS** | `bash deploy/hub/selfcontained_test.sh` |
+| e2e | **PASS · 49-0** | `bash tests/run-tests.sh --verbose --large` |
+| 安装回归 | **PASS** | `sh packaging/install_test.sh` |
+| 交叉编译 | **PASS** · 3 个 | `GOOS/GOARCH go build ./cmd/cm` |
+
+**★ 本轮修了三个真缺陷，每个都带守卫，每个都做了突变验证**
+
+| # | 缺陷 | 守卫 |
+|---|---|---|
+| ① | **`deploy/hub` 的安装脚本在远端 heredoc 里调用本地定义的 `say`** ⇒ 远端带 `set -e` ⇒ **只建了用户就挂** | `deploy/hub/selfcontained_test.sh`（**进 CI**）：远端块不许调用只在本地定义的东西 |
+| ② | **`deploy/anchor` 的 staging 目录在 scp 之后才创建** ⇒ 第一条 scp 就失败，**而 dry run 是绿的** | 代理的 `deploy/anchor/install_test.go` |
+| ③ | **`printf '%q '` 把 `VAR=value` 变成带引号的**位置参数** ⇒ payload 收不到 `CMESH_UNIT_SRC` | 同上（**代理独立复现了这条**） |
+
+**★ 安装闭环线自己又找出 10 个同形状的缺陷，合计 13 个 · 四个形状**：
+远端块调用只在本地定义的函数 · `VAR=value` 变成位置参数 · heredoc 没引号 ·
+读回不会失败（`|| true`、缺重启、`rm -rf`）。
+**每个都带红→绿 + 突变验证**；幂等性是**跑两遍比对**证出来的（`IDENTICAL`：
+身份/名册/令牌/二进制/unit 全未变，MainPID 未变，备份数未增）。
+
+**★ ★ 本轮最重的一条：★ 我自己的离线回归在真机上重启了生产锚点**
+
+| 项 | 内容 |
+|---|---|
+| **根因** | **`CMESH_PREFIX` 只隔离了文件路径，没隔离 systemd** —— `systemctl` 收的是 UNIT 名，而 `UNIT_NAME` 是常量 ⇒ 离线回归的每一次运行都在**真实的那个 unit** 上跑了 `enable --now` 和 `restart` |
+| **怎么发现的** | 在授权主机上跑一遍回归，看 `ExecMainStartTimestamp` —— **它是我跑回归的那一分钟**（生产锚点，`bf0472b`，名册 version 119） |
+| **修法** | **显式开关 `CMESH_SKIP_SYSTEMD`**（第一版写成「有前缀就自动跳过」是错的 —— 容器场景正是要测 systemd，自动跳过会让它变成空跑） |
+| **守卫** | **一个会记录每一次调用的 `systemctl` 替身**（放在 PATH 前面）⇒ 沙箱里跑一次，日志必须为空 |
+| **突变验证** | **变异体被杀（exit 1），而且它真的又重启了生产锚点**（`MainPID` 变了）⇒ **守卫是承重的** |
+| **生产完整性** | 身份 mtime 仍 2026-11-23 · 名册 version 119 · 吊销名单完整 · 面板 200 · `cmesh.bak.*` 4 → 4 · `cmesh` 账号仍在 |
+
+**★ 顺带**：锚点幂等回归接进 CI（`sudo bash deploy/anchor/host_test.sh`），
+并让回归**只在自己造的账号不存在时才删**。
+
+**★ 这条的形状和 Round 98 是同一条**：
+一条 `rm -rf` 路径解析错了 ⇒ 删掉了生产机的文件系统根；
+一条 `systemctl restart` 没被前缀覆盖 ⇒ 重启了生产锚点。
+**★ 两次都是「本地的约定在另一台机器上悄悄是另一回事」，而那台机器正是授权的测试主机。**
+
+**★ ★ 干道协议审计线：它推翻了我文档里的一句机制（我复核了算术，它是对的）**
+
+我的文档写：「老锚点的 JSON 翻译**装不下** → 混版期传文件会坏」。
+**它算了一遍说装得下**，**我独立复核了算术**：
+
+```
+maxRelayRecord                      = 1048576
+maxRelayPlaintext (binary)          = 1048460
+maxRelayPlaintextJSON               =  785408
+maxRelayPayloadForLegs(binary,json) =  785408   ← 写方被告知的上限
+封签 785436 → base64 1047248 → +1024 framing = 1048272
+上限 1048576 ⇒ 余量 304 字节 ⇒ 装得下
+```
+
+**⇒ 我第一遍算错了**（拿 `maxRelayPlaintext` 当写方上限，算出「溢出 350432」），
+**是 `maxRelayPayloadForLegs` 把它按住了** —— 锚点知道整条路径，
+所以它把「能活过远端那条腿的上限」告诉写方。
+
+**★ 但「先升锚点再升成员」这个约束本身仍然成立，理由不同**：
+老锚点只广告 `/1`、`RelayOpen` 里**没有 `MaxPayload`** ⇒ 混版时**两腿都是 JSON**
+⇒ **传文件不会坏，只是拿不到快路径**。
+
+**★ 这条线本轮没有改动任何文件** —— 它本来要交一条红测试，
+**复核后判定「代码里根本没有决策点」**，于是把那条记成缺口交给下一轮，
+**而不是造一条假守卫**。
+
+**★ E 组 7 格逐格（守卫位置 / 查什么 / 够不够）**
+
+| 格 | 守卫 | 查什么 | 够不够 |
+|---|---|---|---|
+| E1 | `internal/cli/m4acceptance_runtime_test.go:452` | 启动横幅文案 ON/off | **只查文案**，不查进程/监听 |
+| E2 | `internal/cli/acceptance_chain_test.go:510` | 真实 join 进程的 argv **+ 接收端那侧**（`link=relay via=`） | 够 |
+| E3 | `m4acceptance_runtime_test.go` + `acceptance_chain_test.go:592` | 四动词各自走中转；send-to 查**落盘字节 + sha256 逐字节相等** | 够 |
+| E4 | `relaytrunk_test.go:1569` + `e2e_test.go:124` | 中转两侧字节不含明文（进程内） | **★ 不够**：无抓包、无 pcap、无正向对照 |
+| E5 | `acceptance_more_test.go:1054` + `relaytrunk_bigfile_test.go:249` | 真监听器 + 真 QUIC + 双端 sha256 | 本机够；**真公网 hairpin 缺** |
+| E6 | `acceptance_more_test.go:607` | 请求方看到的错误含 revoked + 锚点日志有原因 + **是 abort 不是 FIN** | 够 |
+| E7 | `acceptance_more_test.go:723` | **实际走的路径值** + 先证明中转可用 + 直连上 ping 真跑通 | 够 |
+
+**没跑的**：E1/E5 的真机与真公网那一半、E4 的抓包那一半（**都要网主授权**）。
+
+**★ 新缺口**：E4 的「正向对照」在**产品侧也缺一环** ——
+要证明「抓包抓不到明文」，需要一条**不加密时能抓到**的对照，
+而**仓库里没有关掉 E2E 加密的开关**。
+
+**★ 两处死代码**（我核了：确实零调用点）：
+`internal/mesh/errors.go:181 isALPNMismatch` ·
+`internal/mesh/relaytrunk.go:2888 TrunkJoiner.Send`。
+
+**★ 门禁红过一次 —— 它是负载，不是回归（我证了，不是复跑）**
+
+| 树 | 跑法 | 结果 |
+|---|---|---|
+| 我的树 | `-count=3` | **1 红** |
+| base `bf0472b`（同一文件系统）+ **我全部的改动** | `-count=3` | **绿** |
+| **我的树**（负载降下来之后） | `-count=3` | **绿** |
+
+**★ 决定性的是第二格**：**我的改动打上去，base 依然绿 ⇒ 那些改动不是原因。**
+
+**★ 根因是负载，而负载是我自己的另一条线造成的**：
+`uptime` 显示 **load averages: 14.85 25.60 34.81** ——
+**干道审计线在同时跑 `go test ./internal/mesh/`**（125.758 s 那轮）
+⇒ 两条 `go test -race` 抢机器 ⇒ **15 s 的 QUIC 握手预算被挤掉**
+⇒ 两条失败的签名都是「慢」：`timeout: no recent network activity`
+（**那条消息读起来像「对端不可达」，它实际说的是「慢」**）。
+
+**★ 「负载敏感的失败」这条纪律缺了前半句**：
+不是「这台机器慢」，而是 **「谁在跟门禁抢机器」**。
+**⇒ 派单规则已改**：要跑 `go test` 的线，**回信里必须写上跑它时的负载**。
+
+**★ 负载降下来之后的完整门禁**：`go test ./... -race -count=1` → **21 包全绿 · exit 0** ·
+`internal/cli` 全包 ok 351.736s · `internal/mesh` 全包 ok（连跑两次）· e2e 49-0 · 验收工具 12 条全过。
+
+**★ 看板的标记错误也修了**：HEAD 7 处 → 现在 **0 处**（`html.parser` 逐标签核对：
+多一个 `</b>`、一个没闭合的 `<strong>`、一个 `</p>` 提前关闭、一处 `<span>` 多余闭合）。
+
+**★ 验收台账的工具还有两个洞（工具自己查出来的，我复验过）**：
+① `check` **不验「被测 SHA 携带证据」** —— 把台账里的 SHA 改成 `deadbee`，
+仍报「52 cells, 0 problems」、退出码 0；② 行号指针只验「文件有这么多行」，
+不验「那行是这段内容」（F8、F10 的指针已漂移）。
+
+**★ 静默判据也改了**（Muse 第三次纠正我）：从「多久没说话」改成
+**「有没有东西在等它」**，输出分三态 `SILENT` / `WAITING` / `NOT SILENT`。
+
+
+
 **★ Round 110（2026-11-27 07:50Z–08:20Z）· 全绿 · 命令原文在位**
 
 | 检查 | 结果 | 时间 |

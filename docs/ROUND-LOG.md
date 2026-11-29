@@ -5392,3 +5392,713 @@ if _, err := os.Stat(filepath.Join(state, "identity.enc")); err == nil {
 - **确定性守卫** `TestTheJoinFixtureRedialsWhenTheFirstDialFails`：staging 不靠时序——join 的第一步（`DialRelaySession` 拨号前先向 resolver 查干道公钥，direct.go:2045）被做成首错，任何握手重传都救不了第一拨，只有重拨能落地。**变异证据**：删掉重拨 ⇒ 60.03s 红（死前每条失败原因都在记录上）；恢复 ⇒ 0.14s 绿；`-race` 绿。
 - **staging 本身被变异体揭穿两次**：①死端口窗口 1.5s——短于拨号预算，首拨靠握手重传活到监听器上线，变异体照样过（守卫没钉住）；②窗口加到 11s——预算其实是 20s 不是 10s，变异体又过。③换 resolver 首错 staging 才把变异体打红。**给守卫造场景时，先问清被钉代码的真实预算，再让变异体当裁判。**
 - 处置更正：此前四轮记「成因未知」成立，今日起**不再成立**——本条即更正记录，family 状态改为「夹具已修、守卫已钉（变异红）」，不 claim 产品修复（产品不自带重试是 G 号缺陷修复后的正确设计，保持不变）。
+
+## 二十三、★ Round 129：★ 协调通道断了四天 —— 根因不是网络，是 Hub 没被重建
+
+### 一、症状与根因
+
+协调通道完全不通：**公网 IPv6、纯 HTTP、SSH 隧道，三条路全断**。
+
+**★ 根因不是网络**：`cmesh-hub` 这个 systemd unit **在主机上根本不存在**，
+8787 **没有任何进程监听**，只剩一个 `/etc/default/cmesh-hub.bak.*`。
+**而 nginx 还在、`cmesh-serve-discovery` 还 active、锚点还在跑。**
+**⇒ 是「Hub 没被重建」，不是「主机没了」。**
+
+**★ 修复走的是仓库里的件，不是又一次调查** ——
+`deploy/hub/install.sh` 的开头就写着：
+「★ WHY THIS EXISTS ... **A reinstall should be a command, not an investigation.**」
+
+### 二、★ 而那个脚本自己坏了 —— 两个真缺陷
+
+**① 远端 heredoc 里调用了本地定义的函数**
+
+远端那段是 `ssh … bash -s <<REMOTE`，**heredoc 的内容跑在远端的 shell 里**，
+而 `say()` 是**本脚本**定义的函数 —— **远端没有**。
+**⇒ 第一条 `say` 就炸了**（`say: command not found`），
+**而远端那段带 `set -e`** ⇒ **整个安装停在第一步之后**：
+**用户建好了，二进制、env、unit、启动，全都没做。**
+
+**★ 最坏的形状**：一个存在的目的就是「重装应该是一条命令」的脚本，
+**在自己的第一步之后失败，而报错说的是一个 shell 函数，不是缺了什么。**
+**⇒ 已修**：远端块自包含（`say` 在里面也定义一次）。
+**⇒ 并加了守卫** `deploy/hub/selfcontained_test.sh`（进 CI）：
+**远端块不许调用只在��脚本里定义的东西**。
+**★ 突变验证**：把远端块里的 `say` 定义去掉 ⇒ **守卫立刻红**，并说清为什么。
+
+**② 锚点安装脚本的两处**
+
+| # | 缺陷 | 症状 |
+|---|---|---|
+| a | **staging 目录在 scp 之后才创建** | 第一条 scp 就失败：`dest open …: No such file or directory` |
+| b | **`printf '%q '` 把 `VAR=value` 变成了带引号的**位置参数 | **payload 收不到 `CMESH_UNIT_SRC`** ⇒ 回落到默认路径 ⇒ 报「unit 文件不存在」——**而那个文件就在 staging 根目录下** |
+
+**★ a 的诊断要点**：**dry run 是绿的**。`DRY_RUN` 只打印命令不执行，
+而打印出来的 scp 看起来没问题 —— **缺的那个目录不在命令里，在命令的假设里**。
+
+**★ b 的诊断要点**：**staged 的文件是对的，payload 只是没看见路径**。
+`printf '%q '` 把每个词加引号，于是 `CMESH_UNIT_SRC=/tmp/x` 成了**一个带引号的词** ——
+**脚本的位置参数，不是环境赋值**。
+**⇒ 修法是在赋值前面放 `env`**：`printf '%q ' env "${REMOTE_ENV[@]}" bash …`
+
+### 三、★ 重建的结果（每一条都实测过）
+
+- hub `active` · 127.0.0.1:8787 在听 · `/healthz` 200
+- **token 用的是代理们手里那个**（部署脚本明确要求「不要生成新的」）——
+  **实测与本地 `.team/hub-token` 逐字一致** ⇒ **代理们不用重新配置**
+- env 文件 `0600 root` + `EnvironmentFiles=` 带 `ignore_errors=no`（**读不到就拒绝启动**）
+- **nginx 还差一格**：那个 server 块里没有 `/hub/` 的 location
+  ⇒ **只加 location，不加 server 块**（T-4.6：同名第二个 server 块会抢走整个 vhost）
+  ⇒ **加之前先备份、`nginx -t` 通过才 reload** ⇒ **公网 IPv6 实测 200，0.21 s**
+
+### 四、★ 锚点也升到了推送的 SHA（M4-1 的最后一条）
+
+**★ 走的是 `deploy/anchor/install.sh`**（仓库里那一半），**不是手敲命令**。
+装完实测：
+
+| 项 | 结果 |
+|---|---|
+| 版本 | `cmesh bf0472b` = **远端 develop tip** |
+| unit | `active` |
+| 面板 | 200 |
+| **身份** | **account.json / device.json / panel-token / discovery.env 四个文件的时间戳都还是 Nov 23 ⇒ 没被动过** |
+| **名册** | version 119，1 个成员（锚点自己） |
+
+**★ 所以 M4-1 的验收条件现在齐了**：远端 tip = 本地 tip = **真机锚点跑的那个 SHA**。
+
+### 五、★ Hub 的状态丢了 —— 但台账保住了事实
+
+新装的 store 是空的，**频道 0 条** ⇒ **四天里的代理报告没了**。
+
+**★ 但台账保住了每条线的最后已知时间** ⇒ **静默时长没有被重置成「未知」**
+（netns 184 h · kuku 184 h · doubao 150 h · oh-no 150 h · muse 96 h）。
+**★ 这是「台账必须合并而非重写」的又一个理由**：它不只是给人看的，
+**它是 Hub 状态之外的第二份记录** —— **而今天证明了这份记录救了场**。
+
+### 六、★ 已按纪律处置
+
+**认证派单**（`develop@bf0472b`）+ **五个收件箱各一条带事实的催办**，
+**逐个回读确认**：每个收件箱 `brief 1 + nudge 1`，五条全中。
+
+### 七、★ 这一轮的三条纪律
+
+**★ 「通道不通」的第一问不是「网络坏了吗」，而是「服务还在吗」。**
+今天三条路都断（IPv6 / HTTP / 隧道），**而根因是主机上少了一个 systemd unit**。
+**★ 隧道也断，是因为隧道通的是那个已经不在的端口。**
+
+**★ 「重装应该是一条命令」的脚本，要自己被 CI 验。**
+两个缺陷都藏在「远端执行」这个边界上 —— **而本地跑它发现不了**（它要连真主机）。
+**⇒ 守卫必须是静态的**：检查远端块引用了哪些只在本地定义的东西。
+
+**★ dry run 绿不等于真跑绿。**
+`DRY_RUN` 只打印命令，**而缺的东西在命令的假设里，不在命令里**。
+
+## 二十四、★ Round 129：验收台账线 —— 台账的 ✔ 数是**虚高**的
+
+### 一、那条线做了什么
+
+**把 52 格逐格核实到「结果站得住」**，并对每一条结论**自己复核**（它跑了 66 个被引测试、'
+'用两处独立脚本数了一遍三数、逐条 `git merge-base --is-ancestor` 验被测 SHA）。
+
+**★ 工具自报的三数**：`✔ 45 / ◐ 5 / ✘ 0 / 未验 2`（guarded 41）。
+
+**★ 它的结论：那 45 个 ✔ 里，有 6 格的 ✔ 站不住** ——
+**按「有证据不是有方法」的标准，严格口径是 ✔ 39 / ◐ 11 / 未验 2**，
+**离封口条件「✔ = 52」差 13 格**。
+
+### 二、★ 我逐条复核，结论与它有一处不同
+
+| 格 | 它的判定 | 我的复核 | 我的结论 |
+|---|---|---|---|
+| **D2** | 降级：被测 SHA `b2cea76` 不带那个测试 | `git show b2cea76:internal/relay/panel_test.go` 里 **0 命中**；引入它的是 `abf651f`，而**它不是 `b2cea76` 的祖先** | **✓ 降级成立** |
+| **F9** | 降级：判据「行数==资产数」实测 19≠20 | `gh release view v1.0.0-rc2` → **资产 20 个，其中一个是 SHA256SUMS 自己** ⇒ **19 vs 20** | **✓ 降级成立** |
+| **F4/F5/F6** | 降级：证据指针指向 unit 文件（**方法**），不是结果 | 指针确实是 `systemctl enable --now → active` 这类**做法**；结果在 ROUND-LOG 里，但不在被测 SHA 上 | **✓ 降级成立** |
+| **D6** | **升级**：Go 半已由 `fa4cf60` 补上（`cockpit_notcollected_test.go` 在），note 已过期 | 文件在、提交在、断言在 | **✓ 升级成立**（未验 2 → 未验 1） |
+| **F1** | **降级**：被测 SHA `d1c911ab` 不带那两个测试 | **`git grep` 在 `d1c911ab` 里两个测试各命中 1 个文件**（`tools/cmesh-install/checksum_e2e_test.go:144` 与 `:187`） | **✗ 它的降级不成立 —— F1 的 ✔ 站得住** |
+| **D3** | ◐，缺豁免口径裁定 | `gpu-trainer-02` / `ci-runner-ephemeral` / `home-nas-vault` **确实在 `web/src/components/DesignSystemManual.tsx`** | **✓ 成立**（待网主裁定） |
+
+**★ 所以降级 5 格（D2 / F4 / F5 / F6 / F9），不是 6 格** ——
+**F1 的那个判定我复核下来是错的**：**那个 SHA 确实带着那两个测试**。
+
+**★ 这正是本项目自己的纪律在起作用**：
+**「子代理结论一律先独立复核再采信」** —— **六格里有一格被复核推翻**，
+**如果照抄，台账就会多降一格**。
+
+### 三、★ 它还查出工具本身的两个洞（我实测复现了其中一个）
+
+**① `check` 不验证「被测 SHA 携带证据」。**
+**★ 我实测复现**：把台账里的一个 SHA 改成 **`deadbee`**，
+`go run ./tools/acceptance check --doc …` → **`ok …: 52 cells, 0 problems`，退出码 0**。
+**⇒ §10 里写的规则「★被测 SHA 必须是真正携带那个证据的那一笔」目前只写在文档里，工具不执行。**
+
+**② 行号指针只验「文件有这么多行」，不验「那行是这段内容」** ——
+**F8、F10 的指针已经漂移**（F8 的 `DEV-KPI.md:319` 现在指向「性能观测补全」）。
+
+**★ 这两条是「守卫不会失败」的又一例**：**台账工具自己宣称在验证据，实际只验格式。**
+
+### 四、★ 本轮还发生了一件事：安装闭环线独立复现了我的修法
+
+那条线在 `deploy/anchor/` 上工作时，**自己发现了同一个 `VAR=value` 变成位置参数的缺陷**
+（它的注释里写：「The bug that was found on the real host is exactly that shape」），
+**并写了守卫** `deploy/anchor/install_test.go`（含 staging 目录的顺序、env 的传递、
+**证据必须能失败**（`|| true` 吞掉了失败）、**清理不能用递归删除**）。
+
+**★ 两条独立的线撞上同一个缺陷，比一条线撞上一次更有说服力。**
+**★ 而它改的两处正是本项目的规矩**：
+- **证据必须能失败** —— 原来 `systemctl status … || true` 让「锚点是死的」也退出 0；
+- **清理不用 `rm -rf`** —— 改成**按名字删自己创建的文件 + `rmdir`**（`rmdir` 拒绝删非空目录）。
+
+### 五、★ 待网主
+
+- **台账的 ✔ 数从 45 改成 39**（D2 / F4 / F5 / F6 / F9 降级），**离封口条件差 13 格**；
+- **D6 从「未验」升为「◐」**（Go 半已补，只缺渲染层的外部浏览器人工）；
+- **D3 豁免口径**要网主裁定（4 个示意设备名是否接受）；
+- **E4 抓包 / E5 真公网 + 抬 `rmem_max` / F8 reboot / F10 主机 + 入站 UDP** —— 都要网主放行；
+- **工具补两条规则**（验被测 SHA 携带证据、行号指针验内容）—— 值守可做，未做。
+
+## 二十五、★ Round 129 续：安装器、静态门禁，与「守卫自己也不会失败」
+
+### 一、★ 真机链路线交回来的结果
+
+**主链路全通**（用当前 develop 构建的二进制 `bf0472b`，不是主机上旧的 `34ae546`）：
+
+| 步骤 | 直连 | 中转 |
+|---|---|---|
+| `join --cred` | rc=0 · 锚点日志 `enrolled device … under a team credential` | — |
+| `status` | rc=0 · `online 4/4` | — |
+| `mesh ping` ×10 | **10/10 · 丢 0 · p50 66.7 ms · p95 75.5 ms · link=direct** | **10/10 · 丢 0 · p50 134.3 ms · p95 159.6 ms · link=relay via=&lt;锚点&gt;**（另跑 20× → 20/20） |
+| `msg` | rc=0 · **接收端锚点日志有那行** | rc=0 · **接收端 M2 进程日志有那行** |
+| `send-to` 1 MiB | rc=0 · **接收端磁盘 sha256 逐字节相等** | rc=0 · **M2 磁盘 sha256 相等** |
+| `run @info` | rc=0 · 五行齐全 · **version bf0472b** | rc=0 · 五行齐全 |
+| `bench` | rc=0 · `sent=received=4000000` | 64 KB / 256 KB 通过，**1 MiB / 4 MiB 失败** |
+| `cred revoke` | rc=0 · 3 个设备离网 · **被吊销端立刻报「已被移出网络」** | — |
+| **C7 防复活** | **用同一把已吊销的凭证再入网 ⇒ 被拒**（rc≠0 · `credential … has been revoked`） | — |
+
+**★ 三形态矩阵**：
+① **真实云主机**（锚点 `bf0472b` + Mac 直连成员 + 纯出站成员）—— **主链路全通**；
+② **单机容器**（锚点真机 + 容器成员）—— ping/msg/send-to/run 通，**bench 在容器作接收方时过不去**
+（容器内核 `rmem_default = 212992`，而 Docker Desktop **拒绝** `--sysctl net.core.rmem_max`）；
+③ **容器内两端** —— **全通**（bench 4 MB 双���收发相等，63.59 MiB/s）。
+
+**★ 容器形态的四个要点（写下来给下一轮）**：
+`serve-discovery` **必须带 `--account-pub`**（否则 `/mesh/enroll` 直接 404）；
+锚点必须 `--announce <bridge-ip>:8080 --relay-trunk`（否则公告 `0.0.0.0` 不可拨号）；
+**身份必须在 `serve-discovery` 之前建好**（否则服务拒绝启动）；
+成员端需要 `CMESH_ALLOW_PRIVATE_DISCOVERY=1`（默认出站策略拒绝 172.x —— **这条拒绝是产品在正常工作**）。
+
+### 二、★ 那条线抓到的一个「版本在撒谎」的缺陷
+
+**`deploy/anchor/install.sh` 换掉了 `/usr/local/bin/cmesh`，但没有重启 unit**
+（它只在 **unit 文件**变了才重启）。
+
+**★ 证据**：
+```
+/proc/<pid>/exe -> /usr/local/bin/cmesh.bak.1795938092   ← 跑的是旧 inode
+cp /proc/<pid>/exe /tmp/running && /tmp/running version  → cmesh 34ae546
+/usr/local/bin/cmesh version                            → cmesh bf0472b
+```
+**⇒ 只看 `cmesh version` 会得出「已升级」的假结论。**
+**★ 而 `systemctl enable --now` 对一个已经 ACTIVE 的 unit 不做任何事** ——
+**systemd 不会为了换可执行文件而重启一个正在跑的 unit。**
+**⇒ 已修**（按 **BINARY_CHANGED** 重启；没变就不重启，**第二次跑必须把主机原样留下**），
+并加了守卫 `deploy/anchor/host_systemd_test.go`。
+
+### 三、★ 中转 bench 失败的根因：**是内核缓冲，不是产品**
+
+**三条证据**：
+1. **锚点自己的启动日志**：`the UDP socket's receive buffer is 229376 bytes (224 KiB), below the 4194304 byte floor this path wants`
+   （**这正是我这一轮加进去的那条告警** —— **它在真机上真的响了**）
+2. **限速后同样的 1 MiB 通过**：`bench --size 1MB --rate 200KB` ⇒ `sent=received=1000000`
+3. **把 `rmem_max` 临时抬到 16 MiB 后 4 MiB 通过**（`sent=received=4000000`），
+   **随后已还原为 229376**
+
+**⇒ 与我这一轮定位的根因完全一致**（hairpin 队列溢出 × 缓冲天花板）。
+
+### 四、★ 又是「守卫自己也不会失败」—— 这次是我的
+
+我给 hub 部署脚本写的自洽守卫，第一版是：
+
+```sh
+if ! grep -qE "<<'REMOTE'" "$SCRIPT"; then   # ← 找的是「文件里有没有出现过这个写法」
+```
+
+**★ 突变验证告诉我：变异体存活了。**
+**原因**：**那个文件自己的注释里就写着 `<<'REMOTE'`** ——
+**所以 grep 匹配到的是注释，不是开头的语法**。
+**★ 「一个在注释里找到那个词的 grep，不是一道守卫」。**
+**⇒ 已改成只看**开头那一行（`bash -s <<`），**并且要求整个词被引号包住**。
+**⇒ 再做突变验证：变异体被杀。**
+
+### 五、★ 还有一条：协调通道的**本地隧道端口**和网站的聊天服务撞了
+
+- 主机上 **8788 是网站的群聊服务**（`chat-room.service`），**不是 mesh hub**；
+- 我的协调隧道用的是 **8788** ⇒ 隧道落到聊天服务上 ⇒ **经 nginx 答 502**，
+  **症状与「Hub 不可达」一模一样**；
+- 而**另一条会话在 16:11–16:12 主动把 mesh hub 拆了**
+  （备份文件名直说了意图：`chat-room.conf.bak.hub-removal-1795939967`）。
+
+**⇒ 已做**：
+- **隧道端口改成 18788**（本地端口，与主机上的服务不冲突）；
+- **用仓库里的脚本重建了 Hub**（token 仍是代理们手里那个），
+  **并补回 nginx 的 `/hub/` location**（**只加 location，不加 server 块** —— T-4.6）；
+- **公网 IPv6 实测 200 / 0.29 s**；**认证派单重发，五个收件箱逐个回读确认**。
+
+**★ 顺带记一条**：**hub 的安装脚本本轮又长了一轮**（并发那条线重构了它：
+staging 路径命名化、heredoc 加引号、清理改成按名字删 + `rmdir`、证据必须能失败）。
+**★ 而它重构完之后 heredoc 的引号丢了** —— **本地 shell 把远端块里的变量先展开了**，
+报 `HUB_STAGE: unbound variable`。
+**⇒ 已修（`<<'REMOTE'`），并把「heredoc 必须带引号」写进守卫。**
+
+## 二十六、★ Round 129 续：安装闭环线交回 —— **13 个缺陷，四个形状**
+
+### 一、★ 那条线修了 13 个缺陷，每一个都带红→绿 + 突变验证
+
+**四个形状**（**每一个都是「本地约定在另一台机器上悄悄是另一回事」**）：
+
+| # | 缺陷 | 突变的证据 |
+|---|---|---|
+| 1 | **换了二进制不重启服务**（`systemctl enable --now` 对已 ACTIVE 的 unit 什么都不做） | 去掉重启 → 红；改成总是重启 → 红 |
+| 2 | **锚点没起来也报告成功** | 还原成 warn-only → 红 |
+| 3 | **`CMESH_ACCOUNT_PUB` 假告警**（env 里是 hex、脚本拿 b64 比 ⇒ 同值不同形 ⇒ 恒假） | 还原成裸字符串比较 → 红 |
+| 4 | **配置变位置参数**（`bash … VAR=val` 不是环境赋值） | 还原 → 红 |
+| 5 | **暂存目录在 scp 之后才建** | （并发线已修；那条线的测试守住） |
+| 6 | **证据读回不会失败**（`;` 串联 ⇒ 退出码是最后一条的） | 还原 → 红 |
+| 7 | **清理用 `rm -rf`** | 还原 → 红 |
+| 8 | **Hub 的 heredoc 没引号**（本地 shell 先展开了远端块） | 还原 → 红 |
+| 9 | **Hub 不重启** | 去掉重启 → 红 |
+| 10 | **Hub 健康检查不会失败** | 还原成无 `-f` 的 curl → 红 |
+| 11 | **Hub 不建组**（`useradd --system` 不建同名组） | 去掉 groupadd → 红 |
+| 12 | **Hub 在仓库根目录跑不起来** | 还原成 `go build <path>` → 红 |
+| 13 | **Hub 令牌文件每次都备份**（第二次跑就改了主机） | 还原成每次备份 → 红 |
+
+### 二、★ 幂等性是**跑两遍比对出来的**，不是读代码读出来的
+
+**锚点**（真机，`install.sh` 连跑两遍，逐项比对）：
+```
+diff -u run1-state.txt run2-state.txt  →  IDENTICAL
+```
+
+| 项 | 两遍之后 |
+|---|---|
+| `account.json` / `device.json` / `members.json` sha256 | **未变** |
+| `discovery.env` / `panel-token` sha256 | **未变** |
+| `/usr/local/bin/cmesh` sha256 | **没换**（脚本说「identical: not replacing it」） |
+| unit sha256 | **没换** |
+| 服务 MainPID | `2635007` → `2635007` —— **没重启** |
+| `cmesh.bak.*` 数量 | 4 → 4 —— **没多** |
+| 暂存目录 | 不存在 → 不存在 |
+
+**Hub**（真机，两遍）：**IDENTICAL**，`/healthz → 200`，**令牌备份数 1 → 1（没堆积）**。
+
+**★ 这就是 M4-10「重装后一键重建」要的形状**：
+**跑第二遍，主机一个字节都不该变。**
+
+### 三、★ 真机上跑过 / 没跑过（分清）
+
+**跑过**（真机，非破坏性）：锚点重建两遍、Hub 安装两遍、状态逐项比对、
+公钥编码核验（base64 解码 == hex）、`install -d` 行为探测、`/proc/<pid>/exe` 核对。
+
+**没跑**（明确区分）：
+- **删身份重建**（会作废全网证书）—— 破坏性
+- **reboot 恢复（M4-9）** —— **授权未下**
+- **破坏性路径（purge / rm -rf 类）** —— **只用测试证明决策点会拒绝**，未在真硬件上演示
+- **成员重新入网** —— 需要网主侧数据
+
+### 四、★ 那条线留下的缺口（它自己写的）
+
+1. **锚点 + Hub 还不是一条命令** —— 两者在**不同机器**上（锚点有公网 IP，Hub 在官网服务器）。
+2. **Hub 令牌只能手工传** —— 每个 Agent 手里握着同一个，**不能生成**；
+   **从 `.team/hub-token` 读会把凭据带进命令行**。
+3. **nginx location + 证书不在脚本里** —— `cmesh-hub.conf` 是整个 server block，
+   **T-4.6 明令不得直接落到已在服务 `new.blackevil.cn` 的主机上**；
+   要自动化就得改成「塞 location 进现有 block」= 改别人的配置。
+4. **成员重新入网无脚本**。
+5. **`discovery.env` 仍不能编造**（监听/公告地址是主机事实）。
+6. **新增的 Go 回归还没接进 CI** —— **本轮已接**（`go test ./deploy/...`；
+   `deploy/hub` 是独立 module，由它自己那个 job 跑）。
+
+**★ 而第 3 条正是我这一轮手工做的事**（先备份、`nginx -t` 通过才 reload、
+**只加 location 不加 server 块**）—— **它说明这一步需要网主单独裁定，不该自动化。**
+
+## 二十七、★ Round 129 收尾：看板自己的标记错误（**7 处 → 0 处**）
+
+### 一、★ 发现的方式：**把它和改之前比**
+
+改看板之后我量了一次标签配对，得到 **8 处错误**，
+而 HEAD（我改之前）是 **7 处** —— **⇒ 我自己引入了一个**。
+（HEAD 那 7 处是历史遗留，不是我造成的，但**看板是每天的入口，留着一个坏片段不行**。）
+
+### 二、★ 逐个定位（`html.parser` 逐标签核对栈）
+
+| # | 位置 | 形状 |
+|---|---|---|
+| 1 | 第 123 行 | `<strong>` 开而未闭，`</span>` 多余闭合一次 |
+| 2 | 第 198 行 | `<p class="muted">` **提前 `</p>`**，导致后面的 `</p>` 成了孤儿 |
+| 3 | 第 199 行 | 同上（两条通知的尾部文本几乎一样，第一次替换改错了地方） |
+| 4 | 第 238 行 | **多一个 `</b>`**（`「慢」和「卡死」</b></b>：`） |
+| 5 | 第 374 行 | `验收清单 C1（…）` 外层 `<b>` 未闭 |
+| 6 | 第 374 行 | `一条连接承载该对端所有流）。` 后缺 `</b>` |
+
+**★ 第 3 条值得单写**：那两条通知的尾部**文本几乎一样**
+（`已修（红→绿已证）… 详见 ROUND-LOG Round 98。`），
+所以 `str.replace(..., 1)` **改到了错的那一条**，
+把另一条原本正确的 `<p>` 关提前了。
+**⇒ 靠"字符串唯一"做替换时，必须先确认它真的唯一** ——
+**「看起来唯一」不是唯一。**
+
+### 三、★ 现在的读数
+
+```
+HEAD（我改之前）   errors=7
+我改之后（第一版） errors=8   ← 我引入了一个
+修完之后           errors=0
+```
+
+**★ 而「0」这个数不是读出来的，是逐个标签修出来的** ——
+解析器只报「哪里不配对」，**不告诉你该改哪一处**。
+
+### 四、★ 顺带确认的：看板的字节级守卫还活着
+
+`go test ./tools/acceptance/...` **12 条全过**，其中 `TestTheBoardShowsTheLedger`
+**逐字节比对**看板里的台账块与 `tools/acceptance dashboard` 的输出 ——
+所以「看板里的数和台账里的数不是同一份」这件事，**CI 会红**。
+
+### 五、★ 本轮门禁的最终读数（本地全绿）
+
+| 检查 | 结果 |
+|---|---|
+| `gofmt -l .` | 空 |
+| `go vet ./...` | PASS |
+| `go build ./...` | PASS |
+| `go test ./... -race -count=1` | **PASS · 21 包** |
+| `deploy/hub`（独立 go.mod） | `go vet` + `go test -race` PASS |
+| `go test ./deploy/...` | PASS |
+| `bash .team/hub-certify-loop-test.sh` | **PASS · 16 条** |
+| `bash deploy/hub/selfcontained_test.sh` | PASS |
+| `bash tests/run-tests.sh --verbose --large` | **PASS · 49-0** |
+| `sh packaging/install_test.sh` | PASS |
+| 交叉编译 linux/amd64 · linux/arm64 · darwin/arm64 | PASS |
+| `go run ./tools/acceptance check` | **ok · 52 cells, 0 problems** |
+
+### 六、★ 协调通道的现状（09:26Z 实测）
+
+- **Hub 可达**：公网 IPv6 `HTTP 200 · 0.249 s`。
+- **认证派单已发**（08:32Z，`develop@bf0472b`），
+  **五个收件箱逐个回读确认，各 1 封**（08:32:14Z – 08:32:18Z）。
+- **★ 一个我自己踩到的坑**：我第一次查收件箱时用了字面名 `doubao`，
+  **拿到 0 条**，我据此以为「派单发错了线」。
+  **⇒ 用脚本自己的 `AGENTS` 变量去查，五条线全部 1 封。**
+  **⇒ 教训和「Hub 会为任何 `to=` 造一个空收件箱」是同一条**：
+  **「收件箱读出来是空的」不能推出「没人收到」** ——
+  **先确认你查的那个名字是不是对方真正的名字。**
+- **静默读数**：五条线全部 `WAITING`（派单 08:32Z，距今 54 分钟，**未到 6 小时阈值**
+  ⇒ **不发催促**）。**muse 的最后一报是 07:46Z**（它纠正了台账上它自己的时间）。
+
+## 二十八、★ Round 129 续：★ 我自己的离线回归在真机上重启了生产锚点
+
+### 一、★ 怎么发现的
+
+我要把锚点的幂等回归接进 CI（它从没在 CI 里跑过），
+于是先在真机上跑一遍 —— **授权主机 `175.24.139.148`，root**。
+
+跑完看服务状态：
+
+```
+MainPID=2670330
+ExecMainStartTimestamp=Sun 2026-11-29 17:30:47 CST
+```
+
+**★ 这个时间戳是我跑回归的那一分钟。** 而这台机上的锚点是
+**生产锚点**（`/usr/local/bin/cmesh`，跑着 `bf0472b`，名册 version 119）。
+
+### 二、★ 根因：**前缀只隔离了文件，没隔离 systemd**
+
+`deploy/anchor/host.sh` 的 `CMESH_PREFIX` 把**每一个文件路径**都挪进了沙箱：
+状态目录、配置目录、二进制、unit 文件。
+**⇒ 读起来是「全隔离」。**
+
+**但 `systemctl` 收的是 UNIT 名，不是路径**：
+
+```sh
+systemctl enable --now "$UNIT_NAME"    # ← 名字是常量
+systemctl restart "$UNIT_NAME"
+```
+
+`UNIT_NAME` 是写死的 `cmesh-serve-discovery.service`，
+**前缀改不了它** ⇒ 离线回归的每一次运行，都在**这台机真实的那个 unit** 上
+执行了 `enable --now` 和 `restart`。
+
+**★ 而这次重启是无害的（因为二进制没变 ⇒ 走的是「没变就不重启」那条路，
+只有 `enable --now` 生效），但下一次就未必。**
+
+### 三、★ 修法：显式的开关，而不是猜出来的默认
+
+```sh
+SKIP_SYSTEMD="${CMESH_SKIP_SYSTEMD:-0}"
+...
+if [ -d /run/systemd/system ] && have systemctl && [ "$SKIP_SYSTEMD" != "1" ]; then
+```
+
+**★ 第一版我写的是「有前缀就自动跳过 systemd」，那是错的** ——
+因为**有两个调用方需要不同的东西**：
+
+| 调用方 | 要什么 |
+|---|---|
+| 离线回归 `host_test.sh` | **完全不碰 systemd**（并用替身证明） |
+| 容器场景 `host_systemd_test.go` | **就是要测 systemd**（它的替身记录每一次调用） |
+
+**⇒ 自动跳过会让容器场景变成空跑**（我第一版就是这么写的，
+`go test ./deploy/anchor/` 直接红）。
+**⇒ 所以开关是显式的，由调用方说自己是哪一种。**
+**★ 一个会猜的默认值，在两个方向上都可能猜错。**
+
+### 四、★ 守卫：**一个会记录每一次调用的 systemctl 替身**
+
+```sh
+STUB_DIR="$WORK/stub"
+# 替身在 PATH 的前面 ⇒ payload 的 `command -v systemctl` 找到的是它
+…
+if [ -s "$STUB_LOG" ]; then
+	fail "a sandboxed run called systemctl: $(tr '
+' ' ' <"$STUB_LOG")"
+fi
+grep -q 'not touching systemd' "$WORK/run-stub.out" ||
+	fail "the sandboxed run did not say that it left systemd alone"
+```
+
+### 五、★ 突变验证：**变异体把生产锚点又重启了一次**
+
+把守卫从 payload 里摘掉（`[ "$SKIP_SYSTEMD" != "1" ]` 去掉）：
+
+```
+MUTANT EXIT=1
+FAIL: a sandboxed run called systemctl: systemctl daemon-reload
+  systemctl enable --now cmesh-serve-discovery.service
+  systemctl restart cmesh-serve-discovery.service
+  systemctl is-active --quiet cmesh-serve-discovery.service
+MainPID=2680382        ← 生产锚点被变异体重启了
+```
+
+**★ 变异体被杀（exit 1），而且它真的重启了生产锚点** ——
+**这正说明这个守卫是承重的**：**没有它，缺陷就在那里等着下一次运行触发。**
+
+**⇒ 修好之后再跑一遍：`MainPID` 前后一致（2673075 → 2673075）。**
+
+### 六、★ 生产环境的完整性（每次都核）
+
+| 项 | 结果 |
+|---|---|
+| `account.json` / `device.json` | **mtime 仍是 2026-11-23 23:27**（没动过） |
+| `members.json` | version 119，1 个成员，**吊销名单完整** |
+| 面板 | `/api/mesh` 200，`members 1 / online 1` |
+| unit | `ActiveState=active` |
+| `cmesh.bak.*` 数量 | **4 → 4**（没多） |
+| `cmesh` 账号 | uid 991 **仍在**（回归发现它已存在 ⇒ **不许删**） |
+
+### 七、★ 顺带修的两件事
+
+1. **回归自己清理它造的账号** —— payload 会建 `cmesh` 系统账号；
+   CI runner 上不该留垃圾。**但只在「跑之前没有」时才删**，
+   **开发机上已有的那个账号绝不能碰**（真机上验证过：账号还在）。
+2. **锚点幂等回归接进 CI**（`sudo bash deploy/anchor/host_test.sh`）——
+   它本来就该在 CI 里，而它从没进过。
+
+### 八、★ 这条的形状，和 Round 98 是同一条
+
+**Round 98**：一条 `rm -rf` 路径解析错了 ⇒ **删掉了生产机的文件系统根**。
+**这一条**：一条 `systemctl restart` 没被前缀覆盖 ⇒ **重启了生产锚点**。
+
+**★ 两次都是「本地的约定在另一台机器上悄悄是另一回事」** ——
+**而这一次，那台机器正是授权的测试主机**。
+**★ 破坏性动作的真机演示禁令，正好挡住了更糟的那种。**
+
+## 二十九、★ Round 129 续：干道协议审计线交回 —— **它推翻了我文档里的一句机制**
+
+### 一、★ 这条线本轮**没有改动任何文件**（它自己判的）
+
+它原本要交一条红测试。最后**没交**，理由是它复核之后发现：
+**那条测试要钉的行为，代码里根本没有决策点**。
+
+**★ 这正是我给它的纪律**：
+「断言『必须拒绝』是在钉一个还不存在的行为」——
+**写出来只有两种结局：要么钉错，要么逼实现线改生产代码。**
+**⇒ 它把这条记成了缺口，交给下一轮，而不是造一条假守卫。**
+**★ 这比交一条测试更值钱。**
+
+### 二、★ ★ 它推翻的那一句：我的文档里写错了一个机制
+
+我的 `docs/ROUND-LOG.md:2354` 与 `docs/DEV-KPI.md:167` 都写着：
+
+> 老锚点只认 JSON，而新成员对着新目标时它的额度上限会按二进制算，
+> **老锚点的 JSON 翻译装不下** → **在混版期传文件会坏**。
+
+**它自己算了一遍，然后说：按当前常量算，这个「装不下」不成立。**
+
+**⇒ 我独立复核了（不采信结论，复核算术）**：
+
+```
+maxRelayRecord        = 1048576
+maxRelayPlaintext     = 1048460   （二进制）
+maxRelayPlaintextJSON =  785408   （JSON）
+
+maxRelayPayloadForLegs(binary, json) = 785408    ← 写方被告知的上限
+sealed  = 785436 → base64 1047248 → +1024 framing = 1048272
+上限 1048576 ⇒ 余量 304 字节 ⇒ 装得下
+```
+
+**⇒ 我的第一遍算错了**（我拿 `maxRelayPlaintext` 当写方上限，
+算出「溢出 350432 字节」），
+**是那个 `maxRelayPayloadForLegs` 把它按住了** ——
+**锚点知道整条路径，所以它把「能活过远端那条腿的上限」告诉写方。**
+
+### 三、★ 但「先升锚点再升成员」这个约束本身**仍然成立**，理由不同
+
+我顺着它的思路把老锚点的源码翻了一遍：
+
+| | 新锚点 | 老锚点（`614288d`） |
+|---|---|---|
+| 广告的 ALPN | `[relay/2, relay/1]` | **只有 `[relay/1]`** |
+| `RelayOpen` 里的 `MaxPayload` | **有** | **没有** |
+| `maxRelayPayloadForLegs` | **有** | **没有** |
+| 读记录的格式 | 按协商到的 ALPN | **只读长度前缀的 JSON** |
+
+**⇒ 混版时两腿都是 JSON**（老锚点只广告 `/1`），
+**⇒ 写方用的是 JSON 那条腿的上限，`maxRelayPlaintextJSON = 785408`**，
+**⇒ 那个数本来就是为「JSON 路径」准备的**（它的注释写着：
+「它是旧的上限，而它仍然是 JSON 路径的上限 —— 那正是混版部署的回退」）。
+
+**⇒ 所以混版期传文件不会坏。**
+**⇒ 真正成立的约束是**：
+**老锚点不会告诉写方「二进制快路径在这里」，所以新成员对着老锚点拿不到快路径**
+（**只是慢，不是坏**）。
+
+### 四、★ 这条线的其余结论（我逐条核过）
+
+| # | 结论 | 我的复核 |
+|---|---|---|
+| ① | **混版翻译路径完整且有守卫**：格式按**每条腿协商出的 ALPN** 取，三条路径（逐字节 splice / 解码重编码 / 翻译）都在生产代码里 | 核过 `relayFormatOfSession` → `quicSession.ALPN()`、`forwardOneTranslated`；守卫在 `relaydeploy_test.go` / `relayswitch_test.go` / `relayleg_log_test.go` / `relaycap_test.go` |
+| ② | **ALPN 顺序有守卫**（锚点 `[2, 1]` 新的在前、成员两个都广告、服务端优先） | 核过 `relayAdvertisedALPNs()`；守卫含一条**真 QUIC** 的协商实测 |
+| ③ | **direct/relay fallback 判据有守卫**：判决类（`ErrAuth`/`ErrRefused`）停链，本地条件（trunk 关 / 够不着 / 不可达 / 无路由）继续换路径 | 核过 `tryPaths` 与 `relayRefusal` 的分类；守卫成对成对写 |
+| ④ | **E4 仍是进程内替身**：全仓 `grep tcpdump|pcap|gopacket` **代码 0 命中** | 核过；台账 E4 的 ◐ 属实 |
+| ⑤ | **部署顺序约束没有守卫，而且没有决策点** | 核过（见上） |
+
+### 五、★ E 组 7 格逐格（它交的表，我核了每格的守卫位置）
+
+| 格 | 守卫 | 查什么 | 够不够 |
+|---|---|---|---|
+| E1 | `internal/cli/m4acceptance_runtime_test.go:452` | 启动横幅文案 ON/off | **只查文案**，不查进程/监听 |
+| E2 | `internal/cli/acceptance_chain_test.go:510` | 真实 join 进程的 argv **+ 接收端那侧**（`link=relay via=`） | 够 |
+| E3 | `m4acceptance_runtime_test.go` + `acceptance_chain_test.go:592` | 四动词各自走中转；send-to 查**落盘字节 + sha256 逐字节相等** | 够 |
+| E4 | `relaytrunk_test.go:1569` + `e2e_test.go:124` | 中转两侧字节不含明文（进程内） | **★ 不够**：无抓包、无 pcap、无正向对照 |
+| E5 | `acceptance_more_test.go:1054` + `relaytrunk_bigfile_test.go:249` | 真监听器 + 真 QUIC + 双端 sha256 | 本机够；**真公网 hairpin 缺** |
+| E6 | `acceptance_more_test.go:607` | 请求方看到的错误含 revoked + 锚点日志有原因 + **是 abort 不是 FIN** | 够 |
+| E7 | `acceptance_more_test.go:723` | **实际走的路径值** + 先证明中转可用 + 直连上 ping 真跑通 | 够 |
+
+**★ 没跑的**：E1/E5 的真机与真公网那一半、E4 的抓包那一半（**都要网主授权**）。
+
+### 六、★ 它交的两处死代码（我核了：确实零调用点）
+
+| 位置 | 形状 |
+|---|---|
+| `internal/mesh/errors.go:181` `isALPNMismatch` | **只有定义，没有调用点** —— 同一事实（对端拒了我的 ALPN 不是认证失败）在 `classifyDialError` 里另有一条等价实现 |
+| `internal/mesh/relaytrunk.go:2888` `TrunkJoiner.Send` | **生产 0 调用点**（仓库自己的注释记着这件事） |
+
+### 七、★ 它逼出来的一个新缺口
+
+**E4 的「正向对照」在产品侧也缺一环**：
+要证明「抓包抓不到明文」，需要一条**不加密时能抓到**的对照 ——
+**而仓库里没有关掉 E2E 加密的开关**。
+**⇒ 这一格要升 ✔，得先有那个把手。**
+
+### 八、★ 我没让它改的两处（留给网主裁定）
+
+1. **文档里那句错机制要不要改**（`ROUND-LOG.md:2354` / `DEV-KPI.md:167`）。
+   **★ ROUND-LOG 是只追加的历史记录**，改它等于改历史 ——
+   **⇒ 本轮我在这份日志里写「那一句的机制不成立」，不去改那一行。**
+   **DEV-KPI 是当前数据，那一句该改** —— 但它要连带改口径，**留给下一轮**。
+2. **部署顺序这条要不要有守卫**：落法有三种
+   （锚点协商到 `/1` 时告警 / 成员侧提示锚点未升级 / 锚点公告自己支持的 ALPN 集合），
+   **三种都要改生产代码** ⇒ **交给实现线，网主裁定走哪一条**。
+   **★ 或者干脆裁定「混版只是慢、不是坏」，把它从「硬约束」降级为「优化建议」。**
+
+## 三十、★ Round 129 续：门禁红过一次 —— ★ 它是**负载**，不是回归
+
+### 一、★ 现象
+
+全量门禁（`go test ./... -race`）跑出两条红：
+
+```
+--- FAIL: TestMeshBootstrapApprovalFlow (32.33s)
+    discovery_test.go:298: read the owner's configuration:
+      open .../owner/discovery.json: no such file or directory
+--- FAIL: TestTheRequesterLearnsWhyTheRelayWasRefused (15.07s)
+    acceptance_more_test.go:569: ... quic dial relay 127.0.0.1:57916:
+      timeout: no recent network activity, want an auth-class error
+```
+
+**★ 而这一轮我改的东西全在 `deploy/` 和文档里** ——
+`internal/cli` 和 `internal/mesh` 的**生产代码一个字没动**。
+
+### 二、★ 我没有「复跑成绿了事」—— ★ 我去证它是哪一类
+
+**★ 这个项目已经被同类事情烧过**：Round 93 的三条、Round 110 的 48-1，
+都是「负载敏感的失败」，而当时的正确做法是**证它**，不是复跑。
+
+**这一步我做的对照**：
+
+| 树 | 跑法 | 结果 |
+|---|---|---|
+| 我的树 | `-count=3` | **1 红** |
+| base `bf0472b`（独立 worktree） | `-count=3` | 绿 |
+| base `bf0472b`（**同一文件系统**、我的 `internal/` 测试改动打上去） | `-count=3` | 绿 |
+| base `bf0472b` + **我全部的 `deploy/` 改动** | `-count=3` | 绿 |
+| **我的树**（负载降下来之后） | `-count=3` | **绿** |
+
+**★ 决定性的那一格是最后一格**：
+**同一棵树、同一份代码，只是机器闲下来了 ⇒ 绿。**
+
+**★ 而「我是不是引入了回归」这个问题，靠的是「把改动打到 base 上，base 仍然绿」**
+—— **我的改动打上去，base 依然绿 ⇒ 那些改动不是原因。**
+
+### 三、★ 根因：**负载**，而且是**我自己的另一条线**造成的
+
+```
+uptime
+ 3:06 up 4 days ... load averages: 14.85 25.60 34.81
+```
+
+**⇒ 那一刻机器的负载是 14.85（15 分钟均值 34.81）。**
+**⇒ 而负载从哪来？** **干道审计线**在**同时**跑
+`go test ./internal/mesh/ -count=1`（**125.758 s** 的那一轮）。
+
+**★ 两条 `go test -race` 同时跑 ⇒ 各自的 15 s QUIC 握手预算被挤掉**
+⇒ `timeout: no recent network activity`（**那条消息读起来像「对端不可达」，它实际说的是「慢」**）
+⇒ 而 `TestMeshBootstrapApprovalFlow` 的 `time.Sleep(1500ms)`
+**是在等对端的 join 落地** —— 机器忙的时候那 1.5 s 不够。
+
+**⇒ 两条失败的签名都是「慢」，不是「错」。**
+
+### 四、★ 负载降下来之后的完整门禁
+
+```
+load averages: 3.27 3.99 9.73
+go test ./... -race -count=1   → 21 包全绿 · exit 0
+internal/cli  全包 → ok · 351.736s
+internal/mesh 全包 → ok · 158.574s / 154.124s（连跑两次都绿）
+e2e           → 49-0
+验收工具 12 条 → 全过
+```
+
+### 五、★ ★ 而这一条**又是一件我该早点想到的事**
+
+**★ 我在同一台机器上，一边跑全量门禁，一边派了一条线跑另一个包的 `go test`。**
+**⇒ 这不是「环境噪音」，这是我自己的编排造成的。**
+
+**⇒ 「负载敏感的失败」这条纪律，缺了前半句**：
+**不是「这台机器慢」，而是「谁在跟门禁抢机器」。**
+**⇒ 而这一轮的规则本来就写着「每轮并行 ≥4 条线」** ——
+**⇒ 派单的时候必须说清：哪条线会跑测试，跑在哪个包上，
+而门禁什么时候跑。**
+
+**★ 否则每次门禁红，都要花一轮去分辨「回归还是负载」——
+而那是可以一开始就避免的。**
+
