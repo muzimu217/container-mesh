@@ -205,6 +205,68 @@ rm -f /tmp/hub-nudge-mutant.$$
 
 rm -f "$N"
 
+# ---------------------------------------------------------------------
+# THE SILENCE METRIC: "IS SOMETHING WAITING FOR IT?" (Round 129)
+#
+# An external tester showed that "time since that agent's last report"
+# cannot tell "nobody wrote to it" from "it has a message and did not
+# answer" — and that its own silence was the first kind, not the
+# second. It also had a reply the ledger never recorded, so the number
+# was four hours wrong.
+#
+# So the metric asks a different question: is there a message the
+# coordinator sent that the agent has not answered?
+# ---------------------------------------------------------------------
+
+now=1000000
+# 2026-11-25T11:38:00Z and 2026-11-25T07:40:53Z, as epoch seconds.
+t_report="2026-11-25T07:40:53Z"
+t_sent_newer="2026-11-25T11:38:00Z"
+t_sent_older="2026-11-25T06:00:00Z"
+now_real=$(ts_of "2026-11-25T12:00:00Z")
+
+# 1. A message is waiting for it and it has not answered -> pending.
+out=$(pending_state "$t_report" "$t_sent_newer" "$now_real")
+case "$out" in
+  pending\ *) pass "an unanswered message makes the silence a real one" ;;
+  *) fail "a message sent after the agent's last report must make it pending, got: $out" ;;
+esac
+
+# 2. Nothing is waiting for it -> NOT silent. The old metric called this
+#    a silence; that is what mis-read this agent.
+out=$(pending_state "$t_sent_newer" "$t_sent_older" "$now_real")
+case "$out" in
+  idle\ *) pass "nothing waiting -> idle, not silent" ;;
+  *) fail "with nothing pending the agent must not be counted as silent, got: $out" ;;
+esac
+
+# 3. The age is measured from the PENDING message, not from the report.
+out=$(pending_state "$t_report" "$t_sent_newer" "$now_real")
+age=$(echo "$out" | awk '{print $2}')
+want=$(ts_of "$t_sent_newer")
+want_age=$(( now_real - want ))
+if [ "$age" = "$want_age" ]; then
+  pass "the silence is measured from the unanswered message"
+else
+  fail "the silence must be measured from the unanswered message ($want_age s), got $age s"
+fi
+
+# 4. It has never reported and nothing was sent -> unknown, not a number
+#    that reads like blame.
+out=$(pending_state "" "" "$now_real")
+case "$out" in
+  unknown\ *) pass "never reported and nothing sent -> unknown" ;;
+  *) fail "with no history the state must be unknown, got: $out" ;;
+esac
+
+# 5. A reply AFTER the coordinator's last message means the question was
+#    answered -> idle, even if the reply itself is old.
+out=$(pending_state "$t_sent_newer" "$t_sent_older" "$now_real")
+case "$out" in
+  idle\ *) pass "a message the agent answered is not pending" ;;
+  *) fail "a message the agent answered must not be pending, got: $out" ;;
+esac
+
 echo
 if [ "$FAILURES" -gt 0 ]; then
   echo "$FAILURES failure(s)"

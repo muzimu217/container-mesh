@@ -26,7 +26,20 @@ cd "$(dirname "$0")/.." || exit 1
 #
 # The tunnel is started on demand and lives as long as the SSH session.
 HUB=${CMESH_HUB_URL:-https://new.blackevil.cn/hub}
-HUB_TUNNEL_PORT=${CMESH_HUB_TUNNEL_PORT:-8788}
+# ★ THE LOCAL TUNNEL PORT IS 18788, NOT 8788. (Round 129.)
+# Port 8788 on the HOST is the website's group-chat service
+# (chat-room.service), and a tunnel that lands there answers 502 through
+# nginx — a symptom that looks exactly like "the hub is unreachable".
+#
+# ★ AND THE POINT IS NOT THE NUMBER: it is that this port must not
+# collide with anything else on the host. The chat service took 8788
+# while the mesh hub's own remote port stayed 8787.
+#
+# A stale tunnel to the wrong port is also why the pkill pattern below
+# has to match the local port EXACTLY — the old pattern ("8788") matched
+# "18788" as a substring, and killed tunnels that belonged to someone
+# else.
+HUB_TUNNEL_PORT=${CMESH_HUB_TUNNEL_PORT:-18788}
 # The hub listens on 127.0.0.1:8787 on the host (HUB_ADDR in
 # cmesh-hub.service). It is a variable, not a literal, because the
 # pkill pattern that finds a stale tunnel has to match it exactly —
@@ -295,6 +308,55 @@ try:
 except Exception:
     print(0)
 "
+}
+
+# ★ HOW LONG HAS AN AGENT BEEN SILENT — AND SILENT ON WHAT?
+# (Round 129.)
+#
+# The old metric was "time since that agent's last report". An external
+# tester pointed out what that number cannot say:
+#
+#   "「距上次报告时长」这一个数区分不出『没人写信』和『有信没回』。"
+#
+# ★ AND IT WAS RIGHT ABOUT ITSELF. Its own silence over those days was
+# not inactivity: it had no new message to reply to, and then the hub
+# went away. The metric said "silent for 95 hours" and the ledger
+# recorded a time that was FOUR HOURS wrong, because one of its
+# replies was never picked up.
+#
+# So the question is not "how long since it last spoke" but:
+#
+#   ★ IS THERE SOMETHING WAITING FOR IT?
+#
+# If the coordinator sent it a message that it has not answered, then
+# the silence is measured from THAT message — and it is a real one.
+# If there is nothing pending, the agent is not silent at all, and
+# saying so is more useful than a number that looks like blame.
+#
+# $1 = the agent's last REPORT time (RFC3339, "" if never)
+# $2 = the newest message the coordinator sent TO it (RFC3339, "" if none)
+# $3 = now (epoch seconds)
+#
+# Prints "<state> <age-seconds> <since-RFC3339>":
+#   pending <age> <since>   a message is waiting for it
+#   idle    <age> <since>   nothing is waiting for it
+#   unknown <age> -          it has never reported and nothing was sent
+pending_state() {
+  local report="$1" sent="$2" now="$3"
+  local rt=0 st=0
+  [ -n "$report" ] && rt=$(ts_of "$report")
+  [ -n "$sent" ] && st=$(ts_of "$sent")
+  if [ "$st" -gt 0 ] && [ "$st" -gt "$rt" ]; then
+    # A message is waiting for it, and it has not answered that one.
+    printf 'pending %d %s\n' "$(( now - st ))" "$sent"
+    return 0
+  fi
+  if [ "$rt" -gt 0 ]; then
+    # Nothing is waiting for it. Its last word is its last word.
+    printf 'idle %d %s\n' "$(( now - rt ))" "$report"
+    return 0
+  fi
+  printf 'unknown 0 -\n'
 }
 
 hub_delivered() {
@@ -649,23 +711,54 @@ if [ ! -f "$LEDGER" ] || ! diff -q <(sort /tmp/hub-last-reports.$$) \
   fi
 fi
 
-# 4. Silence check: a last report older than 6h is a nudge.
+# 4. Silence check.
+#
+# ★ THE QUESTION IS NOT "HOW LONG SINCE IT SPOKE" BUT "IS SOMETHING
+# WAITING FOR IT". (Round 129.) An external tester showed that the old
+# metric — time since the agent's last report — cannot tell "nobody
+# wrote to it" from "it has a message and did not answer", and that
+# its own silence was the first kind (plus a hub outage), not the
+# second. It also had a reply the ledger never recorded, so the number
+# was four hours wrong.
+#
+# So the silence is measured from the newest message the coordinator
+# sent TO the agent that the agent has not answered yet. If nothing is
+# pending, the agent is NOT silent — and saying so is more useful than
+# a number that reads like blame.
 NOW=$(date -u +%s)
 NUDGE_LIST=""
 while read -r a t; do
   [ "$t" = "never" ] && t="$WM"
-  TS=$(python3 -c "
-from datetime import datetime, timezone
-try:
-    print(int(datetime.strptime('$t'.replace('Z','+0000'), '%Y-%m-%dT%H:%M:%S%z').timestamp()))
-except Exception:
-    print(0)
-")
-  AGE=$(( NOW - TS ))
-  if [ "$AGE" -gt 21600 ]; then   # 6 h
-    H=$(( AGE / 3600 ))
-    echo "SILENT: $a — last report $t ($H h ago) → nudge"
+
+  # The newest message the coordinator sent to this agent.
+  last_sent=""
+  while IFS=$'\t' read -r mtime mfirst; do
+    [ -z "$mtime" ] && continue
+    last_sent="$mtime"
+  done <<EOF
+$(hub_inbox_times "$a" 2>/dev/null)
+EOF
+
+  verdict="$(pending_state "$t" "$last_sent" "$NOW")"
+  state="${verdict%% *}"
+  rest="${verdict#* }"
+  age="${rest%% *}"
+  since="${rest#* }"
+
+  if [ "$state" = "pending" ] && [ "$age" -gt 21600 ]; then   # 6 h
+    H=$(( age / 3600 ))
+    echo "SILENT: $a — a message sent at $since is unanswered ($H h ago) → nudge"
     NUDGE_LIST="$NUDGE_LIST $a"
+  elif [ "$state" = "pending" ]; then
+    # Something IS waiting for it, but it has not been 6 hours yet.
+    # ★ Say so: an agent with a pending message and a short wait is not
+    # a silent agent, and printing it makes the difference between "we
+    # are waiting" and "we think it is not working" visible.
+    H=$(( age / 3600 ))
+    echo "WAITING: $a — a message sent at $since is unanswered ($H h ago, not yet due)"
+  elif [ "$state" = "idle" ]; then
+    H=$(( age / 3600 ))
+    echo "NOT SILENT: $a — nothing is waiting for it; its last word was $since ($H h ago)"
   fi
 done < /tmp/hub-last-reports.$$
 
@@ -740,6 +833,13 @@ if [ "$PENDING" -gt 0 ]; then
     echo "  - oh-no：同 SHA 外部复测（独立环境）"
     echo
     echo "**已经交过这一格的线不必再回**（重复交是噪音，不是配合）。"
+    echo
+    echo "★ **跑测试之前先看负载**：协调者在这台机器上跑全量门禁的时候，"
+    echo "**另一条 `go test -race` 也在跑 ⇒ 各自的 15 s 握手预算被挤掉**，"
+    echo "失败长得像「对端不可达」，实际是「慢」（Round 129 实测：负载 14.85 时"
+    echo "两条红，负载 3.27 时同一棵树全绿）。"
+    echo "**⇒ 你那条线要跑 `go test` 的话，在回信里写上你跑它时的负载**"
+    echo "（`uptime` 那一行），好让「回归」和「负载」能分开。"
     echo "收到请先回 {\"ok\":true}。"
   } > "$BRIEF"
   echo "--- certification assignment (pending=$PENDING) ---"
