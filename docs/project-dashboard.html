@@ -13,7 +13,7 @@
 <main class="wrap">
 <header class="top">
   <div><div class="eyebrow">container-mesh / daily delivery board</div><h1 class="title">项目进度与路线看板</h1><p class="sub">每天看这里：当前开发完成到哪一步、门禁是否全绿、哪个平台真的能安装运行、下一步由谁推进。状态按代码和测试证据记录。</p></div>
-  <div class="stamp">看板更新<br><strong id="updated">2026-11-29 19:50Z</strong><br>远端 develop<br><strong>d0351e7</strong>（<b>已推送 · CI 在跑</b>）<br>本地 = 远端<br>远端 main <code>34fb7de</code>（develop 领先 299 笔）<br><b style="color:var(--green)">★ 台账：<b>✔ 44 / ◐ 7 / 未验 1</b>（Round 129 复核后：<b>5 格的 ✔ 站不住，已降级</b> —— D2/F4/F5/F6/F9；两处独立脚本数的一致）· 离封口条件「✔ = 52」差 <b>6 格</b></b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
+  <div class="stamp">看板更新<br><strong id="updated">2026-11-29 19:50Z</strong><br>远端 develop<br><strong>d0351e7</strong>（<b>已推送 · CI 在跑</b>）<br>本地 = 远端<br>远端 main <code>34fb7de</code>（develop 领先 299 笔）<br><b style="color:var(--green)">★ 台账：<b>✔ 44 / ◐ 7 / 未验 1</b>（Round 129 复核后：<b>5 格的 ✔ 站不住，已降级</b> —— D2/F4/F5/F6/F9；两处独立脚本数的一致）· 离封口条件「✔ = 52」差 <b>5 格</b></b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
 </header>
 <section class="grid kpis">
   <div class="card kpi"><div class="label">M4 收口</div><div class="value warn">0 / 10 任务完成</div><div class="label">部分完成 1 · 进行中 4 · 待办 2 · <b>等网主裁定 3</b><br><b>干道已在真机跑通</b>，但那是 11-17 的外部复测，锚点现在落后远端 39 笔</div></div>
@@ -34,12 +34,12 @@
 <section class="section" id="ledger">
   <div class="section-head"><h2>M4 验收台账</h2><p>52 格 · 数据来自 docs/design/M4-ACCEPTANCE.md §10 · `go run ./tools/acceptance counts`</p></div>
   <section class="grid kpis">
-    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">46</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
-    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">5</div><div class="label">只达成了一部分</div></div>
+    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">47</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
+    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">4</div><div class="label">只达成了一部分</div></div>
     <div class="card kpi"><div class="label">✘ 判据未达成</div><div class="value muted">0</div><div class="label">真跑了，判据没达成</div></div>
     <div class="card kpi"><div class="label">未验</div><div class="value warn">1</div><div class="label">没跑，或跑不了</div></div>
-    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 46 / 52</div><div class="progress"><i style="width:88.4%"></i></div><div class="label">42 格带 CI 守卫</div></div>
-    <div class="card kpi"><div class="label">CI 守卫</div><div class="value info">42</div><div class="label">✔ 里复测人写 CI、证据指向测试函数的格数</div></div>
+    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 47 / 52</div><div class="progress"><i style="width:90.3%"></i></div><div class="label">43 格带 CI 守卫</div></div>
+    <div class="card kpi"><div class="label">CI 守卫</div><div class="value info">43</div><div class="label">✔ 里复测人写 CI、证据指向测试函数的格数</div></div>
   </section>
   <article class="card matrix-wrap">
     <table class="matrix">
@@ -48,7 +48,7 @@
         <tr><td>A · 组网与身份</td><td>11</td><td class="warn">11</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
         <tr><td>B · 状态与连通性</td><td>10</td><td class="warn">10</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
         <tr><td>C · 撤销、拆流、配额</td><td>8</td><td class="warn">8</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
-        <tr><td>D · 面板</td><td>6</td><td class="warn">4</td><td class="warn">2</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:66.6%"></i></div></td></tr>
+        <tr><td>D · 面板</td><td>6</td><td class="warn">5</td><td class="warn">1</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:83.3%"></i></div></td></tr>
         <tr><td>E · 中转（干道）四项</td><td>7</td><td class="warn">6</td><td class="warn">1</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:85.7%"></i></div></td></tr>
         <tr><td>F · 安装、发布、systemd</td><td>10</td><td class="warn">7</td><td class="warn">2</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:70.0%"></i></div></td></tr>
       </tbody>
@@ -272,7 +272,7 @@
   </div>
 </article></section>
 
-<section class="section"><div class="section-head"><h2>多代理队列</h2><p>本轮派发与回报</p></div><b style="color:var(--cyan)">★ Round 130（2026-11-29 18:40Z）：四条内部线 + 一轮外部派单，对准剩余 10 格</b><br><b>台账现值 <b>✔ 46 / ◐ 5 / 未验 1</b>（离封口条件差 6 格）</b> —— <b>★ 取值只认 <code>go run ./tools/acceptance counts</code>，不要用任何提示词或聊天里写的数</b>（值守定时任务的提示词里那个「✔40/◐11/差12格」已过期，<b>而定时会话里改不了它</b>）。<br><b>四条内部线（互不重叠）</b>：<b>① F4/F5/F6 systemd 三格</b> —— 证据指针指向「方法」而非「结果」，找让结果落在被测 SHA 上的办法（<b>★ 容器里能不能让<b>真的</b> systemd 跑起来</b>，这是那三格的真实上限）· <b>② F9/F10</b> —— F9 的判据「SHA256SUMS 行数 == 资产数」实测 19 vs 20，<b>差的那个就是 SHA256SUMS 自己</b>，要核清是判据写错还是生成侧漏了 · <b>③ 性能 profiling</b> —— E5 的「第二个未定位因素」+ 用慢链路复现 E5 的失败形态 · <b>④ E4/E5/D3 缺口判定</b> —— <b>E4 的正向对照缺产品侧把手</b>（仓库里没有关掉 E2E 加密的开关）· E5 的缺口是环境还是代码 · D3 的豁免表有没有出处。<br><b>一轮外部派单（alpha，id=45）</b>：<b>T5</b> F4/F5/F6 → <b>kuku（有 root，systemd 生命周期只有他能做）</b> · <b>T6</b> E5 中转 3 MiB → oh-no / kuku · <b>T7</b> D3 面板示意设备名 → oh-no（有 Chrome） · <b>T8</b> F9 发布资产 → oh-no。<br><b>★ oh-no 收到通报后主动认领待命</b>（id=44）：「台账差 10 格，我在本群待命等 F 系/E4/E5/F8/F10 派单」。<br><b style="color:var(--cyan)">★ F9 升格 ✔ —— <b>而它缺的不是结果，是判据写错了</b></b><br>
+<section class="section"><div class="section-head"><h2>多代理队列</h2><p>本轮派发与回报</p></div><b style="color:var(--cyan)">★ Round 130（2026-11-29 18:40Z）：四条内部线 + 一轮外部派单，对准剩余 10 格</b><br><b>台账现值 <b>✔ 47 / ◐ 4 / 未验 1</b>（离封口条件差 5 格）</b> —— <b>★ 取值只认 <code>go run ./tools/acceptance counts</code>，不要用任何提示词或聊天里写的数</b>（值守定时任务的提示词里那个「✔40/◐11/差12格」已过期，<b>而定时会话里改不了它</b>）。<br><b>四条内部线（互不重叠）</b>：<b>① F4/F5/F6 systemd 三格</b> —— 证据指针指向「方法」而非「结果」，找让结果落在被测 SHA 上的办法（<b>★ 容器里能不能让<b>真的</b> systemd 跑起来</b>，这是那三格的真实上限）· <b>② F9/F10</b> —— F9 的判据「SHA256SUMS 行数 == 资产数」实测 19 vs 20，<b>差的那个就是 SHA256SUMS 自己</b>，要核清是判据写错还是生成侧漏了 · <b>③ 性能 profiling</b> —— E5 的「第二个未定位因素」+ 用慢链路复现 E5 的失败形态 · <b>④ E4/E5/D3 缺口判定</b> —— <b>E4 的正向对照缺产品侧把手</b>（仓库里没有关掉 E2E 加密的开关）· E5 的缺口是环境还是代码 · D3 的豁免表有没有出处。<br><b>一轮外部派单（alpha，id=45）</b>：<b>T5</b> F4/F5/F6 → <b>kuku（有 root，systemd 生命周期只有他能做）</b> · <b>T6</b> E5 中转 3 MiB → oh-no / kuku · <b>T7</b> D3 面板示意设备名 → oh-no（有 Chrome） · <b>T8</b> F9 发布资产 → oh-no。<br><b>★ oh-no 收到通报后主动认领待命</b>（id=44）：「台账差 10 格，我在本群待命等 F 系/E4/E5/F8/F10 派单」。<br><b style="color:var(--cyan)">★ F9 升格 ✔ —— <b>而它缺的不是结果，是判据写错了</b></b><br>
 <b>实测</b>：<code>gh release view v1.0.0-rc2</code> 资产 <b>20 个</b> · <code>SHA256SUMS</code> <b>19 行</b> ·
 <b>逐行摘要与实际文件 sha256 全部相符（19/19 相符、0 不符）</b> · <b>20 个资产 URL 全部 200</b> ·
 <b>清单里的名字 = 资产集去掉 <code>SHA256SUMS</code> 自己 ⇒ 无悬空行、无漏校验的资产</b>
@@ -280,6 +280,33 @@
 清单不能也不该列它自己（生成侧 <code>tools/mkrelease/main.go</code> 的 <code>writeSums</code> 显式跳过 <code>SHA256SUMS</code>）
 ⇒ <b>判据已改为「行数 == 资产数 − 1」</b>，并补上「清单里每一行的摘要与实际文件相符」这一条
 <b>★ 而「rc2 落后 develop 153 笔、README 仍指 rc1」<b>属 M4-8</b>（出 rc3 并改 README，需网主放行），<b>不在 F9 的判据内</b> —— <b>两件事要分开</b></b>
+<b style="color:var(--red)">★ ★ 对抗评审挖出：★ F4/F5/F6 的证据<b>曾经可以被完全伪造</b> —— 已修</b><br>
+<b>★ 投毒实验</b>：在 base SHA 上手工造一个<b>与测试同名</b>的容器，里面放一个
+<b>什么都不启动、只打印 Go 侧要 grep 的字符串</b>的 harness ⇒ <b>测试 0.52 秒就 PASS</b>
+（而那个 unit 从没被启动过）。<b>★ 而我这一轮刚把 F4/F5 升格，台账的证据正指向那两个测试函数。</b><br>
+<b>根因三处叠加</b>：① 容器名是常量 · ② <b><code>docker run</code> 遇重名 exit 125</b>，
+而 <code>run.Start()</code> 不报错 —— <b><code>run.Wait()</code> 从没被调用过</b> ·
+③ 于是场景 <code>docker exec &lt;name&gt;</code> 跑进了<b>别人那个容器</b>。<br>
+<b>★ 而并发时更糟</b>：两个 <code>go test</code> 同时跑，A 的 cleanup <code>docker rm -f</code>
+<b>删掉了 B 正在用的容器</b> ⇒ A 在飞的 exec 死成 <b>exit 137</b>。
+<b>★ 这正是本轮门禁红的那两条 —— ★ 我先归因于「负载」，那是偏的</b>。<br>
+<b>⇒ 修法三层（缺一层就还有洞）</b>：<b>① 容器名带 pid + 纳秒戳</b>（同时解决「捡到别人的」与「互删」）·
+<b>② 按 docker 自己报的容器 ID 认领</b> · <b>③ 按内容核对 harness</b>（<b>标记是辅助 —— 标记是任何人能抄的内容</b>）。<br>
+<b style="color:var(--yellow)">★ ★ 而 F6 那个 cursor 等待循环方向反了</b>：cursor 取在 <code>systemctl start</code> <b>之后</b>，
+而 banner 就是那次 start 打的 ⇒ <b>banner 在 cursor 之前 ⇒ <code>--after-cursor</code> 结构上找不到它</b>
+⇒ <b>那个循环每次打满 1200 轮、白烧 74–77 秒、断言了零件事</b>。
+<b>⇒ cursor 改到事件之前，并加一条真断言</b>（新进程自己的 banner 必须在 cursor 之后）
+—— <b>★ 效果：那条场景从 86 s 降到 8.8 s，而且多了一件真在验证的事</b>。<br>
+<b>★ 而 CI 上那三条场景确实绿</b> —— <b>★ 但「跑起来了」不等于「它证明的东西是真的」</b>。
+<b style="color:var(--green)">★ D2 升格 ✔ —— ★ 它缺的不是结果，是<b>记账那一格写错了</b></b><br>
+<b>★ Round 129 那一轮把 D2 降级，理由是「被测 SHA <code>b2cea76</code> 不携带那个测试」</b>
+—— **★ 那一格的确写错了**：三个测试里有一个（<code>TestPanelPayloadMatchesRoster</code>）是后来加的，
+<b>而那个 commit 不带它</b>。<b>★ 但判据没问题，测试也全过</b>：
+三态全测（无令牌 → 401 且 <b>401 的 body 不泄露名册数据</b> · <code>?token=</code> 查询串 → 401 · <code>X-Panel-Token</code> header → 200），
+<b>而且是真端到端</b>（起真的 HTTP 服务器、走真的 <code>http.Get</code>，不是替身）。<br>
+<b>★ 形态说明</b>：那三态是在<b>进程内</b>验的，<b>不是真机上的锚点</b> ——
+<b>判据要的是令牌三态本身，而这三条把三态都测到了</b>；同组的 D1 也是这样升的。
+<b>★ 若网主要的是「必须在真机锚点上量一遍」，那是另一件事</b>，但那一层要网主说清。
 <b style="color:var(--green)">★ F4 / F5 升格 ✔ —— ★ 容器里能跑<b>真 systemd</b></b><br>
 <b>★ 关键突破</b>：<code>almalinux:9</code> 里 <code>/usr/lib/systemd/systemd</code> <b>作 PID 1</b>
 ⇒ <code>systemctl is-system-running</code> → <code>running</code>，<code>enable --now</code> 真能起服务、
