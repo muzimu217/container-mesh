@@ -1281,11 +1281,22 @@ type liveStderr struct {
 }
 
 // newLiveStderr swaps os.Stderr for a pipe and starts draining it.
+//
+// ★ The swap is held for the whole life of the capture, and it is
+// serialised process-wide: os.Stderr is process-wide, and the serving
+// goroutine of another test may still be printing into it.
+// See stderr_swap_test.go.
+//
+// ★ That matters here more than elsewhere: this capture is the one that
+// stays open across a whole test, so it is the one most likely to
+// overlap another test's swap.
 func newLiveStderr(t *testing.T) *liveStderr {
 	t.Helper()
+	stderrSwapMu.Lock()
 	old := os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {
+		stderrSwapMu.Unlock()
 		t.Fatal(err)
 	}
 	l := &liveStderr{t: t, old: old, w: w, done: make(chan struct{})}
@@ -1310,6 +1321,7 @@ func newLiveStderr(t *testing.T) *liveStderr {
 		_ = l.w.Close()
 		<-l.done
 		_ = r.Close()
+		stderrSwapMu.Unlock()
 	})
 	return l
 }

@@ -18,6 +18,11 @@ func runCLI(t *testing.T, dir, passphrase string, fn func(args []string) error, 
 	t.Helper()
 	t.Setenv("CMESH_PASSPHRASE", passphrase)
 	var sb strings.Builder
+	// ★ The swap is serialised process-wide: os.Stderr is process-wide,
+	// and a serving goroutine of another test may still be printing
+	// into it. See stderr_swap_test.go.
+	stderrSwapMu.Lock()
+	defer stderrSwapMu.Unlock()
 	old := os.Stderr
 	r, w, _ := os.Pipe()
 	os.Stderr = w

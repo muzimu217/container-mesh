@@ -84,6 +84,11 @@ func revokedFromDisk(t *testing.T, path string) map[string]bool {
 // happened, not just that the exit code was zero.
 func captureStderrFor(t *testing.T, fn func()) string {
 	t.Helper()
+	// ★ The swap is serialised process-wide: os.Stderr is process-wide,
+	// and the serving goroutine of another test may still be printing
+	// into it. See stderr_swap_test.go.
+	stderrSwapMu.Lock()
+	defer stderrSwapMu.Unlock()
 	old := os.Stderr
 	r, w, err := os.Pipe()
 	if err != nil {
