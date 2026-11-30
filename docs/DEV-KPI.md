@@ -716,6 +716,26 @@ systemd unit）· CI 里跑它的三个步骤 · `.team/hub-certify-loop.sh` 整
 `check` 仍报 `52 cells, 0 problems`、**exit 0**。
 **⇒ 「被测 SHA 携带该测试」目前是文档里的一句话，不是 CI 里的断言。**
 
+**★ ★ 协调 Hub 已从仓库与生产主机上彻底删除（2026-11-29，网主：「这玩意就不能复活了，把它删掉」）**
+
+| 位置 | 删了什么 |
+|---|---|
+| **仓库** | `deploy/hub/` 全目录（主程序 · 安装脚本 · nginx conf · systemd unit · 三个测试文件）· CI 里跑它的三个步骤 · `.team/hub-certify-loop.sh` 整套值守脚本（**它读的就是那条退役的通道**）· 它的守卫 · Hub 时代的台账 |
+| **生产主机 175** | `cmesh-hub.service`（停用 + 删 unit 文件）· `/usr/local/bin/cmesh-hub` · `/var/lib/cmesh-hub` · `/etc/default/cmesh-hub`（含 .bak）· `cmesh-hub` 系统账号与组 · nginx 的 `location /hub/`（**先备份，`nginx -t` 通过后才 reload**）· 那个还留着 `/hub` 的旧备份文件 |
+
+**★ 实测（删完之后）**：站点 **200** · chat **200** · **hub 404** · 8787 **无人监听**
+· **锚点 `cmesh-serve-discovery` active** · **证书续期 `cmesh-acme-renew.timer` active** —— **这两个没动**。
+
+**★ 而「站点证书续期」原来住在 `deploy/hub/systemd/` 里** ——
+它和 Hub 是同一次部署搭起来的，但**它是站点的事，不是 mesh 的事**，
+**跟着删就等于让主机上那个还在跑的 timer 变成「没有源文件」**
+（它还能跑，但下次有人重装主机时就复原不了）**⇒ 已挪到 `deploy/site/`，附 README。**
+
+**★ 值守定时任务也换了**（`automation-3af0e831`，每 2 小时 :37）：
+**第一铁律 = Hub 信箱已彻底删除、不许读、不许修、不许重建**
+· **生产机默认一律不碰**（只有网主当轮要求，或一个不可替代的真机事实且**先在群里说清**）
+· **★ 取现值只认 `go run ./tools/acceptance counts`** —— **提示词里那个数已经过期了，而定时会话里改不了它。**
+
 **★ 台账最新：✔ 47 / ◐ 4 / 未验 1（离封口条件「✔ = 52」差 5 格）**
 
 **★ F6 那个格子的机制坐实了，而且它带出一个真问题**

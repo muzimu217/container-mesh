@@ -575,9 +575,11 @@ P-3 ≥200: <b>Linux 达标</b>（604–638）· <b>darwin 不达标</b>（233�
 <b>口径待网主裁定</b>（与 P-4/P-7 同类）
 公网/WSS: 未测</div></article></div></section>
 <section class="section"><div class="section-head"><h2>每日计划与等待项</h2><p>下一次 17:00 更新</p></div><div class="grid two"><article class="card"><h3>★ Round 130 的待裁定（★ 都要网主）</h3><ol class="muted">
-<li><b>★ 摘除生产主机上被复活的 <code>cmesh-hub</code></b> —— 仓库里已删干净（<code>deploy/hub</code> 全删 + CI 三步骤下线 + 值守脚本退役），
-<b>主机上还留着</b>（unit active · 二进制 · 数据 · env · <code>cmesh-hub</code> 用户）。
-<b>摘除要动生产主机</b>（网主 11-29 已授权过「删除在线多余的 hub」），<b>这一轮未自行处置</b>。</li>
+<li><b style="color:var(--green)">★ 已完成：★ 协调 Hub 已从仓库和生产主机上<b>彻底删除</b>（网主：「这玩意就不能复活了，把它删掉」）</b> ——
+<b>仓库</b>：<code>deploy/hub/</code> 全删（主程序 · 安装脚本 · nginx conf · systemd unit · 测试）· CI 三步骤下线 · 值守脚本退役；
+<b>生产主机</b>：unit 停用+删除 · 二进制 · 数据目录 · env 文件 · <code>cmesh-hub</code> 账号 · nginx 的 <code>/hub/</code> location（<code>nginx -t</code> 通过后 reload）· 那个还留着 <code>/hub</code> 的旧备份。
+<b>★ 实测</b>：站点 200 · chat 200 · <b>hub 404</b> · 8787 无人监听 · <b>锚点 active</b> · <b>证书续期 active</b>（这两个没动）。
+<b>★ 值守定时任务也换了</b>：第一铁律 = <b>Hub 信箱已删除、不许重建</b>；<b>生产机默认一律不碰</b>（只有网主当轮要求，或一个不可替代的真机事实且先在群里说清）。</li>
 <li><b>★ E4 的判据修正</b> —— 提案在 DEV-KPI（拆成 (a) 抓包见 TLS 密文 + (b) E2E 层由现有守卫守）。
 <b>★ 改了判据也不等于不用抓包</b>：(a) 那半仍需授权。<b>判据与台账备注本轮未改</b>（改判据是网主的动作）。</li>
 <li><b>★ D3 二选一</b> —— <b>路线 A（建议）</b>：判据加<b>可执行</b>的豁免口径（写死区块边界 + 免责句原文 + 次数）；
