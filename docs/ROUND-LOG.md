@@ -7631,3 +7631,131 @@ journalctl -u <unit> | grep -i "Start request repeated too quickly"
 ★ 这一格现在**不需要旁证了**：机制已经实测坐实（真 systemd 252 · 5 次 `kill -9` 的完整序列 + 三档 `RestartSec` 的对照）。
 ★ ★ 而**要你那一票的是 kuku 的裸机**（systemd 255 / OpenCloudOS 9.4，★ 不是容器里的 252）。
 
+## 四十八、★ Round 131 续：★ 远端 CI 抓到一个**数据竞争** —— 而它报的是**产品文件**，缺陷在**测试基础设施**
+
+### 一、★ 现象
+
+CI 上 `Lint & Test` 红了：
+
+```
+--- FAIL: TestRunInfoPrintsTheAcceptanceLines (5.87s)
+    testing.go:1490: race detected during execution of test
+```
+
+**★ 而竞态报告的两端是**：
+
+| | 位置 | 是谁 |
+|---|---|---|
+| **读** | `internal/cli/discovery.go:1791`（`runServeDiscovery.func3`） | **产品代码** —— 服务 goroutine 往 `os.Stderr` 写 |
+| **写** | `internal/cli/cred_prerevoke_test.go:94`（`captureStderrFor`） | **测试代码** —— 换掉 `os.Stderr` |
+
+### 二、★ 根因：**`os.Stderr` 是进程级全局，而三个测试助手各自换它，彼此不协调**
+
+| 助手 | 文件 |
+|---|---|
+| `runCLI` | `internal/cli/mesh_test.go` |
+| `captureStderrFor` | `internal/cli/cred_prerevoke_test.go` |
+| `newLiveStderr` | `internal/cli/m4acceptance_runtime_test.go` |
+
+**★ 而触发它的是「服务 goroutine 活得比测试长」** ——
+直连监听的服务 goroutine 在它自己那个测试结束后**还在跑**，
+**于是它还在往 `os.Stderr` 写，而另一个测试此刻把 `os.Stderr` 换成了自己的管道。**
+
+**★ 症状**：一个测试的消息落进另一个测试捕获的输出里；
+**★ 而竞态报告指着产品文件 —— 读代码的人会以为产品有并发缺陷。**
+
+### 三、★ 修法：**一个进程级的锁**
+
+```go
+var stderrSwapMu sync.Mutex
+```
+
+**★ 三个助手都在安装管道前取锁、在管道关闭后放锁。**
+**★ 锁是进程级的，因为 `os.Stderr` 就是进程级的** ——
+**按测试加锁没用：那两方是**两个不同的测试**。**
+
+**★ 而 `newLiveStderr` 那一个尤其要紧** ——
+**它的管道在整个测试期间都是开的**，**⇒ 它是最容易与别的测试重叠的那个。**
+
+### 四、★ 两条守卫
+
+1. **`TestTheStderrSwapIsSerialised`** —— **行为性的**：
+   一条 goroutine 持锁时，另一个 capture **必须等**（300 ms 内拿不到锁 ⇒ 通过）。
+2. **`TestEveryStderrSwapTakesTheLock`** —— **源码性的**：
+   三个文件里任何一处 `os.Stderr = w` 而**没有** `stderrSwapMu.Lock()` ⇒ **红**，
+   **并指出是哪个文件**。
+
+**★ 突变验证**：把 `captureStderrFor` 的两行锁去掉 ⇒
+`--- FAIL: TestEveryStderrSwapTakesTheLock`：
+```
+cred_prerevoke_test.go swaps os.Stderr without taking stderrSwapMu:
+os.Stderr is process-wide and two swaps would race
+```
+**⇒ 守卫是承重的。**
+
+### 五、★ 而这一条与前面那些是同一个家族
+
+**★ 「错误信息指向的地方，不是问题发生的地方」** —— 这一轮它第三次出现：
+
+| # | 现象指向 | 实际原因 |
+|---|---|---|
+| ① | 100 行二进制乱码 + `not found` | 内核的 `Exec format error`（架构不匹配） |
+| ② | `init failed` | **容器名是常量 ⇒ 捡到了别人的容器** |
+| ③ | **竞态报告指着 `internal/cli/discovery.go`** | **缺陷在测试基础设施**（换全局 `os.Stderr` 没上锁） |
+
+**★ 而三条里，只有第三条是「产品被冤枉」** ——
+**★ 前两条是「测试被环境冤枉」，第三条是「产品被报告冤枉」。**
+**★ 形状是同一个：★ 报错的地方不是原因的地方。**
+
+## 四十九、★ Round 131 续：★ 门禁第四次红 —— ★ 这一次是**空闲期限**在忙机器上不够
+
+### 一、★ 现象
+
+```
+--- FAIL: TestTheSpliceTearsDownEvenWhenOneSideIsSilent (20.01s)
+```
+
+**★ 20.01 秒** —— **而那个测试的等待是 `relayTeardownGrace + 10 s`。**
+
+### 二、★ 鉴别（第四次，这次没跳步骤）
+
+| 检验 | 结果 |
+|---|---|
+| 我改过 `internal/mesh` 吗 | **一行没碰**（`git diff --stat origin/develop -- internal/mesh/` 空） |
+| 单跑 3 次 | **绿**（60.9 s） |
+| **base** 上跑整个包 | **绿**（155.9 s） |
+| **我的树**上跑整个包 | **绿**（166.7 s） |
+
+**⇒ 瞬时负载。**
+
+### 三、★ 而这个形状与前面三个不同，值得单独记
+
+**★ 那个期限是「空闲期限」不是「墙钟期限」**（Round 98 的教训：
+墙钟超时回答「过了多久」，而拆除一个正在工作的中继需要回答「它还在工作吗」）。
+
+**★ 而空闲期限依赖调度** —— **⇒ 机器忙的时候，它会变慢。**
+**★ 于是那个测试的 20 秒预算，在忙机器上不够。**
+
+**★ 与前面三个的区别**：
+
+| # | 形状 | 忙机器会怎样 |
+|---|---|---|
+| ① | 架构不匹配 | **不会**变（它本来就错） |
+| ② | 同名容器互杀 | **会**（并发数一多就撞上） |
+| ③ | 夹具等 `/healthz`（进程活着）而不等干道就绪 | **会**（就绪慢于进程活着） |
+| **④** | **空闲期限 + 固定墙钟预算** | **会**（期限本身依赖调度） |
+
+**⇒ 同一个根因（机器忙）有三种不同的机制**，而**症状都是「超时」**。
+**⇒ 「超时」这个词不携带任何信息。**
+
+**★ 而这一条是最难自己发现的** —— 因为**单跑一定绿，全包重跑也一定绿**，
+**只有在那一次特定的负载下才红。**
+
+### 四、★ 所以这一轮的四次红，是四次「我没问对问题」
+
+**★ 前三次我都先归因于「负载」，第四次才去看那个期限本身。**
+**★ 而第四次问对之后，答案还是「负载」—— **★ 只是这次我知道**是**哪一个**负载、
+**★ 以及为什么那个测试对它敏感**（**它等的是空闲，而空闲要调度**）。
+
+**★ 差别不在结论，在「能不能说出机制」。**
+
