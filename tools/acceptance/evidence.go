@@ -36,6 +36,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"unicode/utf8"
 )
 
 // evidenceKind is what an evidence pointer turned out to be.
@@ -46,6 +48,9 @@ const (
 	evidenceTest
 	evidenceFileLine
 	evidenceFile
+	// evidenceMutation is a "mutation:path:line" pointer — a place that
+	// records a mutation experiment for one of the row's guards.
+	evidenceMutation
 )
 
 // resolver answers what an evidence pointer points at, inside one
@@ -53,12 +58,144 @@ const (
 type resolver struct {
 	root  string
 	tests map[string]string // test function name → the file holding it
+	shas  *shaChecker       // what a row's tested SHA carries
+
+	// ★ THE LEDGER BEING CHECKED.
+	//
+	// The document whose §10 is being validated. A mutation record may
+	// not live there: the ledger is the thing being checked, and a record
+	// inside it is the ledger vouching for itself.
+	ledgerRel string
+
+	// ★ WHERE THE MUTATION RECORDS ARE.
+	//
+	// The index is built lazily, because most rows never ask for it.
+	records *mutationRecordIndex
+
+	// ★ THE CELL THE POINTER BELONGS TO.
+	//
+	// A line pointer is a claim about a CELL: "the evidence for F10 is at
+	// docs/ROUND-LOG.md:1381". So the resolver has to know which cell it
+	// is resolving for, and the check of the pointed line's content is
+	// made against that cell.
+	//
+	// The fields are set for the duration of one row's validation, so
+	// that the resolver stays a plain "what does this pointer mean"
+	// object.
+	cellID   string
+	criteria string // the cell's own row of the method tables
+	note     string // the ledger row's own note
 }
 
-// newResolver indexes the repository: it walks the source tree and reads
-// the names of the functions `go test` runs.
-func newResolver(root string) (*resolver, error) {
-	r := &resolver{root: root, tests: map[string]string{}}
+// forCell returns a copy of the resolver that answers for one cell.
+//
+// The copy shares the index — the index is expensive to build — and
+// carries the cell it is answering for.
+func (r *resolver) forCell(id, criteria, note string) *resolver {
+	c := *r
+	c.cellID = id
+	c.criteria = criteria
+	c.note = note
+	return &c
+}
+
+// withLedger returns a copy of the resolver that knows which document is
+// the ledger being checked.
+//
+// ★ WHY THE LEDGER IS EXCLUDED FROM THE INDEX. The mutation records are
+// indexed by scanning the repository, and the ledger is a repository
+// file. But the ledger is the thing being checked: a record inside it is
+// the ledger vouching for itself, and its line numbers move with every
+// edit. So the ledger is not a place a mutation record may live, and it
+// is not scanned either.
+func (r *resolver) withLedger(rel string) *resolver {
+	c := *r
+	c.ledgerRel = rel
+	c.records.ledgerRel = rel
+	return &c
+}
+
+// ★ THE TEST INDEX IS SHARED PER ROOT, NOT PER RESOLVER.
+//
+// ★ WHY. The walk reads every `_test.go` of the repository and records
+// the functions `go test` runs. That is a property of the REPOSITORY.
+//
+// ★ And the resolver is created per document — the tool's own tests
+// build one per case, each on a MUTATED COPY of the ledger — so a
+// per-resolver walk meant the whole tree was read again and again.
+// Measured on this machine: the test that breaks the ledger in fifteen
+// ways took 44 s without the race detector after the SHA checker was
+// shared, and it TIMED OUT at the default ten-minute package timeout
+// WITH the race detector — which is how the repository's CI run went
+// red.
+//
+// ★ Keyed by the root, so one checkout gets one index. The worktrees
+// the tests mutate are DIFFERENT directories, so they get their own —
+// the cache cannot hand a checkout the answer about another checkout.
+//
+// ★ BUT THE TREE CAN CHANGE UNDER THE CACHE. A test writes a probe
+// file and expects the NEXT resolver to see it. So the cache is keyed
+// by the root AND by the tree's shape: the number of `_test.go` files
+// under it. A file appearing or disappearing changes that number, and
+// the index is rebuilt. A file whose CONTENT changed does not — and
+// that is fine, because the index maps NAMES to files, and a name
+// that is new would have to come with a new file.
+//
+// ★ THE TEST THAT DEPENDS ON THIS: TestAnUntrackedFileIsNotEvidence
+// (in acceptance_test.go). It writes "untracked_probe_test.go" into
+// tools/acceptance/, builds a new resolver, and expects the probe
+// test to be INDEXED — so that the pointer at it can then be REFUSED
+// for being untracked. Without the shape check that test fails,
+// because the cached index predates the probe file. So: if this check
+// is ever removed, that test is the one that will say why it matters.
+//
+// ★ The cost of the shape check is one directory walk that counts
+// suffixes, against a full walk that parses every file.
+var (
+	testIndexMu    sync.Mutex
+	testIndexCache = map[string]testIndexEntry{}
+)
+
+type testIndexEntry struct {
+	// tests maps a test function name to the file that holds it.
+	tests map[string]string
+	// shape is the number of `_test.go` files the index was built from.
+	shape int
+}
+
+// testTreeShape counts the `_test.go` files under root.
+func testTreeShape(root string) int {
+	n := 0
+	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != root && skipDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), "_test.go") {
+			n++
+		}
+		return nil
+	})
+	return n
+}
+
+// sharedTestIndex returns the test-function index for this root.
+func sharedTestIndex(root string) (map[string]string, error) {
+	shape := testTreeShape(root)
+
+	testIndexMu.Lock()
+	entry, ok := testIndexCache[root]
+	testIndexMu.Unlock()
+	if ok && entry.shape == shape {
+		return entry.tests, nil
+	}
+
+	tests := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -83,8 +220,8 @@ func newResolver(root string) (*resolver, error) {
 			return err
 		}
 		for _, n := range names {
-			if _, dup := r.tests[n]; !dup {
-				r.tests[n] = path
+			if _, dup := tests[n]; !dup {
+				tests[n] = path
 			}
 		}
 		return nil
@@ -92,6 +229,22 @@ func newResolver(root string) (*resolver, error) {
 	if err != nil {
 		return nil, fmt.Errorf("index the repository: %w", err)
 	}
+
+	testIndexMu.Lock()
+	testIndexCache[root] = testIndexEntry{tests: tests, shape: shape}
+	testIndexMu.Unlock()
+	return tests, nil
+}
+
+// newResolver indexes the repository: it walks the source tree and reads
+// the names of the functions `go test` runs.
+func newResolver(root string) (*resolver, error) {
+	tests, err := sharedTestIndex(root)
+	if err != nil {
+		return nil, err
+	}
+	r := &resolver{root: root, tests: tests, shas: newSHAChecker(root)}
+	r.records = sharedMutationIndex(root, "")
 	return r, nil
 }
 
@@ -178,6 +331,30 @@ func (r *resolver) resolve(p string) (evidenceKind, error) {
 	// The remark is for the reader; the pointer is what has to resolve.
 	// It is stripped here, and the bare pointer is what gets checked.
 	p, _ = splitRemark(p)
+	// ★ A MUTATION POINTER. "mutation:path:line" names a place that
+	// records a mutation experiment for one of the row's guards.
+	//
+	// It is checked here like any other pointer — the file has to exist
+	// and the line has to exist — so a mutation pointer cannot name
+	// nothing. The SHAPE of the record (does it say what was broken, and
+	// did a guard go red) is checked by the mutation rule, because it
+	// needs the row's guards, which only the row knows.
+	if mp, ok := parseMutationPointer(p); ok {
+		if err := r.checkPath(mp.path); err != nil {
+			return evidenceNone, err
+		}
+		if err := r.checkTracked(mp.path); err != nil {
+			return evidenceNone, err
+		}
+		n, err := countLines(filepath.Join(r.root, mp.path))
+		if err != nil {
+			return evidenceNone, err
+		}
+		if mp.line > n {
+			return evidenceNone, fmt.Errorf("%s has %d lines, so line %d does not exist", mp.path, n, mp.line)
+		}
+		return evidenceMutation, nil
+	}
 	// Split at the LAST colon: the path is everything before it.
 	path, rest, ok := splitOnce(p)
 	if !ok {
@@ -226,19 +403,100 @@ func (r *resolver) resolve(p string) (evidenceKind, error) {
 // anywhere else stays part of the pointer, and then the pointer simply
 // does not resolve — which is the honest answer.
 func splitRemark(p string) (string, string) {
-	for _, pair := range [][2]string{{"(", ")"}, {"（", "）"}} {
-		open, close := pair[0], pair[1]
-		i := strings.LastIndex(p, open)
-		if i <= 0 || !strings.HasSuffix(p, close) {
-			continue
-		}
-		head := p[:i]
-		if head == "" {
-			return p, ""
-		}
-		return head, p[i+len(open) : len(p)-len(close)]
+	// ★ THE OPENING BRACKET IS FOUND BY MATCHING, NOT BY "THE LAST ONE".
+	//
+	// The remark is free text, and free text nests: a remark about a
+	// mutation says "delete X (⇒ the guard goes red)" inside a remark
+	// that is itself in brackets. The old rule took the LAST opening
+	// bracket, so a nested one made the tool cut the pointer in the
+	// wrong place and the row stopped resolving — which is a rule about
+	// the reader's punctuation, not about the claim.
+	//
+	// So the closing bracket at the end is matched against its own
+	// opening bracket: the scan walks BACKWARDS, counting depth, and
+	// stops where the depth returns to zero. That opening bracket is
+	// the start of the remark, and everything before it is the pointer.
+	//
+	// ★ THE TWO STYLES COUNT TOGETHER. A remark may mix them — a
+	// Chinese remark that quotes an English phrase in ASCII brackets —
+	// and the depth has to be counted over both, or the scan stops at
+	// the wrong place.
+	open, close, ok := matchRemarkBrackets(p)
+	if !ok {
+		return p, ""
 	}
-	return p, ""
+	head := p[:open]
+	if head == "" {
+		return p, ""
+	}
+	// ★ THE OPENING BRACKET IS THREE BYTES WHEN IT IS FULL-WIDTH.
+	//
+	// The scan above counts RUNES, because a remark may mix the two
+	// styles and the depth has to be counted over both. But the slice
+	// below is over BYTES — and "（" is three bytes, so stepping one
+	// byte past it leaves two bytes of the bracket on the front of the
+	// remark. Every caller of this function throws the remark away, so
+	// nothing was visibly wrong; but a remark that a human reads (or a
+	// future caller that keeps it) would begin with two stray
+	// continuation bytes.
+	//
+	// So the width is taken from the rune itself.
+	width := 1
+	if r, _ := utf8.DecodeRuneInString(p[open:]); r == '（' {
+		width = 3
+	}
+	return head, p[open+width : close]
+}
+
+// matchRemarkBrackets finds the opening bracket that matches the
+// closing bracket at the end of a pointer.
+//
+// It returns the index of the opening bracket and of the closing one,
+// or ok=false when the pointer does not end in a closing bracket.
+func matchRemarkBrackets(p string) (int, int, bool) {
+	if p == "" {
+		return 0, 0, false
+	}
+	runes := []rune(p)
+	if len(runes) == 0 {
+		return 0, 0, false
+	}
+	last := runes[len(runes)-1]
+	if last != ')' && last != '）' {
+		return 0, 0, false
+	}
+	depth := 0
+	for i := len(runes) - 1; i >= 0; i-- {
+		switch runes[i] {
+		case ')', '）':
+			depth++
+		case '(', '（':
+			depth--
+			if depth == 0 {
+				// The byte offsets of the two runes.
+				return byteOffset(p, i), byteOffset(p, len(runes)-1), true
+			}
+		}
+	}
+	// The brackets do not balance: the text ends with a closing bracket
+	// that has no opening one. The pointer is left whole.
+	return 0, 0, false
+}
+
+// byteOffset returns the byte offset of the n-th rune of a string.
+//
+// ★ WHY IT IS NEEDED. A full-width bracket is three bytes, so the index
+// of a rune is not the index of a byte — and the caller slices the
+// string by bytes.
+func byteOffset(s string, runeIndex int) int {
+	off := 0
+	for i, r := range []rune(s) {
+		if i == runeIndex {
+			return off
+		}
+		off += len(string(r))
+	}
+	return off
 }
 
 // resolveBare handles the pointers that name no file: a bare test function
@@ -295,6 +553,11 @@ func splitOnce(p string) (string, string, bool) {
 }
 
 // resolveLines checks a "path:12,34,56-60" pointer.
+//
+// ★ THE CONTENT OF THE POINTED LINE IS CHECKED TOO, when the resolver
+// knows which cell the pointer belongs to. See anchor.go: a line pointer
+// that names a line which is about something else is refused, because the
+// file having that many lines says nothing about what is on it.
 func (r *resolver) resolveLines(path, list string) (evidenceKind, error) {
 	if err := r.checkPath(path); err != nil {
 		return evidenceNone, err
@@ -326,7 +589,58 @@ func (r *resolver) resolveLines(path, list string) (evidenceKind, error) {
 			return evidenceNone, fmt.Errorf("%s has %d lines, so line %d does not exist", path, n, last)
 		}
 	}
+	// ★ THE CONTENT OF THE POINTED LINE.
+	//
+	// The line has to be about the cell the row is about. This is only
+	// checked when the resolver knows the cell — the resolver is given
+	// the cell of the row it is checking.
+	if err := r.checkLineContent(path, list); err != nil {
+		return evidenceNone, err
+	}
 	return evidenceFileLine, nil
+}
+
+// checkLineContent reports whether the lines a pointer names are about the
+// cell the row belongs to.
+//
+// The check is skipped when the resolver does not know the cell: the
+// resolver is also used on its own (by the pointer tests), and a pointer
+// that is not part of a ledger row has no cell to be about.
+func (r *resolver) checkLineContent(path, list string) error {
+	if r.cellID == "" {
+		return nil
+	}
+	lines, err := readLines(filepath.Join(r.root, path))
+	if err != nil {
+		return err
+	}
+	for _, item := range strings.Split(list, ",") {
+		lo := item
+		if i := strings.Index(item, "-"); i >= 0 {
+			lo = item[:i]
+		}
+		n, err := strconv.Atoi(lo)
+		if err != nil {
+			continue
+		}
+		hit := checkAnchor(path, r.cellID, r.criteria, r.note, lines, n)
+		if !hit.ok {
+			return fmt.Errorf(
+				"%s:%s does not point at anything about cell %s: the %d lines around it do not mention %s, "+
+					"and no rare term of that cell's criterion is there either",
+				path, item, r.cellID, anchorWindow, r.cellID)
+		}
+	}
+	return nil
+}
+
+// readLines reads a file into its lines.
+func readLines(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return strings.Split(string(b), "\n"), nil
 }
 
 // resolveSubtest checks a "path:TestX/sub" pointer: the parent function has

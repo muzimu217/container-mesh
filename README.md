@@ -160,6 +160,19 @@ cmesh join --listen 0.0.0.0:18090 --device-passphrase <口令> <invite-string>
 
 - 中继路由（R-3.2/R-3.3）与增量视图：**尚未实现**，S3 全受限场景暂靠人工转发兜底
 - 组网内的**断点续传**仍待实现（`docs/REQUIREMENTS.md` R-4.2 记录为「待 PR-M5」）；断点续传目前只在 relay 配对通道可用
+
+### ★ 本地跑全量测试：`-p 4`，不要照抄 CI 的命令行
+
+CI 跑的是 `go test ./... -race -count=1`（全并行）。**CI runner 只有 2–4 核，
+所以那条命令在 CI 上等价于 `-p 4`** —— 而在一台多核机器上照抄它，得到的**是另一个压力口径**。
+
+`internal/mesh` 里有一族测试的预算只有 15–20 秒（`quicTransportHandshakeTimeout=15s`、
+`quicHandshakeTimeout=20s`，见 `internal/mesh/direct.go`）。全并行会把这些预算挤掉，
+表现是**拨号超时**；而且**每次红的测试名都不一样**（红在谁身上取决于谁先撞上预算），
+所以它看着像回归，其实不是。
+
+⇒ **本地跑全量：`go test ./... -race -count=1 -p 4`**（仓库的 `tests/run-tests.sh` 已经带 `-p 4`）。
+⇒ **真红了的鉴别顺序是固定的**：看进程表 → 看容器表 → 看那条测试在等什么 → 对照 base。
 - 桌面 / 手机 App：方案已定（[APP-PACKAGING.md](docs/design/APP-PACKAGING.md)），**尚无安装包**
 - 图形界面为**驾驶舱**（按已验收原型实现，3D 名册视图）+ 轻量版 `/panel-lite`
 

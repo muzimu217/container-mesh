@@ -17,6 +17,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -61,6 +62,10 @@ type methodCell struct {
 	id     string
 	lineNo int
 	table  string
+	// criteria is the cell's own statement of what has to be true: the
+	// ability and the way of verifying it. It is what a line pointer is
+	// checked against — see anchor.go.
+	criteria string
 }
 
 // rawRow is one line of the ledger table, not yet validated.
@@ -85,6 +90,33 @@ type document struct {
 	sepIdx    int
 	endIdx    int
 	rows      []rawRow
+
+	// skipped holds the checks this clone could not make — a row whose
+	// tested SHA is not in a shallow checkout. They are reported, not
+	// failed: a rule that cannot be evaluated here is not a rule broken
+	// here.
+	skipped []string
+
+	// ★ THE ROWS THAT LACK PROOF.
+	//
+	// A ✔ row that has neither a mutation record nor a declared manual
+	// re-test is not malformed — the row is well formed, the cell is
+	// simply not shown to be provable. Those rows are held here, apart
+	// from the violations, because they are a different kind of finding:
+	//
+	//   - `check` REPORTS them and exits non-zero. That is the whole
+	//     point of the rule: a ✔ that nobody proved is a green the
+	//     ledger has not earned.
+	//   - `counts`, `dashboard` and `apply` do NOT refuse on them.
+	//     Those commands read and write the ledger's SHAPE; the
+	//     mutation rule is a gate on the ledger's BACKING, and a
+	//     ledger that is still being brought up to a newly adopted rule
+	//     has to stay readable and writable while it is brought up.
+	//
+	// The distinction is written down rather than left implicit,
+	// because a rule that changes what "0 problems" means has to say
+	// so where a reader of the output will see it.
+	unproven []violation
 }
 
 // cell is one validated row of the ledger.
@@ -141,6 +173,31 @@ func (doc *document) at(lineNo int) string {
 	return fmt.Sprintf("%s:%d", doc.name, lineNo)
 }
 
+// ledgerRel returns the repository relative path of the document, when
+// it is a file of the repository.
+//
+// ★ WHY IT IS COMPUTED AND NOT STORED. The document is read from a path
+// that may be outside the repository (the tests read copies), and the
+// rule about "a record may not live in the ledger" needs to know the
+// path as the repository spells it — "docs/design/M4-ACCEPTANCE.md", not
+// "/tmp/…/M4-ACCEPTANCE.md".
+//
+// ★ WHY IT FALLS BACK TO THE BASE NAME. A copy read from a path the
+// repository does not spell its own way — the tests' "M4-ACCEPTANCE.md"
+// — has no relative path, and a pointer naming that file would slip
+// past the rule. So the base name is returned instead, and it is enough
+// to recognise the ledger.
+func (doc *document) ledgerRel(root string) string {
+	if root == "" {
+		return filepath.Base(doc.path)
+	}
+	rel, err := filepath.Rel(root, doc.path)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return filepath.Base(doc.path)
+	}
+	return filepath.ToSlash(rel)
+}
+
 // parseDocument reads the method tables and the ledger out of the document.
 //
 // The method tables are the rows of §2.1–§2.6 that look like
@@ -194,7 +251,15 @@ func parseMethodTables(lines []string) ([]methodCell, map[string]string, error) 
 		if len(row) == 0 || !cellIDRe.MatchString(row[0]) {
 			continue
 		}
-		cells = append(cells, methodCell{id: row[0], lineNo: i + 1, table: table})
+		// ★ THE CRITERIA OF THE CELL: the ability and the way of verifying
+		// it. The columns of a method table are: id | 能力 | 验证方式 |
+		// 需要的权限/角色 | 谁能做. The last two say WHO does it, not WHAT
+		// it is, so the criteria are the middle two.
+		criteria := ""
+		if len(row) >= 3 {
+			criteria = row[1] + " " + row[2]
+		}
+		cells = append(cells, methodCell{id: row[0], lineNo: i + 1, table: table, criteria: criteria})
 		if _, seen := titles[row[0][:1]]; !seen && title != "" {
 			titles[row[0][:1]] = title
 		}
@@ -390,6 +455,18 @@ func validDate(s string) bool {
 // that breaks a rule is reported and left out, so the counts of a broken
 // ledger are never shown as if they were the counts of a good one.
 func (doc *document) validate(ev *resolver) ([]cell, []violation) {
+	// ★ THE LEDGER BEING CHECKED.
+	//
+	// A mutation record may not live in the ledger: the ledger is the
+	// thing being validated, and a record inside it is the ledger
+	// vouching for itself. The resolver is told which file that is, so
+	// the rule can refuse such a pointer — and the index of the records
+	// does not index the ledger either.
+	if ev.records != nil {
+		ev.records.ledgerRel = doc.ledgerRel(ev.root)
+	}
+	ev.ledgerRel = doc.ledgerRel(ev.root)
+
 	var head, rows, tail []violation
 	add := func(dst *[]violation, line int, id, format string, args ...any) {
 		*dst = append(*dst, violation{doc: doc, line: line, cell: id, msg: fmt.Sprintf(format, args...)})
@@ -469,14 +546,67 @@ func (doc *document) validate(ev *resolver) ([]cell, []violation) {
 		}
 
 		hasTest := false
+		// ★ THE POINTERS ARE RESOLVED FOR THIS CELL, so that a line
+		// pointer can be checked against what the cell is about.
+		cellEv := ev.forCell(id, method[id].criteria, row.cells[1])
 		for i, p := range c.evidence {
-			kind, err := ev.resolve(p)
+			kind, err := cellEv.resolve(p)
 			if err != nil {
 				problems = append(problems, fmt.Sprintf("evidence %d (\"%s\") does not resolve: %v", i+1, p, err))
 				continue
 			}
 			if kind == evidenceTest {
 				hasTest = true
+			}
+		}
+
+		// ★ THE TESTED SHA HAS TO BE A COMMIT THAT CARRIES THE EVIDENCE.
+		//
+		// A row that names a SHA says "this was tested on that commit".
+		// The claim used to be taken on faith: any string of hex digits
+		// passed. Now the SHA has to resolve to a commit of this
+		// repository, and that commit has to carry the files the row's
+		// evidence names.
+		//
+		// The check is skipped when the clone is shallow and the commit is
+		// therefore not here to be checked — a skip, not a failure, so a
+		// CI runner that checks out one commit does not turn the ledger
+		// red over a commit it cannot see.
+		if c.sha != "" && shaRe.MatchString(c.sha) {
+			result := ev.shas.check(c.sha, ev.evidenceFiles(c.evidence))
+			switch result.state {
+			case shaUnresolved:
+				problems = append(problems, result.why)
+			case shaMissingEvidence:
+				problems = append(problems, result.why)
+			case shaUnknowable:
+				doc.skipped = append(doc.skipped, fmt.Sprintf("cell %s: %s", id, result.why))
+			}
+		}
+
+		// ★ THE MUTATION EVIDENCE.
+		//
+		// A ✔ row has to show that its guard can go red: either it points
+		// at a place that records a mutation experiment for one of its
+		// guards, or it declares that the cell rests on a manual re-test
+		// and names who did that re-test.
+		//
+		// ★ THE CHECK IS MADE FOR THE CELL, so that the mutation pointer
+		// can be read against the row's own guards.
+		// ★ THE MUTATION EVIDENCE IS HELD APART.
+		//
+		// The row is still well formed without it — so the finding goes
+		// to doc.unproven, not to the violations. See the field's
+		// comment: `check` reports these and exits non-zero, while the
+		// commands that read or write the ledger's shape do not refuse
+		// on them.
+		if mark == markPass {
+			finding := checkMutationEvidence(cellEv, c, id)
+			for _, p := range finding.violations {
+				add(&rows, row.lineNo, id, "%s", p)
+			}
+			for _, p := range finding.gaps {
+				doc.unproven = append(doc.unproven, violation{doc: doc, line: row.lineNo, cell: id, msg: p})
 			}
 		}
 

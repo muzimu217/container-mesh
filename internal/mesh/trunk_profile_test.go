@@ -1211,7 +1211,27 @@ func TestProfileTrunkVerdictClock(t *testing.T) {
 // ★ THE PROJECT'S OWN LESSON: the previous investigation's first proxy
 // had two bugs and every conclusion drawn with it was void. So the
 // calibration is a test, not a comment.
+//
+// ★ ★★ AND IT RUNS WITH THE CELLS THAT NEED IT, ★ ★★ NOT IN THE DEFAULT
+// ★ ★★ RUN. ★ ★★
+//
+// ★ ★ ★ WHY. ★ ★ ★ The calibration is a MEASUREMENT, ★ ★ ★ and every
+// ★ ★ ★ other paced cell is behind CMESH_TRUNK_PROFILE_SWEEP=1. ★ ★ ★ ★ ★
+// ★ ★ ★ A measurement that ran alone in the default run would only add
+// ★ ★ ★ load to a package whose other tests have fifteen second budgets.
+// ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ AND THE MEASUREMENT IS WORTHLESS WITHOUT IT. ★ ★ ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ The calibration is what tells the other cells whether
+// ★ ★ ★ ★ ★ ★ ★ the pacer really delivered the rate they assume. ★ ★ ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ ⇒ ⇒ Running it alone, in the default run, protects
+// ★ ★ ★ ★ ★ ★ ★ nothing and costs the package budget. ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ⇒ ⇒ It runs WITH the cells that need it. ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★
 func TestProfileTrunkPacerCalibration(t *testing.T) {
+	if os.Getenv("CMESH_TRUNK_PROFILE_SWEEP") == "" {
+		t.Skip("the pacer calibration is a measurement, and every cell that uses the " +
+			"pacer is behind CMESH_TRUNK_PROFILE_SWEEP=1 — the calibration runs with them, " +
+			"not alone in the default run. Run it with CMESH_TRUNK_PROFILE_SWEEP=1")
+	}
 	for _, want := range []int{64 << 10, 128 << 10, 256 << 10} {
 		want := want
 		t.Run(fmt.Sprintf("%d B/s", want), func(t *testing.T) {

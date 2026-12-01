@@ -77,6 +77,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "check":
 		err = cmdCheck(args[1:], stdout)
+	case "selfcheck":
+		err = cmdSelfCheck(args[1:], stdout)
 	case "counts":
 		err = cmdCounts(args[1:], stdout)
 	case "dashboard":
@@ -126,6 +128,7 @@ func usage(w io.Writer) {
 
 commands:
   check               validate the ledger of §10; exit 1 when a rule is broken
+  selfcheck           check that the tool can still see the records it accepted
   counts              print the four numbers (✔ ◐ ✘ 未验), group by group
   dashboard           print the HTML fragment for docs/project-dashboard.html
   apply <file.tsv>    merge a TSV into the ledger of §10
@@ -150,9 +153,27 @@ func docFlag(fs *flag.FlagSet) *string {
 }
 
 // cmdCheck validates the ledger and reports every broken rule.
+//
+// ★ TWO SEVERITIES, AND WHY.
+//
+// A rule the ledger BREAKS — a pointer that does not resolve, a tested
+// SHA that names no commit, a row count that is wrong — is a false
+// statement in the ledger, and `check` refuses it (exit 1).
+//
+// A ✔ row that has not been shown to be load-bearing — no mutation
+// record, no declared manual re-test — is not a false statement. The
+// cell may well be verified; nobody has shown that its guard can go
+// red. So `check` REPORTS those rows and still exits 0: the ledger is
+// not broken, it is not yet as strong as it would like to be.
+//
+// `check --strict-mutation` counts the gaps as failures too. That is
+// the mode for a run that wants the gap list to be empty — the mode
+// that turns "42 rows have no mutation evidence" into a number that
+// only goes down.
 func cmdCheck(args []string, stdout io.Writer) error {
 	fs := newFlagSet("check")
 	doc := docFlag(fs)
+	strict := fs.Bool("strict-mutation", false, "count the rows that lack mutation evidence as failures too")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -166,8 +187,36 @@ func cmdCheck(args []string, stdout io.Writer) error {
 	if len(violations) > 0 {
 		return &ledgerError{violations: violations}
 	}
+	// ★ THE ROWS THAT HAVE NOT BEEN PROVEN.
+	//
+	// The list is printed either way — it is the product of the rule.
+	// In the default mode it is a report and the exit code stays 0; in
+	// the strict mode it is a failure.
+	if len(parsed.unproven) > 0 {
+		for _, v := range parsed.unproven {
+			fmt.Fprintf(stdout, "  %s\n", v)
+		}
+		if *strict {
+			return &ledgerError{violations: parsed.unproven}
+		}
+		fmt.Fprintf(stdout,
+			"★ %d of %d ✔ cells are not shown to be load-bearing "+
+				"(no mutation record, no declared manual re-test)\n",
+			len(parsed.unproven), countPassed(cells))
+	}
 	fmt.Fprintf(stdout, "ok %s: %d cells, 0 problems\n", parsed.name, len(cells))
 	return nil
+}
+
+// countPassed returns the number of ✔ cells.
+func countPassed(cells []cell) int {
+	n := 0
+	for _, c := range cells {
+		if c.mark == markPass {
+			n++
+		}
+	}
+	return n
 }
 
 // cmdCounts prints the four numbers, group by group.
@@ -264,6 +313,7 @@ func cmdApply(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	ev = ev.withLedger(name)
 	cells, violations := result.validate(ev)
 	if len(violations) > 0 {
 		return &ledgerError{violations: violations}
@@ -298,6 +348,7 @@ func load(docFlagValue string) (*document, *resolver, []cell, []violation, error
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	ev = ev.withLedger(name)
 	cells, violations := parsed.validate(ev)
 	return parsed, ev, cells, violations, nil
 }

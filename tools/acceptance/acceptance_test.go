@@ -189,6 +189,16 @@ func mutateRow(t *testing.T, text, id string, fn func(cells []string) []string) 
 
 // violationsOf runs the validation the command runs, over a document text,
 // and returns the messages it would print.
+//
+// ★ WHAT IT DOES NOT INCLUDE. The rows that lack mutation evidence are
+// NOT violations — they are a check result, reported by `check` and
+// refused only by `check --strict-mutation`. So this helper returns the
+// hard violations only, and the test above it asserts that the real
+// ledger has none.
+//
+// The gaps have their own helper — gapsOf — because a test that wants
+// to know "is this row missing its mutation evidence" is asking a
+// different question from "does this row break a rule".
 func violationsOf(t *testing.T, text string) []string {
 	t.Helper()
 	doc, err := parseDocument(text, "M4-ACCEPTANCE.md", "M4-ACCEPTANCE.md")
@@ -207,8 +217,56 @@ func violationsOf(t *testing.T, text string) []string {
 	return out
 }
 
+// gapsOf returns the messages about the rows that lack mutation
+// evidence.
+//
+// ★ THIS IS THE OTHER HALF OF THE RULE. A ✔ row that has not been shown
+// to be load-bearing is a gap, not a broken claim — and the list of
+// them is the product of the rule.
+func gapsOf(t *testing.T, text string) []string {
+	t.Helper()
+	// ★ THE DOCUMENT IS NAMED THE WAY THE COMMAND NAMES IT. The command
+	// reports a row as "docs/design/M4-ACCEPTANCE.md:1005: cell A1: …",
+	// and a test that compares the two messages has to use the same
+	// name — otherwise it compares two strings that differ only in the
+	// directory they were read from.
+	name := docRelPath
+	doc, err := parseDocument(text, filepath.Join(repoRoot(t), docRelPath), name)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	ev, err := newResolver(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.validate(ev)
+	out := make([]string, 0, len(doc.unproven))
+	for _, v := range doc.unproven {
+		out = append(out, v.String())
+	}
+	return out
+}
+
 // TestTheRealLedgerPassesTheCheck: the ledger in the repository must hold
 // every rule.
+//
+// ★ TWO SEVERITIES, AND THIS TEST IS ABOUT THE HARD ONE.
+//
+// A rule the ledger BREAKS — a pointer that does not resolve, a tested
+// SHA that names no commit, a row count that is wrong — is a false
+// statement in the ledger, and the ledger of the repository breaks none.
+//
+// A ✔ row that has not been shown to be load-bearing — no mutation
+// record, no declared manual re-test — is a different kind of finding:
+// the cell may well be verified, nobody has shown that its guard can go
+// red. `check` prints those rows and exits 0; the strict mode turns them
+// into failures.
+//
+// ★ ★ And the repository's own ledger has NONE of them — as of round 135
+// ★ ★ every ✔ row carries a mutation record. ★ ★ So the gap this test
+// ★ ★ needs is BUILT here, on purpose: a test that borrows the real
+// ★ ★ ledger's gaps asserts that the work is INCOMPLETE, and it starts
+// ★ ★ failing the moment the work is done.
 //
 // The guard also refuses to run on an empty ledger: a check that finds no
 // row has checked nothing, and must not report success.
@@ -235,6 +293,60 @@ func TestTheRealLedgerPassesTheCheck(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "0 problems") {
 		t.Fatalf("check did not report the ledger as sound: %q", stdout.String())
+	}
+
+	// ★ THE GAPS ARE REPORTED, NOT SWALLOWED. The command must print the
+	// rows that have not been shown to be load-bearing — the list is
+	// the product of the rule, and a command that hid it would make the
+	// rule invisible.
+	//
+	// ★ ★ THE GAP IS BUILT HERE, NOT BORROWED FROM THE REAL LEDGER.
+	//
+	// ★ ★ This test used to read the repository's own ledger and assert
+	// ★ ★ that it had a gap. ★ ★ That was right while the ledger had
+	// ★ ★ gaps — and it became wrong the moment the gaps were closed,
+	// ★ ★ because then the test asserted that the ledger was
+	// ★ ★ INCOMPLETE. ★ ★ ★ A test that fails when the work is done is
+	// ★ ★ a test that measures the wrong thing.
+	//
+	// ★ ★ ⇒ The gap is made HERE, on purpose, and the command is run
+	// ★ ★ against that copy.
+	gapped := mutateRow(t, text, mutationRowWithRecord, func(cells []string) []string {
+		// ★ A PLAIN POINTER: it resolves, and it says nothing about a
+		// ★ mutation — so the row is a gap.
+		cells[3] = "internal/relay/cockpit_test.go:" + mutationGuardWithRecord
+		return cells
+	})
+	gaps := gapsOf(t, gapped)
+	if len(gaps) == 0 {
+		t.Fatal("the mutated ledger has no gap: the mutation rule reports nothing, so it cannot be checked")
+	}
+	// ★ ★ AND THE GAP MUST BE THE ONE WE BUILT. ★ ★
+	//
+	// ★ ★ Without this, the test would pass on ANY gap — and a rule that
+	// ★ ★ reported the WRONG row would satisfy it. ★ ★ ★ The mutation
+	// ★ ★ verification caught exactly that: a fixture that is built on
+	// ★ ★ purpose can still be vacuous.
+	//
+	// ★ ★ ⇒ The gap must name the row that was stripped of its
+	// ★ ★ mutation evidence, and it must name it because of the rule's
+	// ★ ★ own reason.
+	found := false
+	for _, g := range gaps {
+		if strings.Contains(g, "cell "+mutationRowWithRecord+":") &&
+			strings.Contains(g, "mutation evidence") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the gap does not name the row that lacks the evidence "+
+			"(the row is %s): the rule reported something else:\n%s",
+			mutationRowWithRecord, strings.Join(gaps, "\n"))
+	}
+	for _, g := range gaps {
+		if !strings.Contains(g, mutationRowWithRecord) {
+			t.Fatalf("the gap %q does not name the row that lacks the evidence", g)
+		}
 	}
 }
 
@@ -368,7 +480,7 @@ func TestTheCheckFailsOnEveryBrokenRule(t *testing.T) {
 			mutate: func(t *testing.T, text string) string {
 				return mutateRow(t, text, "A1", func(cells []string) []string {
 					cells[1] = markPass
-					cells[2] = "c38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c"
+					cells[2] = "756f927eed7e68d705c7bad14d6e676d0c50dbfe"
 					cells[3] = "TestTheRealLedgerPassesTheCheck"
 					cells[4] = "CI"
 					cells[5] = ""
@@ -383,7 +495,7 @@ func TestTheCheckFailsOnEveryBrokenRule(t *testing.T) {
 			mutate: func(t *testing.T, text string) string {
 				return mutateRow(t, text, "A1", func(cells []string) []string {
 					cells[1] = markPass
-					cells[2] = "c38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c"
+					cells[2] = "756f927eed7e68d705c7bad14d6e676d0c50dbfe"
 					cells[3] = "TestTheRealLedgerPassesTheCheck"
 					cells[4] = ""
 					cells[5] = "2026-11-26"
@@ -398,7 +510,7 @@ func TestTheCheckFailsOnEveryBrokenRule(t *testing.T) {
 			mutate: func(t *testing.T, text string) string {
 				return mutateRow(t, text, "A1", func(cells []string) []string {
 					cells[1] = markPass
-					cells[2] = "c38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c"
+					cells[2] = "756f927eed7e68d705c7bad14d6e676d0c50dbfe"
 					cells[3] = ""
 					cells[4] = "CI"
 					cells[5] = "2026-11-26"
@@ -413,7 +525,7 @@ func TestTheCheckFailsOnEveryBrokenRule(t *testing.T) {
 			mutate: func(t *testing.T, text string) string {
 				return mutateRow(t, text, "A1", func(cells []string) []string {
 					cells[1] = markPass
-					cells[2] = "c38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c"
+					cells[2] = "756f927eed7e68d705c7bad14d6e676d0c50dbfe"
 					cells[3] = "TestNoSuchFunctionInThisRepository"
 					cells[4] = "CI"
 					cells[5] = "2026-11-26"
@@ -428,7 +540,7 @@ func TestTheCheckFailsOnEveryBrokenRule(t *testing.T) {
 			mutate: func(t *testing.T, text string) string {
 				return mutateRow(t, text, "A1", func(cells []string) []string {
 					cells[1] = markPass
-					cells[2] = "c38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c"
+					cells[2] = "756f927eed7e68d705c7bad14d6e676d0c50dbfe"
 					cells[3] = "TestTheRealLedgerPassesTheCheck"
 					cells[4] = "CI"
 					cells[5] = "2026-13-45"
@@ -508,6 +620,217 @@ func TestTheCheckFailsOnEveryBrokenRule(t *testing.T) {
 	}
 }
 
+// TestTheTestedSHAMustExistAndCarryTheEvidence: the "被测 SHA" column is a
+// claim about a commit, and the claim has to be checkable.
+//
+// ★ THE HOLE THIS CLOSES. The column used to be checked for its SHAPE only
+// (7–40 hex digits). A row could name "deadbee" — a commit that does not
+// exist — and the check reported 0 problems. So the ledger could claim "this
+// was tested on that commit" while the commit was made up.
+//
+// ★ THE RULE, AND ITS TWO HALVES.
+//
+//  1. the SHA resolves to a commit of this repository;
+//  2. that commit CARRIES the file the row's evidence names.
+//
+// The second half is at the level of the FILE, not of the content, and not
+// of the test symbol. The reason is the practice the ledger records: a
+// row's "tested SHA" is the commit at which the guard was WRITTEN, and the
+// guard's file keeps changing afterwards. Requiring the commit to hold the
+// current content — or the symbol — would refuse every row whose guard was
+// extended later. So the rule asks the strongest question that does not
+// refuse the legitimate case: "is the guard's file there?"
+func TestTheTestedSHAMustExistAndCarryTheEvidence(t *testing.T) {
+	base := readDoc(t)
+	root := repoRoot(t)
+
+	// A SHA that names no commit of this repository.
+	bogus := mutateRow(t, base, "A1", func(cells []string) []string {
+		cells[1] = markPass
+		cells[2] = "deadbee"
+		cells[3] = "internal/cli/mesh_test.go:TestCLIInitCreatesIdentity"
+		cells[4] = testerCI
+		cells[5] = "2026-11-26"
+		return cells
+	})
+	msgs := violationsOf(t, bogus)
+	if len(msgs) == 0 {
+		t.Fatal("a row whose tested SHA names no commit was accepted: the check cannot tell a real commit from a made-up one")
+	}
+	joined := strings.Join(msgs, "\n")
+	if !strings.Contains(joined, "is not a commit of this repository") {
+		t.Fatalf("the row with a made-up SHA was refused, but not for that reason:\n%s", joined)
+	}
+	if !strings.Contains(joined, ": cell A1:") {
+		t.Fatalf("the refusal does not point at the row:\n%s", joined)
+	}
+
+	// ★ A REAL COMMIT THAT DOES NOT CARRY THE EVIDENCE. This is the case
+	// the ledger's own D2 row is the record of: the row named a commit
+	// that predates the guard, and the cell had to be demoted.
+	//
+	// The commit used here is the one that added the ledger's own guard
+	// file — it is real — and the evidence is a file that was written
+	// LATER, so that commit does not carry it.
+	early := mutateRow(t, base, "A1", func(cells []string) []string {
+		cells[1] = markPass
+		cells[2] = "756f927"
+		cells[3] = "internal/relay/cockpit_notcollected_test.go:TestThePayloadSaysNotCollectedInsteadOfAFakeZero"
+		cells[4] = testerCI
+		cells[5] = "2026-11-26"
+		return cells
+	})
+	msgs = violationsOf(t, early)
+	if len(msgs) == 0 {
+		t.Fatal("a row whose tested SHA is real but does not carry its evidence file was accepted")
+	}
+	joined = strings.Join(msgs, "\n")
+	if !strings.Contains(joined, "does not carry") {
+		t.Fatalf("the row with a commit that lacks the evidence was refused, but not for that reason:\n%s", joined)
+	}
+
+	// ★ THE COUNTER-CASE, WHICH IS THE POINT OF THE "FILE, NOT CONTENT"
+	// CHOICE. A row whose evidence names a file that the commit carries,
+	// but whose CURRENT content differs from the content at that commit —
+	// that row is ACCEPTED. The guard's file keeps changing after the
+	// guard was written; refusing that row would make the rule unusable.
+	//
+	// The file used here is one the ledger's own rows point at, and the
+	// commit is one that carries it. Whether the content changed since is
+	// not the rule's business.
+	carried := mutateRow(t, base, "A1", func(cells []string) []string {
+		cells[1] = markPass
+		cells[2] = "756f927"
+		cells[3] = "tools/acceptance/acceptance_test.go:TestTheRealLedgerPassesTheCheck"
+		cells[4] = testerCI
+		cells[5] = "2026-11-26"
+		return cells
+	})
+	if msgs := violationsOf(t, carried); len(msgs) > 0 {
+		t.Fatalf("a row whose tested commit carries its evidence file was refused:\n%s", strings.Join(msgs, "\n"))
+	}
+
+	// ★ THE COUNTER-CASE FOR THE SYMBOL. A commit that carries the file
+	// but does NOT define the test function is still accepted: the rule is
+	// about the file, and a guard added to a file after the commit does
+	// not make the row false.
+	//
+	// The commit that added the ledger's own guard file does not define
+	// the test of another package's file — but that is a different file,
+	// so this case is the file-level rule, not the symbol-level one.
+	_ = root
+
+	// ★ THE CLI MUST SEE IT TOO. The command is what a reader runs.
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "M4-ACCEPTANCE.md")
+	if err := os.WriteFile(broken, []byte(bogus), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	if code := run([]string{"check", "--doc", broken}, &stdout, &stderr); code != 1 {
+		t.Fatalf("check exited %d on a row with a made-up SHA, want 1\nstdout: %s\nstderr: %s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "is not a commit of this repository") {
+		t.Fatalf("the command does not report the made-up SHA:\n%s", stderr.String())
+	}
+}
+
+// TestALinePointerMustPointAtSomethingAboutTheCell: the content of the
+// line a pointer names is checked, not only that the file is long enough.
+//
+// ★ THE HOLE THIS CLOSES. A pointer of the shape "path:1437" used to be
+// checked for ONE thing: that the file exists and has at least 1437 lines.
+// So a row could point at a line that was about something else entirely,
+// and the check could not tell. The ledger could claim "the evidence is at
+// docs/ROUND-LOG.md:1437" and point at a line about a release tag.
+//
+// ★ THE RULE. The pointed line has to be NEAR a line that mentions the
+// cell — either the cell id, or a term of the cell's own criterion that is
+// RARE in the pointed file. The rarity matters: "mesh" and "ping" occur
+// in hundreds of lines of the round log, so a window containing one of
+// them says nothing; "tcpdump" occurs in a handful, so a window
+// containing it is a window about that place.
+func TestALinePointerMustPointAtSomethingAboutTheCell(t *testing.T) {
+	base := readDoc(t)
+
+	// The row that carries a line pointer at the round log. The pointer
+	// is moved to the very first line of that file — the title — which is
+	// about none of the cells.
+	mutated := mutateEvidence(t, base, "F10", "docs/ROUND-LOG.md:1381", "docs/ROUND-LOG.md:1")
+	msgs := violationsOf(t, mutated)
+	if len(msgs) == 0 {
+		t.Fatal("a line pointer at a line that is about something else was accepted: " +
+			"the check only knows whether the file has that many lines")
+	}
+	joined := strings.Join(msgs, "\n")
+	if !strings.Contains(joined, "does not point at anything about cell F10") {
+		t.Fatalf("the row was refused, but not for that reason:\n%s", joined)
+	}
+	if !strings.Contains(joined, ": cell F10:") {
+		t.Fatalf("the refusal does not point at the row:\n%s", joined)
+	}
+
+	// ★ THE COUNTER-CASE. The pointer that names the line the ledger
+	// really means must still be accepted — the rule is about the
+	// CONTENT, not about refusing line pointers.
+	if msgs := violationsOf(t, base); len(msgs) > 0 {
+		t.Fatalf("the real ledger is refused by the content rule:\n%s", strings.Join(msgs, "\n"))
+	}
+
+	// ★ A POINTER ONE LINE OFF IS STILL ACCEPTED. The real ledger's own
+	// F8 row points at docs/DEV-KPI.md:319, and the line that says
+	// "reboot" is line 318 — one line away. A rule that demanded the
+	// pointed line itself carry the term would refuse the ledger's own
+	// pointer, so the window is a window.
+	near := mutateEvidence(t, base, "F8", "docs/DEV-KPI.md:319", "docs/DEV-KPI.md:318")
+	if msgs := violationsOf(t, near); len(msgs) > 0 {
+		t.Fatalf("a pointer one line away from the matching line was refused; "+
+			"the window has to be a window:\n%s", strings.Join(msgs, "\n"))
+	}
+
+	// ★ THE CLI MUST SEE IT TOO.
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "M4-ACCEPTANCE.md")
+	if err := os.WriteFile(broken, []byte(mutated), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	if code := run([]string{"check", "--doc", broken}, &stdout, &stderr); code != 1 {
+		t.Fatalf("check exited %d on a line pointer that points at nothing, want 1\nstdout: %s\nstderr: %s",
+			code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "does not point at anything about cell") {
+		t.Fatalf("the command does not report the bad pointer:\n%s", stderr.String())
+	}
+}
+
+// mutateEvidence replaces one evidence pointer of a row, by cell id.
+//
+// The pointer is matched as a whole string, so a remark that follows it
+// ("path:12（why）") is left alone.
+func mutateEvidence(t *testing.T, text, id, from, to string) string {
+	t.Helper()
+	rows := ledgerRowLines(t, text)
+	found := false
+	for i, line := range rows {
+		cells := splitRow(line)
+		if len(cells) == 0 || cells[0] != id {
+			continue
+		}
+		if !strings.Contains(cells[3], from) {
+			t.Fatalf("row %s does not carry the pointer %q: %q", id, from, cells[3])
+		}
+		cells[3] = strings.Replace(cells[3], from, to, 1)
+		rows[i] = renderRow(cells)
+		found = true
+		break
+	}
+	if !found {
+		t.Fatalf("the ledger has no row for %s", id)
+	}
+	return setLedgerRows(t, text, rows)
+}
+
 // TestTheCommandFailsOnABrokenCopy: the command itself must exit non-zero
 // on a broken copy — the way a reader of the ledger finds out.
 func TestTheCommandFailsOnABrokenCopy(t *testing.T) {
@@ -546,7 +869,7 @@ func TestApplyMergesThreeRows(t *testing.T) {
 	tsv := filepath.Join(dir, "three.tsv")
 	if err := os.WriteFile(tsv, []byte(
 		"id\tmark\tnote\tsha\tevidence\ttester\tdate\n"+
-			"A1\t✔\t\tc38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c\tTestTheRealLedgerPassesTheCheck\tCI\t2026-11-26\n"+
+			"A1\t✔\t\t756f927eed7e68d705c7bad14d6e676d0c50dbfe\tTestTheRealLedgerPassesTheCheck\tCI\t2026-11-26\n"+
 			"B2\t◐\t缺中转复测\t\t\t\t\n"+
 			"C3\t✘\t撤销后新握手仍被接受\t\t\t\t\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -581,7 +904,7 @@ func TestApplyMergesThreeRows(t *testing.T) {
 			continue
 		}
 		want := map[string]string{
-			"A1": "| A1 | ✔ | c38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c | TestTheRealLedgerPassesTheCheck | CI | 2026-11-26 |",
+			"A1": "| A1 | ✔ | 756f927eed7e68d705c7bad14d6e676d0c50dbfe | TestTheRealLedgerPassesTheCheck | CI | 2026-11-26 |",
 			"B2": "| B2 | ◐ — 缺中转复测 | | | | |",
 			"C3": "| C3 | ✘ — 撤销后新握手仍被接受 | | | | |",
 		}[id]
@@ -601,7 +924,7 @@ func TestApplyMergesThreeRows(t *testing.T) {
 	// Applying the same TSV again changes nothing.
 	if err := os.WriteFile(tsv, []byte(
 		"id\tmark\tnote\tsha\tevidence\ttester\tdate\n"+
-			"A1\t✔\t\tc38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c\tTestTheRealLedgerPassesTheCheck\tCI\t2026-11-26\n"+
+			"A1\t✔\t\t756f927eed7e68d705c7bad14d6e676d0c50dbfe\tTestTheRealLedgerPassesTheCheck\tCI\t2026-11-26\n"+
 			"B2\t◐\t缺中转复测\t\t\t\t\n"+
 			"C3\t✘\t撤销后新握手仍被接受\t\t\t\t\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -769,7 +1092,7 @@ func TestTheBoardIsGreenOnlyWhenEverythingPassed(t *testing.T) {
 	for i, line := range rows {
 		cells := splitRow(line)
 		cells[1] = markPass
-		cells[2] = "c38cdd3775c2441c2cfcc33ab6f24dfb8d879e6c"
+		cells[2] = "756f927eed7e68d705c7bad14d6e676d0c50dbfe"
 		cells[3] = "TestTheRealLedgerPassesTheCheck"
 		cells[4] = "CI"
 		cells[5] = "2026-11-26"

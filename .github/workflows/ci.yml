@@ -37,7 +37,52 @@ jobs:
         run: go vet ./...
 
       - name: 单元测试
+        # ★ ★ THIS COMMAND IS WHAT A LOCAL RUN MUST NOT COPY VERBATIM.
+        #
+        # ★ The packages here have thin budgets — the QUIC dial budget is
+        # 15 s (quicTransportHandshakeTimeout) and the handshake budget is
+        # 20 s (quicHandshakeTimeout), both in internal/mesh/direct.go. On
+        # a many-core machine, `go test ./...` runs every package at once,
+        # and those budgets get squeezed until the dials time out. The
+        # tests that trip it are not the same ones every time — the red
+        # moves, which is what makes it look like a regression.
+        #
+        # ★ WHY THIS JOB IS NOT AFFECTED: a CI runner has 2-4 cores, so
+        # full parallelism here IS roughly `-p 4` — the same pressure the
+        # local gate uses (tests/run-tests.sh:140). Copying this exact line
+        # onto a 16-core workstation gives a DIFFERENT pressure and a
+        # different red.
+        #
+        # ★ ⇒ On a local machine, run `go test ./... -race -count=1 -p 4`.
         run: go test ./... -race -count=1
+
+      - name: 变异检查（每个修复都必须有守卫）
+        # ★ THE MUTATION CHECK WAS NEVER IN CI, AND IT IS THE THING THAT
+        # PROVES THE GUARDS GUARD.
+        #
+        # packaging/mutation_test.go reverts each fixed defect and requires
+        # the matching test to go RED. It has been OPT-IN since it was
+        # written — it runs only when CMESH_MUTATION_CHECK=1 — and nothing
+        # in this file ever set that variable. So every claim that "the
+        # test catches the regression" was a claim about a check that CI
+        # had never run.
+        #
+        # It is not cheap: each mutation copies the tree and re-runs `go
+        # test` inside the copy, so the suite is 16 times over. Measured
+        # on linux/amd64 with go 1.24 (the same toolchain this job uses),
+        # on a clean checkout: 16 mutations, ~10s wall with a cold build
+        # cache, ~15s of that being the marginal cost over the plain
+        # `go test ./packaging/` the unit-test step already runs.
+        #
+        # It is on the main `test` job rather than a job of its own so it
+        # reuses the module and build cache the unit-test step above just
+        # warmed, and so a regression in the guards is visible on the same
+        # build that changed them.
+        #
+        # The timeout is raised because the default (10m) is the timeout for
+        # the WHOLE package, and this package now runs 16 `go test`
+        # subprocesses back to back inside one test binary.
+        run: CMESH_MUTATION_CHECK=1 go test ./packaging/ -count=1 -timeout 30m
 
       - name: 漏洞扫描 (govulncheck)
         run: |
@@ -116,6 +161,31 @@ jobs:
         # anyone else — so it runs under sudo, which the runner has
         # without a password.
         run: sudo bash deploy/anchor/host_test.sh
+
+      - name: 验收台账必须站得住（每一格 ✔ 都要有变异证据）
+        # ★ ★ THE LEDGER IS NOT IN CI, AND IT IS THE THING THAT PROVES
+        # ★ ★ THE OTHER THINGS.
+        #
+        # ★ The acceptance ledger of docs/design/M4-ACCEPTANCE.md is the
+        # ★ project's definition of done. Its rules were written by hand
+        # ★ and checked by hand — but nothing in this file ever RAN them,
+        # ★ so a ledger that had drifted (a pointer into a moved line, a
+        # ★ cell claiming a proof nobody made) would have stayed green.
+        #
+        # ★ `check` reads the ledger and refuses a broken rule. Its
+        # ★ `--strict-mutation` mode ALSO refuses a ✔ row that has not
+        # ★ been shown to be load-bearing — that is, a row whose guard
+        # ★ nobody has demonstrated can go red.
+        #
+        # ★ ★ AND `selfcheck` is the tool checking its own eyes: it
+        # ★ ★ re-resolves a sample of the pointers the ledger already
+        # ★ ★ holds, and reports the ones the tool can no longer see.
+        # ★ ★ That step exists because the rule was quietly blind twice
+        # ★ ★ in one round — it reported "no evidence" for records that
+        # ★ ★ were in the repository all along.
+        run: |
+          go run ./tools/acceptance check --strict-mutation
+          go run ./tools/acceptance selfcheck
 
       - name: 发布资产的版本号必须是真版本，不是 dev
         # The published binaries are what users install, so a "dev" version
