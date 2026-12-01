@@ -135,6 +135,22 @@ func enrollRequestFor(t *testing.T, cred *credential.Credential, now time.Time) 
 // Red against the old implementation: the roster file said "revoked" and
 // the anchor enrolled the device anyway, because the file's revocation set
 // was dropped on load and nothing consulted it.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/cli/enroll.go, in enrollDevice, delete the revocation check —
+// the block that begins `if members.CredentialRevoked(pub.ID) {` and
+// returns "credential %s has been revoked; ask the owner for a new one".
+// The enroll path no longer consults the revocation list FIRST: the
+// enrollment falls through to the roster's own floor in
+// identity.AddDelegation, which refuses it with a different text
+// ("delegation rejected: identity: credential X was revoked and cannot be
+// authorised again"), so the reason the joiner is given no longer says
+// "has been revoked" and no longer says "ask the owner" — and the guard
+// TestEnrollRefusesAPreRevokedCredential goes red on "the refusal does not
+// tell the joiner what happened and what to do". The sibling guard
+// TestEnrollRefusesWhenTheDelegationAndTheRevocationCoexist goes red with
+// it: it shares the check that was deleted.
 func TestEnrollRefusesAPreRevokedCredential(t *testing.T) {
 	acc, cred, req, _ := enrollFixture(t, 5, 24*time.Hour)
 	dir := t.TempDir()

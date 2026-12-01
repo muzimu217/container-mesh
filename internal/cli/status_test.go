@@ -13,6 +13,21 @@ import (
 	"github.com/muzimu217/container-mesh/internal/identity"
 )
 
+// TestStatusReportJSONIsStableAndKeepsOfflineMembers pins the status
+// document's SHAPE: the version, the member ids, the online flag and the
+// last_seen of a member that is offline but still in the roster.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/cli/status.go, change statusMember's Online field's JSON
+// tag from "online" to "online,omitempty" — the tidy-up that drops a
+// false flag from the JSON.
+//
+// TestStatusReportJSONIsStableAndKeepsOfflineMembers goes red ("status
+// JSON has no \"online\":false\"): with omitempty the OFFLINE member's
+// row loses the key altogether, and a consumer can no longer tell an
+// offline member from a row that says nothing about liveness. The
+// report-level "online" count is a different field and stays.
 func TestStatusReportJSONIsStableAndKeepsOfflineMembers(t *testing.T) {
 	now := time.Date(2026, 11, 14, 8, 0, 0, 0, time.UTC)
 	report := statusReport{
@@ -71,7 +86,26 @@ func TestStatusProbeMemberJSONCarriesOptionalError(t *testing.T) {
 	}
 }
 
-func TestStatusWithoutProbeRemainsUnknown(t *testing.T) {
+// TestTheStatusHelperSaysUnknownOnItsOwn pins the HELPER, not the CLI.
+//
+// ★ WHAT THIS TEST GUARDS, AND WHAT IT DOES NOT.
+//
+// It calls statusReachability directly. So it can only catch a change to
+// that function — it cannot catch a change to the CALL SITE, which is
+// where the fabrication actually happens.
+//
+// ★ The concrete case: replacing the call site's
+// `Reachability: statusReachability(mv)` with
+// `Reachability: reachabilityDirect` leaves this test GREEN, because
+// the helper still returns unknown — the lie is made by the caller.
+// The B2 criterion is about what the CLI PRINTS, and the guard that
+// covers it is TestStatusWithoutProbeReportsUnknownForEveryMember (in
+// status_noprobe_guard_test.go), which runs the real CLI.
+//
+// ★ So this test is kept for what it does pin (the helper's contract),
+// and it is named for that, so that nobody reading a list of PASSing
+// tests mistakes it for a layer of protection it is not.
+func TestTheStatusHelperSaysUnknownOnItsOwn(t *testing.T) {
 	if got := statusReachability(discovery.MemberView{}); got != reachabilityUnknown {
 		t.Fatalf("status reachability = %q, want unknown without transport evidence", got)
 	}

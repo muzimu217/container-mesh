@@ -25,6 +25,21 @@ import (
 //
 // So the oldest failure mode of a credential — "it leaked before anyone
 // used it" — was the one case the rotation could not handle.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/cli/cred.go, in runCredRevoke, replace
+// `identity.LoadMembersOrEmpty(path, "")` with `identity.LoadMembers(path)`
+// — the fresh anchor has no members.json yet, so the command reads the
+// roster before it can write one and refuses to run at all. The revoke
+// exits 1 with "no such file or directory", and the guard
+// TestCredRevokeWorksOnAnAnchorWithNoMembersYet goes red at "the revoke
+// failed on a fresh anchor". The read side keeps working: `cred list` loads
+// the roster through its own LoadMembersOrEmpty call, and the guards that
+// revoke a credential on a roster that already exists never reach the
+// missing file. The sibling guard
+// TestAnAnchorThatAlsoRanAJoinIsStillAnAnchor goes red with it: that
+// anchor's directory has no roster either.
 func TestCredRevokeWorksOnAnAnchorWithNoMembersYet(t *testing.T) {
 	dir := t.TempDir()
 	// An anchor's directory has the ACCOUNT file — that is what makes it

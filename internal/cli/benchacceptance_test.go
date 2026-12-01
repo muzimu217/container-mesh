@@ -33,6 +33,30 @@ var benchCountsLine = regexp.MustCompile(`direction=(\S+) size_each=(\d+) sent=(
 
 // TestTheBenchReportsBothDirectionsAndMatchingCounts runs the bench
 // and checks the line an operator reads.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/mesh/bench.go, in the `BenchStats` that `runBenchStream`
+// returns, replace
+//
+//	ReceivedBytes: received,
+//
+// with
+//
+//	ReceivedBytes: 0,
+//
+// — the bench stops counting the direction it received. The transfer
+// itself still moves every byte (the peer checks the payload as it
+// arrives), and the counts line the operator reads says
+// "direction=both size_each=64000 sent=64000 received=0": the wording
+// is untouched, so the old guards stay green — the source-level guard
+// in internal/cli/acceptancetext_test.go only looks for the WORDS
+// "direction=", "sent=" and "received=" in the command source, and
+// TestTheBenchDoesNotStall only asks that a counts line was printed and
+// that the run was quick. TestTheBenchReportsBothDirectionsAndMatchingCounts
+// goes red with "sent 64000, received 0 — the cell requires them to be
+// equal". (The mesh package's own byte-count guards read the same number
+// and go red with it.)
 func TestTheBenchReportsBothDirectionsAndMatchingCounts(t *testing.T) {
 	f := newCLIRelayFixture(t)
 

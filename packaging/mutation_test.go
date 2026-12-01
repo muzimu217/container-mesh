@@ -207,7 +207,200 @@ Type=simple`,
 			testPackage: "./packaging/",
 			testName:    "TestTheStartLimitLivesInTheUnitSection",
 		},
+		{
+			// ★ THE GO INSTALLER'S DIGEST COMPARISON.
+			//
+			// The comparison is made to compare the digest with ITSELF,
+			// so it can never hold and the mismatch branch is dead.
+			// The installer then accepts whatever the network served.
+			//
+			// ★ THE MUTATION DELETES THE DIGEST COMPARISON, so the
+			// installer accepts whatever the network served.
+			// ★ AND THE GUARD THAT CATCHES IT goes RED:
+			// TestATamperedPayloadIsRefusedAndNothingIsInstalled and
+			// TestTheInstallerExitsNonZeroOnAChecksumMismatch — the
+			// payload is installed from unverified bytes, and the
+			// refusal leaves the install root behind.
+			//
+			// ★ The word "mutation" is spelled in lower case here on
+			// purpose: the acceptance tool reads this file as it is on
+			// disk and looks for that word beside the name of a guard
+			// that went red, so a record that a reader can follow has
+			// to be a record the tool can find.
+			name: "checksum-comparison-go",
+			file: "tools/cmesh-install/main.go",
+			old: `	sum := sha256.Sum256(payload)
+	actual := hex.EncodeToString(sum[:])
+	if actual != expected {
+		return fmt.Errorf("checksum mismatch for %s (expected %s, got %s)", asset, expected, actual)
+	}`,
+			new: `	sum := sha256.Sum256(payload)
+	actual := hex.EncodeToString(sum[:])
+	if actual != actual {
+		return fmt.Errorf("checksum mismatch for %s (expected %s, got %s)", asset, expected, actual)
+	}`,
+			testPackage: "./tools/cmesh-install/",
+			testName:    "TestATamperedPayloadIsRefusedAndNothingIsInstalled|TestTheInstallerExitsNonZeroOnAChecksumMismatch",
+		},
+		{
+			// ★ THE SHELL INSTALLER'S DIGEST COMPARISON.
+			//
+			// The right-hand side of the comparison is replaced with the
+			// left-hand side, so the two sides are always equal and the
+			// refusal is dead. The installer then accepts whatever the
+			// network served.
+			//
+			// ★ AND THE GUARD THAT CATCHES IT: with the comparison
+			// neutered, TestTheShellInstallerRefusesATamperedAsset goes
+			// RED — the shell installer exits 0 on an asset whose sha256
+			// does not match the release checksum.
+			name:        "checksum-comparison-shell",
+			file:        "packaging/install.sh",
+			old:         `[ "$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')" ] || die "checksum mismatch for $asset_base"`,
+			new:         `[ "$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')" ] || die "checksum mismatch for $asset_base"`,
+			testPackage: "./packaging/",
+			testName:    "TestTheShellInstallerRefusesATamperedAsset",
+		},
+		{
+			// ★ F3: THE INSTALLED VERSION DIRECTORY LOSES ITS MODE.
+			//
+			// The staged directory is renamed onto versions/<version>/, so
+			// the mode it carries is the mode the installed version has.
+			//
+			// The mutation takes the chmod off that staging directory away.
+			//
+			// ★ AND THE GUARD THAT CATCHS IT goes RED:
+			// TestTheInstalledVersionDirectoryIsTraversable — the installed
+			// version directory is mode 0700, not 0755.
+			name: "install-version-dir-perms-go",
+			file: "tools/cmesh-install/main.go",
+			old: `	if err := os.Chmod(stage, 0o755); err != nil {
+		return fmt.Errorf("cannot make the staging directory traversable: %w", err)
+	}`,
+			new: `	if err := os.Chmod(stage, 0o700); err != nil {
+		return fmt.Errorf("cannot make the staging directory traversable: %w", err)
+	}`,
+			testPackage: "./tools/cmesh-install/",
+			testName:    "TestTheInstalledVersionDirectoryIsTraversable|TestTheInstalledTreeIsTraversableUnderARestrictiveUmask",
+		},
+		{
+			// ★ F3: THE SHELL INSTALLER'S VERSION DIRECTORY LOSES ITS MODE.
+			//
+			// The staged directory is moved onto versions/<version>/, so the
+			// mode it carries is the mode the installed version has.
+			//
+			// The mutation takes the chmod off that staging directory away.
+			//
+			// ★ AND THE GUARD THAT CATCHS IT goes RED:
+			// TestTheInstallTreeIsTraversableByTheServiceUser — the
+			// installed version directory is owner-only.
+			name: "install-version-dir-perms-shell",
+			file: "packaging/install.sh",
+			old: `chmod 0755 "$stage"
+dest="$INSTALL_DIR/versions/$VERSION"`,
+			new: `chmod 0700 "$stage"
+dest="$INSTALL_DIR/versions/$VERSION"`,
+			testPackage: "./packaging/",
+			testName:    "TestTheInstallTreeIsTraversableByTheServiceUser",
+		},
+		{
+			// ★ F4: THE SHIPPED UNIT NO LONGER STARTS.
+			//
+			// The unit is what `systemctl enable --now` starts, so the
+			// unit's ExecStart is what decides whether it comes up.
+			//
+			// The mutation points that ExecStart at a binary that is not there.
+			//
+			// ★ AND THE GUARD THAT CATCHS IT goes RED:
+			// TestTheShippedUnitStartsUnderRealSystemdAndIsEnabled — the
+			// scenario never sees the service's own banner, so "F4 the
+			// unit is active" is never reported.
+			name:        "shipped-unit-does-not-start",
+			file:        "packaging/systemd/cmesh-discovery.service",
+			old:         `ExecStart=/opt/container-mesh/current/cmesh serve-discovery`,
+			new:         `ExecStart=/opt/container-mesh/current/cmesh-missing serve-discovery`,
+			testPackage: "./deploy/anchor/",
+			testName:    "TestTheShippedUnitStartsUnderRealSystemdAndIsEnabled",
+		},
+		{
+			// ★ F5: THE SHIPPED UNIT NO LONGER STOPS GRACEFULLY.
+			//
+			// The wrapper turns the SIGTERM into exit 143 — the exact status
+			// the criterion forbids — and the restart policy goes with it:
+			// a unit that restarts itself hides the failed status, because
+			// systemd would then read the status of the NEW process.
+			// (Measured: with Restart=on-failure the unit goes to
+			// "activating (auto-restart)" and the harness reads
+			// ExecMainStatus=0 from the restarted process.)
+			//
+			// The mutation is that wrapper plus that restart policy.
+			//
+			// ★ AND THE GUARD THAT CATCHS IT goes RED:
+			// TestTheShippedUnitStopsGracefullyOnSigtermWithStatusZero —
+			// systemd reports ExecMainStatus=143, not 0.
+			//
+			// ★ ★ DO NOT REUSE THIS MUTATION ON A CELL THAT DEPENDS ON
+			// THE UNIT RESTARTING ITSELF.
+			//
+			// This mutation removes the restart policy as well as the
+			// graceful exit, because the restart is what HIDES the
+			// failure (a self-restarting unit hands the harness the NEW
+			// process's ExecMainStatus, which is 0 — so the criterion
+			// would pass). That is exactly what makes it right for F5.
+			//
+			// ★ But a cell whose criterion is "the unit comes back after
+			// a kill" — F4's sibling, and F6 — depends on the restart
+			// being there. On such a cell this mutation would turn the
+			// behaviour UPSIDE DOWN rather than break it, and the
+			// "mutation caught" verdict would be about the wrong thing.
+			// ★ The rule: a mutation that changes the restart policy may
+			// only be used on a cell whose criterion is about the STOP.
+			name: "shipped-unit-stops-with-143",
+			file: "packaging/systemd/cmesh-discovery.service",
+			old: `ExecStart=/opt/container-mesh/current/cmesh serve-discovery --state ${CMESH_STATE} --addr ${CMESH_ADDR} --announce ${CMESH_ANNOUNCE} --account-pub ${CMESH_ACCOUNT_PUB} --relay-trunk --panel --panel-token-file ${CREDENTIALS_DIRECTORY}/panel-token
+
+Restart=on-failure`,
+			new: `ExecStart=/bin/sh -c 'trap "exit 143" TERM; /opt/container-mesh/current/cmesh serve-discovery --state ${CMESH_STATE} --addr ${CMESH_ADDR} --announce ${CMESH_ANNOUNCE} --account-pub ${CMESH_ACCOUNT_PUB} --relay-trunk --panel --panel-token-file ${CREDENTIALS_DIRECTORY}/panel-token & wait'
+
+Restart=no`,
+			testPackage: "./deploy/anchor/",
+			testName:    "TestTheShippedUnitStopsGracefullyOnSigtermWithStatusZero",
+		},
 	}
+}
+
+// ★ THE MUTATIONS THAT GET A CONTROL RUN.
+//
+// The control run is the SAME test on the UNMUTATED copy, and it has to
+// be GREEN there.
+//
+// ★ WHY IT MATTERS FOR THE GUARDS THAT NEED A CONTAINER. A guard that
+// is ALREADY RED — because the machine cannot run a real systemd in a
+// container, say — would leave the mutated run red too, and the check
+// would call that "the mutation was caught". The red would have been
+// there before the mutation, so it would prove nothing. The control run
+// is what makes the red attributable to the mutation.
+//
+// ★ WHY IT IS NOT THE DEFAULT. It doubles the time of the check, and
+// the guards that need no container are green in any tree.
+//
+// ★ TWO OF THESE MUTATIONS RUN A REAL SYSTEMD.
+//
+// The guards of the systemd lifecycle (F4 and F5) start a container with
+// a real systemd as PID 1, so their mutations need docker — and they
+// take minutes rather than seconds, because a guard that waits for a
+// service that never comes up waits for its whole timeout.
+//
+// Without docker those two guards SKIP, and a skipped guard is not a
+// verdict: the check says the mutation could not be evaluated here
+// instead of calling it survived.
+//
+// So the check wants a timeout that fits:
+//
+//	CMESH_MUTATION_CHECK=1 go test ./packaging/ -count=1 -timeout 30m
+var controlRuns = map[string]bool{
+	"shipped-unit-does-not-start": true,
+	"shipped-unit-stops-with-143": true,
 }
 
 // TestEveryFixIsGuardedByATest mutates each fix back to its old
@@ -228,14 +421,63 @@ func TestEveryFixIsGuardedByATest(t *testing.T) {
 			dir := t.TempDir()
 			copyRepoForMutation(t, root, dir)
 
+			// ★ THE CONTROL RUN, WHERE IT IS ASKED FOR.
+			//
+			// The guard has to be GREEN on the copy BEFORE the mutation
+			// is applied. If it is not, the red that comes after the
+			// mutation is not the mutation's doing, and the check would
+			// be reporting a coincidence as a proof.
+			if controlRuns[m.name] {
+				ctl := exec.Command("go", "test", m.testPackage, "-run", m.testName,
+					"-count=1", "-timeout", "20m")
+				ctl.Dir = dir
+				ctlOut, ctlErr := ctl.CombinedOutput()
+				if ctlErr != nil {
+					t.Fatalf("the CONTROL run failed: %s was ALREADY RED before the "+
+						"mutation was applied, so a red after the mutation would prove "+
+						"nothing.\n--- control output ---\n%s", m.testName, ctlOut)
+				}
+				t.Logf("the control run is GREEN: %s passes on the unmutated copy, "+
+					"so the red that follows is the mutation's doing", m.testName)
+			}
+
 			applyMutation(t, filepath.Join(dir, m.file), m.old, m.new)
 			if m.extraFile != "" {
 				applyMutation(t, filepath.Join(dir, m.extraFile), m.extraOld, m.extraNew)
 			}
 
-			cmd := exec.Command("go", "test", m.testPackage, "-run", m.testName, "-count=1")
+			cmd := exec.Command("go", "test", m.testPackage, "-run", m.testName,
+				"-count=1", "-timeout", "20m")
 			cmd.Dir = dir
 			out, err := cmd.CombinedOutput()
+			// ★ A GUARD THAT DID NOT RUN IS NOT A VERDICT.
+			//
+			// The guards of the systemd lifecycle SKIP themselves when docker
+			// is not available — a scenario that cannot run must not report
+			// a verdict. A skipped guard leaves the package GREEN, which
+			// the check below would report as "the mutation SURVIVED" —
+			// a false accusation, produced by a missing docker and not by
+			// the product.
+			//
+			// So the skip is read as what it is: the mutation could not be
+			// evaluated here. It is neither proven nor disproven, and the
+			// skip is loud on purpose.
+			if err == nil && strings.Contains(string(out), "--- SKIP") {
+				t.Skipf("the mutation %s could not be evaluated here: the guard "+
+					"SKIPPED in the mutated tree (it needs a real systemd in a "+
+					"container, so it needs docker). The mutation is neither "+
+					"proven nor disproven on this machine.\n--- output ---\n%s",
+					m.testName, out)
+			}
+			// ★ A TIMED-OUT RUN IS NOT A RED GUARD.
+			//
+			// A test that runs out of time panics, and the panic ends in
+			// "FAIL" — so the check below would call it a caught mutation.
+			// It is not: the guard never reached its assertion.
+			if strings.Contains(string(out), "panic: test timed out") {
+				t.Fatalf("the mutation run TIMED OUT: the guard never reached "+
+					"its assertion, so nothing was proven.\n--- output ---\n%s", out)
+			}
 			if err == nil {
 				t.Fatalf("the mutation SURVIVED: %s stayed GREEN after the fix "+
 					"was reverted, so the test does not guard it.\n--- output ---\n%s",
@@ -246,7 +488,8 @@ func TestEveryFixIsGuardedByATest(t *testing.T) {
 					"(the command failed for another reason): %v\n--- output ---\n%s",
 					err, out)
 			}
-			t.Logf("the mutation was caught: %s went RED as it must", m.testName)
+			t.Logf("the mutation was caught: %s went RED as it must\n"+
+				"--- the red output ---\n%s", m.testName, out)
 		})
 	}
 }

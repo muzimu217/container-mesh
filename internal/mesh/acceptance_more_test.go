@@ -203,6 +203,30 @@ var (
 //
 // The sizes that were already covered (the non-aligned five) are in
 // bench_sizes_test.go; this file adds the family that had no guard at all.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/mesh/bench.go, in the receiver loop of `runBenchStream`,
+// replace
+//
+//	if n == 0 || n > benchFrameMax || received > cfg.Size-n {
+//
+// with
+//
+//	if n == 0 || n >= benchFrameMax || received > cfg.Size-n {
+//
+// — the frame limit is tightened from "more than the limit" to "at the
+// limit". A full frame carries EXACTLY benchFrameMax bytes of payload
+// (the tag byte is not part of n), so every transfer that needs a full
+// 64 KiB frame is refused: the bench fails with "mesh: invalid bench
+// data length" (or, when the peer sees the closed stream first, "mesh:
+// read bench data: EOF"), and it never gets to report its counts.
+//
+// The 4096 subtest stays green (one short frame), and
+// TestBenchMovesTheAlignedSizesIntact goes red at 1 MiB, 8 MiB and
+// 32 MiB. The non-aligned sibling TestBenchMovesTheNonAlignedSizesIntact
+// reads the same code path and goes red at its three multi-frame sizes
+// as well (65537 / 1048577 / 33554431); 4095 and 4097 stay green there.
 func TestBenchMovesTheAlignedSizesIntact(t *testing.T) {
 	for _, size := range b10AlignedSizes {
 		size := size
@@ -410,6 +434,24 @@ func TestARevokedDeviceLosesItsDirectSessionWithinOnePushRoundTrip(t *testing.T)
 // The flow is a REAL one: a real requester opens a relayed session
 // through the real listener, over a real QUIC connection, and the real
 // revocation watch tears it down.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/mesh/relaytrunk.go, in tearDownFlow's forced branch (the one
+// closeFlowForced takes), replace
+// `_ = abortSessionWithCode(flow.req, forcedAbortCode(reason))` with
+// `_ = flow.req.Close()` — the requester's leg is then HALF-CLOSED with a
+// FIN instead of being reset. The flow is still torn down and the slot
+// still comes back, so the old guard stays green: the flow-count guard
+// TestTrunkRevocationTearsDownAnEstablishedRelay only counts the flows.
+// But the requester's next read sees a clean EOF instead of a cancelled
+// stream:
+// TestARevokedMemberLosesItsRelayFlowWithAnAbortNotAFin goes red with
+// "the requester saw a clean END (EOF): a revoked member's relay flow must
+// be ABORTED (a cancelled stream), not half-closed with a FIN — a peer that
+// ignores a FIN could keep the flow alive". The sibling pin
+// TestTheRevokedRelayFlowTearsDownWithoutTellingTheRequesterWhy goes red
+// with it: it reads the same leg and wants a transport error there.
 func TestARevokedMemberLosesItsRelayFlowWithAnAbortNotAFin(t *testing.T) {
 	f := newRelayFixture(t)
 	f.startHub(t, true)
@@ -720,6 +762,21 @@ func TestTheRevokedRelayFlowTearsDownWithoutTellingTheRequesterWhy(t *testing.T)
 //
 // The target HAS an endpoint of its own — that is the "到有端点的成员" of
 // the acceptance cell — so the direct path CAN be taken.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/mesh/route.go, change ViewPicker.Pick so that the direct
+// path is offered LAST instead of first — the relay candidates are
+// appended, and the `Path{Kind: PathDirect}` that Pick starts with is
+// moved to the end of the returned slice.
+//
+// TestTheDirectPathIsStillChosenWhenTheRelayIsAvailable goes red: the
+// picker offers [relay, direct], the relay demonstrably works, so the
+// dial takes it and the ping comes back over the "relay" path ("the ping
+// went over the \"relay\" path, want the direct one"). The relay is
+// still on offer — the guard's own precondition still holds — and the
+// direct path still works; what is gone is the ORDER, which is the whole
+// content of E7.
 func TestTheDirectPathIsStillChosenWhenTheRelayIsAvailable(t *testing.T) {
 	f := newRelayFixture(t)
 	f.startHub(t, true)

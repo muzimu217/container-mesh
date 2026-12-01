@@ -1220,7 +1220,7 @@ func TestStatusOnALiveSessionListsMembersOnlineEndpointsAndLastSeen(t *testing.T
 //	必须是 `unknown`，不得伪造**
 //
 // The old guard (internal/cli/status_test.go,
-// TestStatusWithoutProbeRemainsUnknown) tested a PURE FUNCTION with an
+// TestTheStatusHelperSaysUnknownOnItsOwn) tested a PURE FUNCTION with an
 // empty member view: it proved that a snapshot with no evidence says
 // "unknown". It never probed anything — `reachability=` did not appear in
 // any assertion in the repository.

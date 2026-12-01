@@ -1,0 +1,1324 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 muzimu217
+
+package relay
+
+// The rendering half of D4 and D6.
+//
+// Both criteria are about what the BROWSER shows. The browser is not in
+// this repository — the SHIPPED BUNDLE is. So both guards below read the
+// embedded artifact (the very bytes the binary carries) and pin the SHAPE
+// of the code that produces what the browser would show.
+//
+// They are deliberately not "does the page contain the string 未采集"
+// checks: the bundle legitimately carries 未采集 in a dozen places, and a
+// string scan says nothing about whether the number next to it was ever
+// measured. What the guards ask instead is:
+//
+//   D4 — a roster member's glyph is decided by a FACT OF THE PAYLOAD
+//        (online / is_anchor / endpoints / transport), and the legend names
+//        EXACTLY the states the roster can draw, describing each one with
+//        the state the payload actually decides.
+//
+//   D6 — the aggregate rate is NULL whenever a member's telemetry is
+//        missing (null renders as 未采集, never as 0.0 MB/s), and the unit
+//        is only ever printed next to a value that passed that check.
+//
+// Every guard is paired with a mutation experiment in this file: the code
+// is broken ON PURPOSE and the guard has to go red, FOR THE RIGHT REASON.
+// A guard that cannot go red is decoration.
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+
+	"github.com/muzimu217/container-mesh/internal/identity"
+)
+
+// ---------------------------------------------------------------------------
+// The artifact.
+// ---------------------------------------------------------------------------
+
+// renderBundle returns the JavaScript bundle of the embedded cockpit — the
+// bytes the binary carries and the browser would download.
+//
+// It reads the SAME artifact the other cockpit guards read (the embedded
+// filesystem), so it always guards whatever is committed next to it. The
+// file name of the bundle carries a content hash and changes with every
+// rebuild; the SHAPES this file pins do not.
+func renderBundle(t *testing.T) string {
+	t.Helper()
+	for _, f := range cockpitArtifactFiles(t) {
+		if strings.HasSuffix(f.name, ".js") {
+			return string(f.data)
+		}
+	}
+	t.Fatal("the embedded cockpit has no JavaScript bundle: the rendering cannot be read")
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// D4 — the roster rendering.
+//
+// WHAT THIS PROVES, PRECISELY: in this artifact, every glyph a roster
+// renderer can draw a member with is chosen by a condition that reads a
+// fact of that member's payload record (is the member online? is it the
+// anchor? has it announced endpoints? is it reached through a relay?), and
+// the status legend above the scene names exactly those states — no more,
+// no fewer — with wording that matches the fact each glyph stands for.
+//
+// It is a statement about the SHAPE of the code (同形性), not a screenshot:
+// a human still has to look at the rendered scene to see the nodes. But the
+// two ways the legend can LIE — naming a state the roster never draws, and
+// describing a state wrongly — are both decidable from the artifact, and
+// both are decided here.
+// ---------------------------------------------------------------------------
+
+// rosterGlyphBranch is one branch of a roster renderer: the glyph a member
+// is drawn with, and the payload facts that decide it.
+type rosterGlyphBranch struct {
+	Glyph  string   // the symbol the member is drawn with
+	Label  string   // the Chinese phrase the renderer puts next to it
+	Var    string   // the variable the glyph is written into ("" for an object literal)
+	Tokens []string // the payload facts that decide this glyph
+}
+
+// rosterGlyphChain is one roster renderer: the branches it can draw.
+type rosterGlyphChain struct {
+	At       int
+	Variable string
+	Branches []rosterGlyphBranch
+}
+
+// rosterGlyphFacts is what the shipped bundle says about the roster.
+type rosterGlyphFacts struct {
+	Legend    []rosterLegendEntry // the legend, in the order the cockpit lists it
+	Chains    []rosterGlyphChain  // every renderer that classifies a member
+	Reachable []string            // the glyphs a member can actually be drawn with
+}
+
+// rosterLegendEntry is one row of the status legend.
+type rosterLegendEntry struct {
+	Glyph  string
+	Title  string
+	Tokens []string // the payload facts the wording of the title claims
+}
+
+// The wording of a legend entry, and the payload fact that wording claims.
+// THIS TABLE IS THE CRITERION WRITTEN DOWN: a legend row must describe the
+// state its glyph actually stands for, and the roster must draw that glyph
+// only for members that satisfy the claim.
+var rosterLegendClaims = []struct {
+	word   string
+	tokens []string
+}{
+	{"锚点", []string{"is_anchor"}},
+	{"在线直连", []string{"online", "endpoints"}},
+	{"无端点", []string{"online", "no_endpoints"}},
+	{"离线", []string{"offline"}},
+}
+
+// reRosterChainRoot finds where a renderer decides a member's status from
+// the member's `online` field — the root of the ternary chain.
+var reRosterChainRoot = regexp.MustCompile(`return ([A-Za-z_$][\w$]*)\.online\?`)
+
+// reRosterLegendEntry matches one row of the status legend.
+var reRosterLegendEntry = regexp.MustCompile("\\{glyph:`([^`]+)`,tone:`[^`]*`,title:`([^`]+)`,desc:`")
+
+// reRosterGlyphAssign matches one `IDENT=`GLYPH“ / `key:`GLYPH“ pair
+// inside a branch group.
+var reRosterGlyphAssign = regexp.MustCompile("^([A-Za-z_$][\\w$]*)[=:](`([^`]*)`)$")
+
+// reRosterIdent matches a bare identifier — a condition that names a
+// variable instead of reading a field of the member record.
+var reRosterIdent = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
+
+// analyzeRosterGlyphs reads the shipped bundle and reports how the roster
+// is drawn. Every finding it cannot establish comes back as a violation —
+// the guard never guesses.
+func analyzeRosterGlyphs(bundle string) (rosterGlyphFacts, []string) {
+	var facts rosterGlyphFacts
+	var violations []string
+
+	// 1. The legend.
+	for _, m := range reRosterLegendEntry.FindAllStringSubmatchIndex(bundle, -1) {
+		glyph := bundle[m[2]:m[3]]
+		title := bundle[m[4]:m[5]]
+		entry := rosterLegendEntry{Glyph: glyph, Title: title}
+		words := 0
+		for _, claim := range rosterLegendClaims {
+			if strings.Contains(title, claim.word) {
+				entry.Tokens = append(entry.Tokens, claim.tokens...)
+				words++
+			}
+		}
+		if words != 1 {
+			violations = append(violations, fmt.Sprintf(
+				"the legend row %q (%s) names %d states this guard knows, want exactly 1: "+
+					"the wording of a legend row IS the claim it makes about the payload, so it has to be readable",
+				title, glyph, words))
+			continue
+		}
+		facts.Legend = append(facts.Legend, entry)
+	}
+	if len(facts.Legend) == 0 {
+		violations = append(violations,
+			"the bundle has no status legend row: the roster's states are not named for the reader")
+		return facts, violations
+	}
+
+	// 2. The renderers. Every place that decides a member's glyph from the
+	// member's `online` field is a roster renderer.
+	roots := reRosterChainRoot.FindAllStringSubmatchIndex(bundle, -1)
+	for _, r := range roots {
+		chain, ok := parseRosterChain(bundle, r[0])
+		if !ok {
+			continue
+		}
+		facts.Chains = append(facts.Chains, chain)
+	}
+	if len(facts.Chains) == 0 {
+		violations = append(violations,
+			"the bundle has no renderer that decides a member's glyph from the member's online field: "+
+				"the roster's node list is not drawn from the payload")
+		return facts, violations
+	}
+
+	// 3. Every branch must be decided by a fact of the payload, and the
+	// chain as a whole must consult every fact — a renderer that hardcodes
+	// a glyph (or drops one of the states) loses one of them.
+	for _, chain := range facts.Chains {
+		seen := map[string]bool{}
+		for _, b := range chain.Branches {
+			if b.Glyph == "" {
+				violations = append(violations, fmt.Sprintf(
+					"the roster renderer at offset %d has a branch that draws no glyph at all", chain.At))
+				continue
+			}
+			if len(b.Tokens) == 0 {
+				violations = append(violations, fmt.Sprintf(
+					"the roster renderer at offset %d draws %q without reading any fact of the payload: "+
+						"the node's state is a constant, not the roster's",
+					chain.At, b.Glyph))
+				continue
+			}
+			for _, tok := range b.Tokens {
+				seen[tok] = true
+			}
+		}
+		for _, fact := range []string{"online", "endpoints", "is_anchor", "relay"} {
+			if !seen[fact] {
+				violations = append(violations, fmt.Sprintf(
+					"the roster renderer at offset %d never reads the member's %q: "+
+						"that state of the roster is not drawn from the payload",
+					chain.At, fact))
+			}
+		}
+	}
+
+	// 4. The legend must name EXACTLY the states the roster can draw.
+	//
+	// A state the payload cannot produce is not a state: the payload says
+	// a member that announced no endpoint is reached through an anchor, so
+	// no member is ever "online with endpoints AND reached through a
+	// relay" (see TestCockpitPayloadNeverSaysRelayWithEndpoints). The
+	// glyph of that unreachable branch is not a legend row — it can never
+	// be drawn.
+	reachable := map[string]bool{}
+	for _, chain := range facts.Chains {
+		for _, b := range chain.Branches {
+			if b.Glyph == "" {
+				continue
+			}
+			if rosterGlyphReachable(b.Tokens) {
+				reachable[b.Glyph] = true
+			}
+		}
+	}
+	for g := range reachable {
+		facts.Reachable = append(facts.Reachable, g)
+	}
+	sort.Strings(facts.Reachable)
+
+	legendGlyphs := map[string]bool{}
+	for _, e := range facts.Legend {
+		legendGlyphs[e.Glyph] = true
+	}
+	for _, g := range facts.Reachable {
+		if !legendGlyphs[g] {
+			violations = append(violations, fmt.Sprintf(
+				"the roster can draw a member with %q, but the legend does not name that state: "+
+					"the reader is told what the symbols mean, and this one is not in the table",
+				g))
+		}
+	}
+	for _, e := range facts.Legend {
+		if !reachable[e.Glyph] {
+			violations = append(violations, fmt.Sprintf(
+				"the legend names %q (%s), but the roster never draws a member with that symbol: "+
+					"the legend describes a state the payload cannot produce",
+				e.Glyph, e.Title))
+		}
+	}
+
+	// 5. The legend's wording must match the fact that decides the glyph.
+	for _, e := range facts.Legend {
+		for _, chain := range facts.Chains {
+			for _, b := range chain.Branches {
+				if b.Glyph != e.Glyph {
+					continue
+				}
+				for _, tok := range e.Tokens {
+					if !rosterHasToken(b.Tokens, tok) {
+						violations = append(violations, fmt.Sprintf(
+							"the legend says %q means %q (%s), but the roster renderer at offset %d "+
+								"draws that symbol for members that are not %q: "+
+								"the legend and the node list do not agree",
+							e.Glyph, e.Title, strings.Join(e.Tokens, "+"), chain.At, tok))
+					}
+				}
+			}
+		}
+	}
+
+	return facts, violations
+}
+
+// rosterGlyphReachable reports whether a branch can be taken for a member
+// the payload can actually produce.
+//
+// The payload says: an online member that announced no endpoint is reached
+// through an anchor (transport "relay"), and an online member that
+// announced an endpoint is reached directly (transport "direct"). So a
+// member is never BOTH "announced endpoints" AND "reached through a relay"
+// — the branch that draws for that combination is unreachable, and its
+// symbol is not a state the reader can ever meet.
+func rosterGlyphReachable(tokens []string) bool {
+	return !(rosterHasToken(tokens, "endpoints") && rosterHasToken(tokens, "relay"))
+}
+
+// rosterHasToken reports whether the token set contains the token.
+func rosterHasToken(tokens []string, token string) bool {
+	for _, t := range tokens {
+		if t == token {
+			return true
+		}
+	}
+	return false
+}
+
+// parseRosterChain parses the ternary chain that decides a member's glyph,
+// starting at the `return` that opens it.
+func parseRosterChain(text string, start int) (rosterGlyphChain, bool) {
+	branches, _, ok := parseRosterBranch(text, start, start, nil)
+	if !ok {
+		return rosterGlyphChain{}, false
+	}
+	chain := rosterGlyphChain{At: start, Branches: branches}
+	distinct := map[string]bool{}
+	for _, b := range branches {
+		if b.Glyph != "" {
+			distinct[b.Glyph] = true
+			if chain.Variable == "" {
+				chain.Variable = b.Var
+			}
+		}
+	}
+	// A real roster renderer draws several distinct symbols. Anything else
+	// is some other ternary that happens to sit next to the word online.
+	if len(distinct) < 3 {
+		return rosterGlyphChain{}, false
+	}
+	if chain.Variable != "" {
+		if msg := rosterResolveDefault(text, start, &chain); msg != "" {
+			return rosterGlyphChain{}, false
+		}
+	}
+	return chain, true
+}
+
+// parseRosterBranch parses ONE branch of a roster ternary. It returns the
+// branches that branch contributes: a conditional assignment contributes
+// two — the symbol it draws, and the fall-through that keeps the default.
+//
+// `before` is the offset of the chain's root: a condition that names a
+// variable is resolved against the bindings that exist BEFORE the chain.
+func parseRosterBranch(text string, i, before int, conds []string) ([]rosterGlyphBranch, int, bool) {
+	i = rosterSkipSpace(text, i)
+	if i >= len(text) {
+		return nil, i, false
+	}
+
+	// (a) a group: `(h=`◈`,g=`text-sky-600`,_=`核心锚点`)` — an
+	//     assignment — or `{glyph:`◈`,label:`公网锚点`,…}` — an object.
+	if text[i] == '(' || text[i] == '{' {
+		close := rosterMatchPair(text, i)
+		if close < 0 {
+			return nil, i, false
+		}
+		glyph, label, varName, ok := rosterGlyphFromGroup(text[i+1 : close])
+		if !ok {
+			return nil, i, false
+		}
+		return []rosterGlyphBranch{{Glyph: glyph, Label: label, Var: varName, Tokens: conds}}, close + 1, true
+	}
+
+	// (b) a condition. It ends at the `?` of a nested ternary, or at the
+	//     `(` of the group it guards (`cond && (assignments)`).
+	condStart := i
+	for i < len(text) {
+		switch text[i] {
+		case '(', '{':
+			close := rosterMatchPair(text, i)
+			if close < 0 {
+				return nil, i, false
+			}
+			glyph, label, varName, ok := rosterGlyphFromGroup(text[i+1 : close])
+			if !ok {
+				// not a symbol group: it is part of the condition
+				i = close + 1
+				continue
+			}
+			cond := strings.TrimSpace(text[condStart:i])
+			branch := rosterGlyphBranch{
+				Glyph: glyph, Label: label, Var: varName,
+				Tokens: rosterCondTokens(text, before, cond, conds, false),
+			}
+			fall := rosterGlyphBranch{
+				Tokens: rosterCondTokens(text, before, cond, conds, true),
+			}
+			return []rosterGlyphBranch{branch, fall}, close + 1, true
+		case '?':
+			cond := strings.TrimSpace(text[condStart:i])
+			then, next, ok := parseRosterBranch(text, i+1, before, rosterCondTokens(text, before, cond, conds, false))
+			if !ok {
+				return nil, i, false
+			}
+			j := rosterSkipSpace(text, next)
+			if j >= len(text) || text[j] != ':' {
+				return nil, j, false
+			}
+			els, next2, ok := parseRosterBranch(text, j+1, before, rosterCondTokens(text, before, cond, conds, true))
+			if !ok {
+				return nil, j, false
+			}
+			return append(then, els...), next2, true
+		}
+		i++
+	}
+	return nil, i, false
+}
+
+// rosterCondTokens turns one condition of a branch into the payload facts
+// it asserts.
+//
+// A condition is either a fact of the member record (`e.online`,
+// `e.is_anchor`, `e.transport===`relay“) or the name of a variable that
+// holds such a fact (`p`, bound to `e.endpoints.length>0`).
+func rosterCondTokens(text string, before int, cond string, outer []string, negated bool) []string {
+	cond = strings.TrimSpace(cond)
+	if cond == "" {
+		return outer
+	}
+	// A bare identifier: resolve it to what it was bound to.
+	if reRosterIdent.MatchString(cond) {
+		if expr, ok := rosterLastBinding(text, cond, before); ok {
+			cond = expr
+		}
+	}
+	var out []string
+	add := func(token string) {
+		for _, t := range outer {
+			if t == token {
+				return
+			}
+		}
+		out = append(out, token)
+	}
+	if strings.Contains(cond, ".online") {
+		if negated {
+			add("offline")
+		} else {
+			add("online")
+		}
+	}
+	if strings.Contains(cond, ".endpoints") {
+		if negated {
+			add("no_endpoints")
+		} else {
+			add("endpoints")
+		}
+	}
+	if strings.Contains(cond, ".is_anchor") {
+		if !negated {
+			add("is_anchor")
+		}
+	}
+	if strings.Contains(cond, ".transport") && strings.Contains(cond, "relay") {
+		if !negated {
+			add("relay")
+		}
+	}
+	if len(out) == 0 {
+		return outer
+	}
+	return append(append([]string{}, outer...), out...)
+}
+
+// rosterResolveDefault fills in the symbol a fall-through branch keeps.
+//
+// The renderer initializes the symbol before the chain
+// (`h=`●`,g=`text-emerald-600`,…`) and the branch that is not taken leaves
+// it alone. The initial value is therefore the symbol of that branch.
+func rosterResolveDefault(text string, before int, chain *rosterGlyphChain) string {
+	if chain.Variable == "" {
+		return ""
+	}
+	expr, ok := rosterLastBinding(text, chain.Variable, before)
+	if !ok {
+		return fmt.Sprintf("the roster renderer at offset %d never initializes %q", chain.At, chain.Variable)
+	}
+	glyph := strings.Trim(expr, "`\"' ")
+	if !rosterIsSymbol(glyph) {
+		return fmt.Sprintf("the roster renderer at offset %d initializes %q with %q, which is not a symbol",
+			chain.At, chain.Variable, expr)
+	}
+	for i := range chain.Branches {
+		if chain.Branches[i].Glyph == "" {
+			chain.Branches[i].Glyph = glyph
+			chain.Branches[i].Var = chain.Variable
+		}
+	}
+	return ""
+}
+
+// rosterGlyphFromGroup reads one branch group and reports the symbol it
+// draws, the label it carries and the variable it writes into.
+func rosterGlyphFromGroup(group string) (glyph, label, varName string, ok bool) {
+	for _, part := range rosterSplitGroup(group) {
+		m := reRosterGlyphAssign.FindStringSubmatch(strings.TrimSpace(part))
+		if m == nil {
+			continue
+		}
+		value := m[3]
+		if rosterIsSymbol(value) && glyph == "" {
+			glyph = value
+			if m[1] != "glyph" {
+				varName = m[1]
+			}
+			continue
+		}
+		if label == "" && rosterHasHan(value) {
+			label = value
+		}
+	}
+	if glyph == "" {
+		return "", "", "", false
+	}
+	return glyph, label, varName, true
+}
+
+// rosterIsSymbol reports whether the value is a one-character symbol —
+// the shape a roster glyph takes (`◈`, `●`, `◆`, `○`, `⇄`).
+func rosterIsSymbol(v string) bool {
+	r := []rune(v)
+	if len(r) != 1 {
+		return false
+	}
+	return !unicode.IsLetter(r[0]) && !unicode.IsDigit(r[0])
+}
+
+// rosterHasHan reports whether the value contains a Chinese character —
+// the shape a label takes.
+func rosterHasHan(v string) bool {
+	for _, r := range v {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// rosterSplitGroup splits the content of a group literal at its top-level
+// commas.
+func rosterSplitGroup(s string) []string {
+	var parts []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(s); {
+		switch s[i] {
+		case '`':
+			i = rosterSkipTemplate(s, i)
+			continue
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+		i++
+	}
+	return append(parts, s[start:])
+}
+
+// rosterMatchPair returns the offset of the bracket that closes the one at
+// the given offset, or -1.
+func rosterMatchPair(text string, open int) int {
+	depth := 0
+	for i := open; i < len(text); i++ {
+		switch text[i] {
+		case '`':
+			i = rosterSkipTemplate(text, i) - 1
+			continue
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// rosterSkipTemplate returns the offset just after the template literal
+// that starts at the given offset.
+func rosterSkipTemplate(text string, i int) int {
+	i++
+	for i < len(text) {
+		switch text[i] {
+		case '\\':
+			i += 2
+			continue
+		case '`':
+			return i + 1
+		}
+		i++
+	}
+	return i
+}
+
+// rosterSkipSpace returns the offset of the next non-space byte.
+func rosterSkipSpace(text string, i int) int {
+	for i < len(text) && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+// rosterIsIdentChar reports whether the byte can be part of a JavaScript
+// identifier.
+func rosterIsIdentChar(c byte) bool {
+	return c == '$' || c == '_' ||
+		(c >= 'a' && c <= 'z') ||
+		(c >= 'A' && c <= 'Z') ||
+		(c >= '0' && c <= '9')
+}
+
+// rosterLastBinding returns the expression the given identifier was last
+// bound to before the given offset.
+func rosterLastBinding(text, name string, before int) (string, bool) {
+	decl := regexp.MustCompile(`(?:^|[;,{(])[ \t]*(?:let[ \t]+|const[ \t]+|var[ \t]+)?` +
+		regexp.QuoteMeta(name) + `[ \t]*=[ \t]*`)
+	last := -1
+	for _, m := range decl.FindAllStringIndex(text[:before], -1) {
+		last = m[1]
+	}
+	if last < 0 {
+		return "", false
+	}
+	expr, _ := rosterExpressionUntil(text, last)
+	return expr, true
+}
+
+// rosterExpressionUntil reads the expression that starts at the given
+// offset, up to the first `,` or `;` at depth zero.
+func rosterExpressionUntil(text string, start int) (string, int) {
+	depth := 0
+	for i := start; i < len(text); i++ {
+		switch c := text[i]; c {
+		case '`':
+			i = rosterSkipTemplate(text, i) - 1
+			continue
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',', ';':
+			if depth == 0 {
+				return strings.TrimSpace(text[start:i]), i
+			}
+		}
+	}
+	return strings.TrimSpace(text[start:]), len(text)
+}
+
+// TestCockpitRosterGlyphsAreDecidedByThePayload is the D4 rendering
+// guard: the roster's node list is drawn from the payload, and the legend
+// names exactly the states it draws.
+//
+// It reads the SHIPPED artifact — the same bytes the binary carries — and
+// refuses to pass when any of the links is missing:
+//
+//   - a symbol the renderer draws without reading a fact of the payload;
+//   - a state of the roster the renderer never reads;
+//   - a legend row that names a state the roster cannot draw, or that the
+//     roster draws but the legend does not name;
+//   - a legend row whose wording claims a state its symbol does not stand
+//     for.
+func TestCockpitRosterGlyphsAreDecidedByThePayload(t *testing.T) {
+	bundle := renderBundle(t)
+
+	facts, violations := analyzeRosterGlyphs(bundle)
+	for _, v := range violations {
+		t.Errorf("the roster's node list is not drawn from the payload: %s", v)
+	}
+	if len(violations) > 0 {
+		return
+	}
+
+	if len(facts.Legend) == 0 {
+		t.Fatal("the bundle has no status legend: there is nothing to align the node list with")
+	}
+	if len(facts.Chains) == 0 {
+		t.Fatal("the bundle has no roster renderer: the node list is not drawn at all")
+	}
+	legendGlyphs := map[string]bool{}
+	for _, e := range facts.Legend {
+		legendGlyphs[e.Glyph] = true
+	}
+	for _, g := range facts.Reachable {
+		if !legendGlyphs[g] {
+			t.Errorf("the roster can draw %q but the legend does not name it", g)
+		}
+	}
+	for _, chain := range facts.Chains {
+		for _, b := range chain.Branches {
+			if len(b.Tokens) == 0 {
+				t.Errorf("the roster renderer at offset %d draws %q with no fact of the payload behind it",
+					chain.At, b.Glyph)
+			}
+		}
+	}
+}
+
+// TestCockpitRosterGlyphGuardRejectsAFakedRoster proves the guard above
+// can fail. A guard that cannot go red is decoration, so the ways the
+// roster could lie are doctored into the shipped bundle here and each one
+// has to be caught FOR THE RIGHT REASON:
+//
+//   - the endpoints test is hardcoded: the renderer stops reading how many
+//     endpoints a member announced;
+//   - the anchor test is hardcoded: the anchor is no longer told apart
+//     from any other member;
+//   - the legend names a symbol the roster never draws;
+//   - the legend describes a state wrongly.
+func TestCockpitRosterGlyphGuardRejectsAFakedRoster(t *testing.T) {
+	bundle := renderBundle(t)
+
+	// The unmodified bundle must pass, or the doctoring below proves
+	// nothing.
+	if _, violations := analyzeRosterGlyphs(bundle); len(violations) > 0 {
+		t.Fatalf("the shipped bundle does not pass the roster-glyph guard: %v", violations)
+	}
+
+	cases := []struct {
+		name   string
+		wants  string
+		doctor func(string) (string, bool)
+	}{
+		{
+			name:  "the endpoints test is hardcoded",
+			wants: "never reads the member's \"endpoints\"",
+			doctor: func(b string) (string, bool) {
+				old := "p=e.endpoints.length>0"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, "p=!0", 1), true
+			},
+		},
+		{
+			name:  "the anchor test is hardcoded",
+			wants: "never reads the member's \"is_anchor\"",
+			doctor: func(b string) (string, bool) {
+				// The anchor test of the roster's own renderer — not the
+				// other places that ask whether a member is the anchor.
+				old := "e.is_anchor&&(h=`◈`"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, "!0&&(h=`◈`", 1), true
+			},
+		},
+		{
+			name:  "the legend names a symbol the roster never draws",
+			wants: "the legend does not name that state",
+			doctor: func(b string) (string, bool) {
+				old := "glyph:`○`,tone:`text-slate-500`,title:`当前离线"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, "glyph:`▲`,tone:`text-slate-500`,title:`当前离线", 1), true
+			},
+		},
+		{
+			name:  "the legend describes a state wrongly",
+			wants: "the legend and the node list do not agree",
+			doctor: func(b string) (string, bool) {
+				old := "title:`当前离线（仍在名册）`"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, "title:`在线直连（公告端点）`", 1), true
+			},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doctored, ok := c.doctor(bundle)
+			if !ok {
+				t.Skipf("the shipped bundle no longer has the text this case doctored: nothing to doctor")
+			}
+			_, violations := analyzeRosterGlyphs(doctored)
+			if len(violations) == 0 {
+				t.Fatalf("the guard accepted a bundle with %q; a faked roster must be caught", c.name)
+			}
+			joined := strings.Join(violations, "; ")
+			t.Logf("the guard refused the doctored bundle: %s", joined)
+			if !strings.Contains(joined, c.wants) {
+				t.Errorf("the guard caught the doctored bundle, but not for the expected reason: %s", joined)
+			}
+		})
+	}
+}
+
+// TestCockpitPayloadNeverSaysRelayWithEndpoints is the Go half of the
+// reachability rule the D4 guard relies on.
+//
+// The bundle's roster renderer has a branch for a member that announced
+// endpoints AND is reached through a relay. The legend does not name that
+// symbol, and the legend is right not to: the payload can never describe
+// such a member — an online member is reached directly once it announced
+// an endpoint, and through an anchor only while it announced none.
+//
+// If that ever stops being true, the legend would be missing a state the
+// reader can meet, and the rule above would have to be rewritten.
+func TestCockpitPayloadNeverSaysRelayWithEndpoints(t *testing.T) {
+	rows := []PanelMember{
+		{
+			DeviceID: identity.DeviceID("anchor00000000000000000000000000000000000000000000000000000000"),
+			Name:     "the-anchor", IsAnchor: true, IsLocal: true,
+			Online: true, Transport: "direct", Endpoints: []string{"127.0.0.1:40001"},
+		},
+		{
+			DeviceID: identity.DeviceID("member00000000000000000000000000000000000000000000000000000000"),
+			Name:     "reachable-member", Online: true, Transport: "direct",
+			Endpoints: []string{"127.0.0.1:40002"},
+		},
+		{
+			DeviceID: identity.DeviceID("quiet00000000000000000000000000000000000000000000000000000000"),
+			Name:     "unreachable-member", Online: true, Transport: "relay",
+		},
+		{
+			DeviceID: identity.DeviceID("gone0000000000000000000000000000000000000000000000000000000000"),
+			Name:     "offline-member", Online: false, Transport: "unavailable",
+		},
+	}
+
+	payload := buildCockpitPayload(rows, identity.DeviceID("acct0000000000000000000000000000000000000000000000000000000000"),
+		7, time.Now(), true, 0)
+	if len(payload.Members) != len(rows) {
+		t.Fatalf("the payload carries %d member(s), the roster has %d", len(payload.Members), len(rows))
+	}
+	for _, m := range payload.Members {
+		if m.Transport == "relay" && len(m.Endpoints) > 0 {
+			t.Errorf("%s: the payload says it is reached through a relay AND that it announced %d endpoint(s): "+
+				"no member can be in both states, so the roster has one state too many",
+				m.DisplayName, len(m.Endpoints))
+		}
+		if m.Online && m.Transport == "direct" && len(m.Endpoints) == 0 {
+			t.Errorf("%s: the payload says it is reached directly but that it announced no endpoint", m.DisplayName)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// D6 — the aggregate card.
+//
+// WHAT THIS PROVES, PRECISELY: in this artifact, the aggregate rate is
+// NULL when the telemetry of the members is not complete — and null is
+// what the card renders as 未采集. The unit is printed only next to a
+// value that passed that check, so a missing measurement can never be
+// dressed up as "0.0 MB/s".
+// ---------------------------------------------------------------------------
+
+// aggregateRate is one number the aggregate card shows.
+type aggregateRate struct {
+	Variable string // the identifier the card renders
+	Field    string // the telemetry field it sums
+	Online   bool   // whether coverage is compared against the ONLINE members
+	Unit     string // the unit printed next to the number
+}
+
+// aggregateFacts is what the shipped bundle says about the aggregate card.
+type aggregateFacts struct {
+	NotCollected string
+	Rates        []aggregateRate
+}
+
+// reNotCollectedConst finds the constant that carries the "not collected"
+// sentence the card renders.
+var reNotCollectedConst = regexp.MustCompile("(?:^|[;,{(])[ \\t]*([A-Za-z_$][\\w$]*)=`未采集`")
+
+// reAggregateBinding finds an aggregate that is computed from a coverage
+// comparison: `X=A.length===B.length?A.reduce(…):null`.
+var reAggregateBinding = regexp.MustCompile("(?:^|[;,{(])[ \\t]*([A-Za-z_$][\\w$]*)=([A-Za-z_$][\\w$]*)\\.length===([A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)?)\\.length\\?")
+
+// analyzeAggregateRates reads the shipped bundle and reports how the
+// aggregate card gets its number.
+func analyzeAggregateRates(bundle string) (aggregateFacts, []string) {
+	var facts aggregateFacts
+	var violations []string
+
+	// 1. The "not collected" constant. There must be exactly one, so that
+	//    "the card says not collected" is a statement about one string.
+	nc := reNotCollectedConst.FindAllStringSubmatchIndex(bundle, -1)
+	if len(nc) != 1 {
+		violations = append(violations, fmt.Sprintf(
+			"the bundle has %d constants for the \"not collected\" sentence, want 1", len(nc)))
+		return facts, violations
+	}
+	facts.NotCollected = bundle[nc[0][2]:nc[0][3]]
+
+	// 2. Every aggregate that is computed from a coverage comparison.
+	//
+	//    `X=A.length===B.length?A.reduce(…):null`
+	//
+	//    The shape IS the honesty contract: the sum is taken over the
+	//    members that HAVE telemetry, but it is only shown when there are
+	//    as many of them as there are members that are supposed to have
+	//    one. Otherwise the value is null — and null is rendered as
+	//    未采集, never as 0.
+	binds := reAggregateBinding.FindAllStringSubmatchIndex(bundle, -1)
+	guarded := map[string]bool{}
+	for _, b := range binds {
+		varName := bundle[b[2]:b[3]]
+		telemetryArray := bundle[b[4]:b[5]]
+		comparedArray := bundle[b[6]:b[7]]
+
+		expr, _ := rosterExpressionUntil(bundle, b[1])
+		then, fallback, ok := rosterSplitTernary(expr)
+		if !ok {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate %q is not a two-branch expression (%q): "+
+					"the card's number has no \"not collected\" branch", varName, expr))
+			continue
+		}
+		if !strings.HasPrefix(then, telemetryArray+".reduce(") {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate %q is not the sum of the members that have telemetry (it is %q): "+
+					"the card would show a number that is not the members'",
+				varName, expr))
+			continue
+		}
+		// The branch that is NOT taken has to be null — that is what the
+		// card renders as 未采集. A fallback of 0 would be a measurement
+		// that was never made.
+		if fallback != "null" {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate %q falls back to %q instead of null: "+
+					"a member whose telemetry is missing would be shown as a measured zero",
+				varName, fallback))
+			continue
+		}
+
+		// Which telemetry field does it sum, and is the coverage compared
+		// against the ONLINE members?
+		field := rosterAggregateField(expr)
+		if field == "" {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate %q sums something that is not a member's telemetry (%q)", varName, expr))
+			continue
+		}
+		telemetryOK := false
+		if bindExpr, ok := rosterLastBinding(bundle, telemetryArray, b[0]); ok {
+			telemetryOK = strings.Contains(bindExpr, ".members.filter(") &&
+				strings.Contains(bindExpr, field+"!=null")
+		}
+		if !telemetryOK {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate %q sums %q over members that are not the ones that reported %q: "+
+					"the coverage is not computed from the members' telemetry",
+				varName, telemetryArray, field))
+			continue
+		}
+		online := false
+		if bindExpr, ok := rosterLastBinding(bundle, comparedArray, b[0]); ok {
+			online = strings.Contains(bindExpr, ".members.filter(") && strings.Contains(bindExpr, ".online")
+		}
+		if (field == "netUpMbps" || field == "netDownMbps") && !online {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate rate %q is not compared against the online members: "+
+					"the card would show a rate for a roster whose online members reported nothing",
+				varName))
+			continue
+		}
+
+		// 3. The card must render the "not collected" sentence when the
+		//    value is null, and must print the unit only next to a value
+		//    that is not null.
+		_, rendered := rosterFindRender(bundle, varName, facts.NotCollected)
+		if !rendered {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate %q is never rendered with the \"not collected\" sentence: "+
+					"a null value would reach the reader as something else", varName))
+			continue
+		}
+		guarded[varName] = true
+
+		unit := rosterAggregateUnit(field)
+		if unit == "" {
+			facts.Rates = append(facts.Rates, aggregateRate{
+				Variable: varName, Field: field, Online: online,
+			})
+			continue
+		}
+		// The unit may only be printed next to a value that was measured.
+		// The card prints it in an `X!=null&&…` branch, so the unit and
+		// the guard have to be found together.
+		if !rosterUnitGuarded(bundle, varName, unit) {
+			violations = append(violations, fmt.Sprintf(
+				"the aggregate %q prints %q without checking that the value was measured: "+
+					"the unit would stand next to a number that was never collected",
+				varName, unit))
+			continue
+		}
+
+		facts.Rates = append(facts.Rates, aggregateRate{
+			Variable: varName, Field: field, Online: online, Unit: unit,
+		})
+	}
+	if len(facts.Rates) == 0 {
+		violations = append(violations,
+			"the bundle shows no aggregate that is guarded by the completeness of the telemetry")
+	}
+
+	// 4. The other way round: every rate the card prints in MB/s must
+	//    come from a guarded aggregate. Without this, a renderer could
+	//    drop the coverage comparison of ONE of the two rates and the
+	//    other rate would still look fine.
+	for _, unitVar := range rosterUnitGuardVars(bundle, "MB/s") {
+		if !guarded[unitVar] {
+			violations = append(violations, fmt.Sprintf(
+				"the card prints a rate in MB/s for %q, but that value is not computed from a coverage "+
+					"comparison: a member whose telemetry is missing could be counted as a measured zero",
+				unitVar))
+		}
+	}
+
+	return facts, violations
+}
+
+// rosterSplitTernary splits `COND?THEN:ELSE` at the colon that separates
+// the two branches.
+func rosterSplitTernary(expr string) (then, fallback string, ok bool) {
+	depth := 0
+	for i := 0; i < len(expr); i++ {
+		switch expr[i] {
+		case '`':
+			i = rosterSkipTemplate(expr, i) - 1
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ':':
+			if depth == 0 {
+				return expr[:i], strings.TrimSpace(expr[i+1:]), true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// rosterUnitGuarded reports whether the unit is printed next to the given
+// value, and only next to it, behind a null check.
+func rosterUnitGuarded(bundle, varName, unit string) bool {
+	for _, guarded := range rosterUnitGuardVars(bundle, unit) {
+		if guarded == varName {
+			return true
+		}
+	}
+	return false
+}
+
+// rosterUnitGuardVars reports, for every occurrence of the unit in the
+// bundle, the value it is printed next to — but only when that occurrence
+// sits behind a null check (`X!=null&&…`).
+//
+// An occurrence with no null check in front of it is NOT a guarded rate:
+// it is either a per-member reading (which carries its own null check) or
+// a unit printed next to a value that was never collected.
+func rosterUnitGuardVars(bundle, unit string) []string {
+	var out []string
+	for i := 0; ; {
+		j := strings.Index(bundle[i:], unit)
+		if j < 0 {
+			break
+		}
+		at := i + j
+		back := 300
+		if at < back {
+			back = at
+		}
+		window := bundle[at-back : at]
+		k := strings.LastIndex(window, "!=null&&")
+		if k < 0 {
+			i = at + len(unit)
+			continue
+		}
+		end := at - back + k
+		start := end
+		for start > 0 && rosterIsIdentChar(bundle[start-1]) {
+			start--
+		}
+		if start == end {
+			i = at + len(unit)
+			continue
+		}
+		out = append(out, bundle[start:end])
+		i = at + len(unit)
+	}
+	return out
+}
+
+// rosterAggregateField reports which telemetry field an aggregate sums.
+func rosterAggregateField(expr string) string {
+	for _, f := range []string{"netUpMbps", "netDownMbps", "trafficUpGb", "trafficDownGb"} {
+		if strings.Contains(expr, f) {
+			return f
+		}
+	}
+	return ""
+}
+
+// rosterAggregateUnit reports the unit the card prints for a field.
+func rosterAggregateUnit(field string) string {
+	switch field {
+	case "netUpMbps", "netDownMbps":
+		return "MB/s"
+	default:
+		return ""
+	}
+}
+
+// rosterRenderSite is one place the card renders a value with the "not
+// collected" sentence.
+type rosterRenderSite struct {
+	varName string
+	at      int
+}
+
+// rosterFindRender finds the place the card renders the identifier with
+// the "not collected" sentence, and reports whether it does.
+func rosterFindRender(bundle, varName, notCollected string) (int, bool) {
+	for _, site := range rosterFindRenders(bundle, notCollected) {
+		if site.varName == varName {
+			return site.at, true
+		}
+	}
+	return 0, false
+}
+
+// rosterFindRenders finds every place the card renders a plain identifier
+// with the "not collected" sentence.
+//
+// Only plain identifiers count: `o.netUpMbps==null?未采集:…` is the
+// per-member row, which is not an aggregate.
+func rosterFindRenders(bundle, notCollected string) []rosterRenderSite {
+	var out []rosterRenderSite
+	const needle = "==null?"
+	for i := 0; i+len(needle) <= len(bundle); i++ {
+		if bundle[i:i+len(needle)] != needle {
+			continue
+		}
+		j := i
+		for j > 0 && rosterIsIdentChar(bundle[j-1]) {
+			j--
+		}
+		if j == i {
+			continue // no identifier in front of the comparison
+		}
+		if j > 0 && (bundle[j-1] == '.' || rosterIsIdentChar(bundle[j-1])) {
+			continue // a member expression, not a value of its own
+		}
+		name := bundle[j:i]
+		k := i + len(needle)
+		// The null side may be shared with another value
+		// (`a==null||b==null?未采集:…`).
+		for strings.HasPrefix(bundle[k:], "||") {
+			next := strings.Index(bundle[k:], needle)
+			if next < 0 {
+				break
+			}
+			k = k + next + len(needle)
+		}
+		if strings.HasPrefix(bundle[k:], notCollected+":") {
+			out = append(out, rosterRenderSite{varName: name, at: j})
+		}
+	}
+	return out
+}
+
+// TestCockpitAggregateRateIsUncollectedWhenAMemberIsMissing is the D6
+// rendering guard: the aggregate card shows 未采集 — not 0.0 MB/s — when a
+// member's telemetry is missing.
+//
+// It reads the SHIPPED artifact — the same bytes the binary carries — and
+// refuses to pass when any of the links is missing:
+//
+//   - an aggregate that is not computed from a coverage comparison;
+//   - an aggregate whose fallback is not null (a zero would be a
+//     measurement that was never made);
+//   - a card that does not render the "not collected" sentence for a null
+//     value;
+//   - a unit printed next to a value that was never measured.
+func TestCockpitAggregateRateIsUncollectedWhenAMemberIsMissing(t *testing.T) {
+	bundle := renderBundle(t)
+
+	facts, violations := analyzeAggregateRates(bundle)
+	for _, v := range violations {
+		t.Errorf("the aggregate card can dress a missing measurement up as a number: %s", v)
+	}
+	if len(violations) > 0 {
+		return
+	}
+
+	if facts.NotCollected == "" {
+		t.Fatal("the bundle has no \"not collected\" constant: the card has nothing to fall back to")
+	}
+	// The rate the criterion is about must be there: an up and a down.
+	up, down := false, false
+	for _, r := range facts.Rates {
+		switch r.Field {
+		case "netUpMbps":
+			up = true
+		case "netDownMbps":
+			down = true
+		}
+	}
+	if !up || !down {
+		t.Errorf("the aggregate card shows %d guarded rate(s) (up=%v, down=%v): "+
+			"the card that carries the network's rate is not among them", len(facts.Rates), up, down)
+	}
+}
+
+// TestCockpitAggregateRateGuardRejectsAFakedAggregate proves the guard
+// above can fail. A guard that cannot go red is decoration, so the ways
+// the card could lie are doctored into the shipped bundle here and each
+// one has to be caught FOR THE RIGHT REASON:
+//
+//   - the fallback is a zero instead of null: a missing member would be
+//     shown as a measured 0.0;
+//   - the coverage comparison is gone: the card sums whatever it has;
+//   - the "not collected" sentence is replaced by a zero on the card;
+//   - the unit is printed without checking that the value was measured.
+func TestCockpitAggregateRateGuardRejectsAFakedAggregate(t *testing.T) {
+	bundle := renderBundle(t)
+
+	// The unmodified bundle must pass, or the doctoring below proves
+	// nothing.
+	if _, violations := analyzeAggregateRates(bundle); len(violations) > 0 {
+		t.Fatalf("the shipped bundle does not pass the aggregate-rate guard: %v", violations)
+	}
+
+	cases := []struct {
+		name   string
+		wants  string
+		doctor func(string) (string, bool)
+	}{
+		{
+			name:  "the fallback is a zero instead of null",
+			wants: "falls back to",
+			doctor: func(b string) (string, bool) {
+				old := "??0),0):null"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, "??0),0):0", 1), true
+			},
+		},
+		{
+			name:  "the coverage comparison is gone",
+			wants: "not computed from a coverage comparison",
+			doctor: func(b string) (string, bool) {
+				old := ".length===k.length?"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, ".length>=0?", 1), true
+			},
+		},
+		{
+			name:  "the card prints a zero instead of the not-collected sentence",
+			wants: "not computed from a coverage comparison",
+			doctor: func(b string) (string, bool) {
+				facts, violations := analyzeAggregateRates(b)
+				if len(violations) > 0 || len(facts.Rates) == 0 {
+					return "", false
+				}
+				v := facts.Rates[0].Variable
+				old := v + "==null?" + facts.NotCollected + ":"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, v+"==null?`0.0`:", 1), true
+			},
+		},
+		{
+			name:  "the unit is printed without checking the value",
+			wants: "without checking that the value was measured",
+			doctor: func(b string) (string, bool) {
+				facts, violations := analyzeAggregateRates(b)
+				if len(violations) > 0 || len(facts.Rates) == 0 {
+					return "", false
+				}
+				v := facts.Rates[0].Variable
+				old := v + "!=null&&"
+				if !strings.Contains(b, old) {
+					return "", false
+				}
+				return strings.Replace(b, old, "!0&&", 1), true
+			},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			doctored, ok := c.doctor(bundle)
+			if !ok {
+				t.Skipf("the shipped bundle no longer has the text this case doctored: nothing to doctor")
+			}
+			_, violations := analyzeAggregateRates(doctored)
+			if len(violations) == 0 {
+				t.Fatalf("the guard accepted a bundle with %q; a faked aggregate must be caught", c.name)
+			}
+			joined := strings.Join(violations, "; ")
+			t.Logf("the guard refused the doctored bundle: %s", joined)
+			if !strings.Contains(joined, c.wants) {
+				t.Errorf("the guard caught the doctored bundle, but not for the expected reason: %s", joined)
+			}
+		})
+	}
+}

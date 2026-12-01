@@ -35,6 +35,21 @@ func runCLI(t *testing.T, dir, passphrase string, fn func(args []string) error, 
 	return sb.String(), err
 }
 
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/cli/mesh.go, in runInit, delete the
+// `fmt.Fprintf(os.Stderr, "device identity created\n")` print.
+//
+// The identity file is still written and the exit code is still 0 — the
+// only thing that goes away is the line that tells the operator it
+// happened. TestCLIInitCreatesIdentity goes red with "output missing
+// confirmation"; the guard that checks device.json and its permissions
+// stays green, because the file really is there.
+//
+// ★ WHY THIS CELL NEEDS THE LINE. The cell's criterion is "`cmesh init
+// --state DIR` 后 `device.json` 存在、退出码 0" — and a command that
+// succeeds silently satisfies that reading. The confirmation is what
+// turns "the file exists" into "the operator was told".
 func TestCLIInitCreatesIdentity(t *testing.T) {
 	dir := t.TempDir()
 	out, err := runCLI(t, dir, "test-passphrase", runInit, "--state", dir)
@@ -75,6 +90,30 @@ func TestCLIInitRefusesOverwrite(t *testing.T) {
 	}
 }
 
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// ★ TWO MUTATIONS, one per cell, because A2 and A4 share this guard and
+// ★ a record has to say WHICH change it is about.
+//
+// ★ A2 — in internal/cli/mesh.go, in runAccountCreate, skip the
+// `acc.Save(path, phrase)` call. The account key is generated and the
+// command still exits 0 and still prints "account key created" — but
+// account.json is never written, so the very next command (device-add)
+// refuses with "account.json not found; run cmesh init and cmesh account
+// create first". That is A2's criterion failing one step later: the
+// criterion is "同上，产出 account.json", and no account.json appears.
+//
+// ★ A4 — in internal/cli/mesh.go, in runAccountDeviceAdd, write the
+// certificate to `<deviceID>.certificate.json` instead of
+// `<deviceID>` + identity.CertSuffix (".cert.json"). The certificate is
+// issued and the command still exits 0 and still prints "device signed
+// into account" — but the file is not where the criterion says it is
+// ("产出 `<deviceID>.cert.json`"), and the guard goes red with "open
+// …/<deviceID>.cert.json: no such file or directory".
+//
+// ★ BOTH WERE RUN. A2's mutation ⇒ the guard is red at the device-add
+// step; A4's mutation ⇒ the guard is red at the certificate load. With
+// the product code restored, the guard is green.
 func TestCLIAccountWorkflow(t *testing.T) {
 	dir := t.TempDir()
 

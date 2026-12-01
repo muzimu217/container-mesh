@@ -57,6 +57,27 @@ func panelStack(t *testing.T, token string) (*httptest.Server, *identity.Account
 
 // TestPanelDataRequiresToken: the roster must not leak to an unauthenticated
 // caller, and the panel page itself must not carry any of it.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/relay/panel.go, delete the whole token gate at the top of
+// handleAPIMesh — the
+//
+//	if !s.panelAuthorized(r) {
+//	    ...
+//	    http.Error(w, "panel token required", http.StatusUnauthorized)
+//	    return
+//	}
+//
+// block — so the roster is served to whoever asks for it.
+//
+// TestPanelDataRequiresToken goes red: an unauthenticated GET /api/mesh
+// answers 200 with the whole roster instead of 401 ("unauthenticated
+// /api/mesh returned 200, want 401"), and the roster is in the body the
+// guard says must not leak. TestPanelRejectsTokenInQueryString goes red
+// with it (a query-string token is accepted too);
+// TestPanelPayloadMatchesRoster and TestPanelShowsLastSeenForOfflineMember
+// stay green.
 func TestPanelDataRequiresToken(t *testing.T) {
 	ts, _, _, _ := panelStack(t, "s3cret-token")
 

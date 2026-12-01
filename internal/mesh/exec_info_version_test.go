@@ -28,6 +28,25 @@ import (
 //
 // The two fields must therefore mean different things: "version" is the
 // cmesh build, "go" is the toolchain the build was made with.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/mesh/exec.go, in the `@info` case of `receiveRun`, replace
+//
+//	host, runtime.GOOS, runtime.GOARCH, version.Version, runtime.Version()
+//
+// with
+//
+//	host, runtime.GOOS, runtime.GOARCH, runtime.Version(), version.Version()
+//
+// — the field named "version" reports the Go toolchain again, which is
+// the defect external testers reported in rounds 58 and 60. The old
+// guards stay green: the source-level guard in
+// internal/cli/acceptancetext_test.go only looks for the WORDS
+// "hostname", "os ", "version" and "go " in exec.go, and the runtime
+// guard in internal/cli/acceptance_runtime_test.go only looks for those
+// four words in the OUTPUT. TestInfoVerbReportsTheCmeshVersion goes red
+// with "the @info output does not carry the cmesh version".
 func TestInfoVerbReportsTheCmeshVersion(t *testing.T) {
 	// Stand in for a stamped build.
 	version.Version = "cmesh-test-9f9d"

@@ -356,6 +356,22 @@ func TestTheUninstallReportsTheStateItRetained(t *testing.T) {
 // The plain uninstall names the state it KEPT; the purge has to name
 // the state it REMOVED, or the operator cannot answer "is this machine
 // clean?" either way.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In packaging/install.sh, change the purge's report line from
+// `say "purged install root and runtime state: $STATE_DIR"` to
+// `say "purged install root and runtime state"` — the message keeps the
+// fact and drops the path.
+//
+// TestThePurgeNamesTheStateItRemoved goes red ("the purge did not
+// mention the state directory it removed"): the purge still deletes the
+// state file and the state directory, so the two "it is GONE" assertions
+// stay green, but the operator is no longer told WHERE the identity
+// used to live — and the guard is exactly the one that says the purge
+// must NAME what it removed.
+// TestTheUninstallReportsTheStateItRetained stays green: it reads the
+// other branch ("runtime state was retained at $STATE_DIR").
 func TestThePurgeNamesTheStateItRemoved(t *testing.T) {
 	f := newFixture(t, "#!/bin/sh\nexit 0\n")
 	// ★ THE PURGE MUST ACTUALLY REMOVE THE STATE, FILE BY FILE.

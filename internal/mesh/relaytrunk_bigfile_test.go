@@ -246,6 +246,28 @@ func (f *bigFileFixture) nextTransfer() int {
 //
 // The small ones must succeed (they do on the real machine, twenty-five
 // times in a row). The big ones are where the machine hung.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/mesh/relaytrunk.go, delete the clamp in
+// sealAndWriteRelayDataAs — the
+//
+//	if n > limit {
+//	    n = limit
+//	}
+//
+// — so a payload that does not fit in ONE relay record is written whole
+// instead of being split.
+//
+// TestTheRelayCarriesAFileOfEverySize goes red on the big sizes: the
+// 1 MiB, 2 MiB and 3 MiB transfers fail with "mesh: relay: write: mesh:
+// relay: record too large (1048628 bytes)" ("the 1048576 byte file did
+// not get through the relay"), because the sender's 1 MiB chunk no
+// longer fits in one record and nothing splits it. The 44 B, 256 KiB and
+// 512 KiB sizes stay green — they fit in one record — which is exactly
+// the shape of the real machine's complaint: the small message went
+// through, the file did not. The DIRECT path is untouched by this
+// mutation: sealAndWriteRelayDataAs is the relay's own writer.
 func TestTheRelayCarriesAFileOfEverySize(t *testing.T) {
 	for _, size := range []int{
 		44,
