@@ -5,9 +5,19 @@ package mesh
 
 // A PROBE for the internal/mesh flakiness under -race.
 //
-// This file MEASURES; it does not fix. The proposal is written as a
-// comment block at the bottom of this file, and is NOT implemented
-// anywhere in this tree.
+// This file MEASURES. The proposal it wrote is at the bottom of this
+// file, and the PRODUCT-SIDE half of it (P1) and (P2) is now
+// IMPLEMENTED — commit 591fa73 "fix(mesh): the listener and the join
+// were holding their sockets". The TEST-SIDE half (T1, T2, T3) is not
+// applied: T3 is, as a separate sibling guard in socket_leak_test.go
+// (TestTheListenerReleasesItsSocket); T1 and T2 are still open.
+//
+// ★ ⇒ SO THE PROBES BELOW THAT ASSERT A LEAK ARE NOW EXPECTED TO
+// ★ ⇒ REPORT THE OPPOSITE. They log, they do not fail: they were
+// ★ ⇒ written to MEASURE a leak that is no longer there. A probe that
+// ★ ⇒ still says "the listener's socket was NOT closed" is reporting
+// ★ ⇒ on a tree that no longer has that defect, so its prose is stale
+// ★ ⇒ in exactly the way the guard in socket_leak_test.go is not.
 //
 // WHAT IS MEASURED, AND WHY EACH NUMBER MATTERS.
 //
@@ -320,11 +330,20 @@ func TestFlakeProbeSocketAccumulation(t *testing.T) {
 // TestFlakeProbeListenerSocketIsNotClosed isolates ONE of the two leaks:
 // the LISTENER's own UDP socket.
 //
-// The mechanism, in the product:
+// ★ ⇒ ★ THIS PROBE MEASURED THE LEAK BEFORE IT WAS FIXED. ★ ⇒
+// ★ ⇒ The leak it measured is closed as of commit 591fa73: the
+// ★ ⇒ Listener now keeps the socket it opened and closes it in
+// ★ ⇒ Close(). So on the current tree this probe is expected to
+// ★ ⇒ report that the socket WAS closed. It still logs rather than
+// ★ ⇒ failing, because the guard for this property is
+// ★ ⇒ TestTheListenerReleasesItsSocket in socket_leak_test.go — and
+// ★ ⇒ that guard is the one that must go red if the fix is undone.
+//
+// The mechanism, as it was when this probe was written:
 //
 //   internal/mesh/direct.go:650   conn, err := net.ListenUDP("udp", udpAddr)
 //   internal/mesh/direct.go:672   ln, err := quic.Listen(conn, tlsCfg, quicConfig())
-//   internal/mesh/direct.go:718-730  Listener.Close closes the quic.Listeners ONLY.
+//   internal/mesh/direct.go:718-730  Listener.Close closed the quic.Listeners ONLY.
 //
 // quic.Listen wraps a CALLER-OWNED net.PacketConn: quic-go's
 // Transport{Conn: conn, isSingleUse: true} has createdConn == FALSE
@@ -360,14 +379,20 @@ func TestFlakeProbeListenerSocketIsNotClosed(t *testing.T) {
 		t.Logf("=> the listener's own UDP socket was NOT closed by Listener.Close "+
 			"(internal/mesh/direct.go:718): %d socket(s) leaked", after-before)
 	} else {
-		t.Logf("=> the listener's socket was closed")
+		t.Logf("=> the listener's socket was closed (the fix of 591fa73)")
 	}
 }
 
 // TestFlakeProbeJoinSocketIsNotClosed isolates the OTHER leak: the
 // JOIN's dial socket.
 //
-// The mechanism, in the product:
+// ★ ⇒ ★ THIS PROBE MEASURED THE LEAK BEFORE IT WAS FIXED. ★ ⇒
+// ★ ⇒ The join's serve loop now watches the context and aborts the
+// ★ ⇒ session to unblock the pending read, so the link is closed on
+// ★ ⇒ cancellation — commit 591fa73. On the current tree this probe
+// ★ ⇒ is expected to report that the join's sockets were closed.
+//
+// The mechanism, as it was when this probe was written:
 //
 //   internal/mesh/relaytrunk.go:4429  joinRelayTrunkOnce
 //   internal/mesh/relaytrunk.go:4434      defer link.Close()
@@ -409,7 +434,7 @@ func TestFlakeProbeJoinSocketIsNotClosed(t *testing.T) {
 			"the join's serve loop (internal/mesh/relaytrunk.go:4476) "+
 			"never consults ctx, so its link is never closed", after-before)
 	} else {
-		t.Logf("=> the join's sockets were closed")
+		t.Logf("=> the join's sockets were closed (the fix of 591fa73)")
 	}
 }
 
@@ -605,12 +630,18 @@ func countUDPSockets(t *testing.T) int {
 // ---------------------------------------------------------------------------
 // 5. THE GAP IN THE PRODUCT'S OWN SOCKET-LEAK GUARD.
 //
-// internal/mesh/socket_leak_test.go pins that a DIAL releases its own
-// UDP socket (openFDs at socket_leak_test.go:181 counts the
-// descriptors). It does NOT pin that the LISTENER releases its own.
+// ★ ⇒ ★ THE GAP IS CLOSED. ★ ⇒
+// ★ ⇒ internal/mesh/socket_leak_test.go used to pin that a DIAL
+// ★ ⇒ releases its own UDP socket and NOT that the LISTENER releases
+// ★ ⇒ its own — and that gap is what let the leak through. The
+// ★ ⇒ sibling guard TestTheListenerReleasesItsSocket now takes its
+// ★ ⇒ `before` count BEFORE the listener exists and asserts the count
+// ★ ⇒ returns to it after Close() (commit 591fa73).
 //
-// This probe measures the LISTENER's descriptors with the SAME
-// mechanism the product's guard uses, so the two are comparable.
+// ★ ⇒ This probe measures the LISTENER's descriptors with the SAME
+// ★ ⇒ mechanism the product's guard uses, so the two are comparable.
+// ★ ⇒ On the current tree it is expected to report that the
+// ★ ⇒ descriptor WAS released.
 //
 // GATED behind CMESH_FLAKE_PROBE=1.
 // ---------------------------------------------------------------------------
@@ -644,8 +675,15 @@ func TestFlakeProbeListenerDescriptorIsNotReleased(t *testing.T) {
 // ---------------------------------------------------------------------------
 // 6. THE PROPOSAL.
 //
-// (Not implemented. This block IS the proposal; the change is NOT made
-// anywhere in this tree.)
+// ★ ⇒ (P1) AND (P2) ARE IMPLEMENTED — commit 591fa73. (T3) is
+// ★ ⇒ implemented as TestTheListenerReleasesItsSocket in
+// ★ ⇒ socket_leak_test.go. (T1) AND (T2) ARE NOT — they are still
+// ★ ⇒ proposals, and the file has not been changed for them.
+//
+// ★ ⇒ The block below is therefore a RECORD OF HOW THE PROPOSAL WAS
+// ★ ⇒ REACHED, not a list of open work. Its numbers are the numbers
+// ★ ⇒ measured BEFORE the fix; the numbers AFTER the fix are in the
+// ★ ⇒ commit message of 591fa73 and in the ROUND-LOG.
 //
 // ══════════════════════════════════════════════════════════════════════════
 // WHAT THE MEASUREMENTS SAY.
