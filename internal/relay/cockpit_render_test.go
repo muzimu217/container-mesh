@@ -24,6 +24,17 @@ package relay
 //        missing (null renders as 未采集, never as 0.0 MB/s), and the unit
 //        is only ever printed next to a value that passed that check.
 //
+// ★ AND D6 IS ALSO ASKED TO BEHAVE.
+//
+// The shape above is not enough: `X=A.length===B.length?A.reduce(…):null`
+// is satisfied by a card that prints 0.0 MB/s when the roster is empty —
+// the sum over nobody IS zero, and the shape says nothing about what the
+// card does when A and B are both empty. So there is a second guard that
+// takes the expression the card uses to decide what to print, runs it on
+// the numbers the roster can produce, and looks at what the reader would
+// see: 未采集 and no unit when nobody reported a rate, the rate and its
+// unit when one did.
+//
 // Every guard is paired with a mutation experiment in this file: the code
 // is broken ON PURPOSE and the guard has to go red, FOR THE RIGHT REASON.
 // A guard that cannot go red is decoration.
@@ -32,6 +43,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -663,6 +675,26 @@ func rosterExpressionUntil(text string, start int) (string, int) {
 	return strings.TrimSpace(text[start:]), len(text)
 }
 
+// rosterFullAggregate returns the whole aggregate expression, condition
+// included: `A.length===B.length?A.reduce(…):null`.
+//
+// The shape guard needs the two branches only; the behavioural guard needs
+// the CONDITION as well — the condition is what decides whether the sum
+// over nobody is taken at all.
+func rosterFullAggregate(bundle string, match []int) string {
+	// match[3] is where the identifier of the aggregate ends; the
+	// expression is what the '=' binds it to.
+	start := match[3]
+	for start < len(bundle) && bundle[start] != '=' {
+		start++
+	}
+	if start >= len(bundle) {
+		return ""
+	}
+	expr, _ := rosterExpressionUntil(bundle, start+1)
+	return expr
+}
+
 // TestCockpitRosterGlyphsAreDecidedByThePayload is the D4 rendering
 // guard: the roster's node list is drawn from the payload, and the legend
 // names exactly the states it draws.
@@ -870,6 +902,15 @@ type aggregateRate struct {
 	Field    string // the telemetry field it sums
 	Online   bool   // whether coverage is compared against the ONLINE members
 	Unit     string // the unit printed next to the number
+	// TelemetryArray is the identifier of the members that HAVE telemetry.
+	// ComparedArray is the identifier of the members that are supposed to
+	// have it. Both are needed to BEHAVE the aggregate: the fake zero is
+	// what the aggregate holds when both of them are empty.
+	TelemetryArray string
+	ComparedArray  string
+	// Expression is the whole aggregate expression, condition included:
+	// `A.length===B.length?A.reduce(…):null`.
+	Expression string
 }
 
 // aggregateFacts is what the shipped bundle says about the aggregate card.
@@ -992,6 +1033,8 @@ func analyzeAggregateRates(bundle string) (aggregateFacts, []string) {
 		if unit == "" {
 			facts.Rates = append(facts.Rates, aggregateRate{
 				Variable: varName, Field: field, Online: online,
+				TelemetryArray: telemetryArray, ComparedArray: comparedArray,
+				Expression: rosterFullAggregate(bundle, b),
 			})
 			continue
 		}
@@ -1008,6 +1051,8 @@ func analyzeAggregateRates(bundle string) (aggregateFacts, []string) {
 
 		facts.Rates = append(facts.Rates, aggregateRate{
 			Variable: varName, Field: field, Online: online, Unit: unit,
+			TelemetryArray: telemetryArray, ComparedArray: comparedArray,
+			Expression: rosterFullAggregate(bundle, b),
 		})
 	}
 	if len(facts.Rates) == 0 {
@@ -1233,13 +1278,21 @@ func TestCockpitAggregateRateIsUncollectedWhenAMemberIsMissing(t *testing.T) {
 //     shown as a measured 0.0;
 //   - the coverage comparison is gone: the card sums whatever it has;
 //   - the "not collected" sentence is replaced by a zero on the card;
-//   - the unit is printed without checking that the value was measured.
+//   - the unit is printed without checking that the value was measured;
+//   - the guard at the RENDER POINT is gone: the card prints the aggregate
+//     even when nobody reported a rate, and the aggregate is then the sum
+//     over an empty set — a fake 0.0 MB/s.
+//
+// ★ THE LAST ONE IS THE DEFECT THIS ROUND FIXED. It is the mutation that
+// reverts the fix, and it puts back the exact bytes that shipped before
+// it: the card prints the number whenever the aggregate is not null, and
+// the aggregate is 0 when the roster is empty.
 func TestCockpitAggregateRateGuardRejectsAFakedAggregate(t *testing.T) {
 	bundle := renderBundle(t)
 
 	// The unmodified bundle must pass, or the doctoring below proves
 	// nothing.
-	if _, violations := analyzeAggregateRates(bundle); len(violations) > 0 {
+	if violations := cockpitAggregateViolations(bundle); len(violations) > 0 {
 		t.Fatalf("the shipped bundle does not pass the aggregate-rate guard: %v", violations)
 	}
 
@@ -1302,6 +1355,50 @@ func TestCockpitAggregateRateGuardRejectsAFakedAggregate(t *testing.T) {
 				return strings.Replace(b, old, "!0&&", 1), true
 			},
 		},
+		{
+			// ★ THE FIX THIS ROUND MADE, REVERTED.
+			//
+			// The guard at the render point — "nobody reported a rate, so
+			// the card says 未采集" — is taken out of the shipped bundle,
+			// and the unit is printed next to the number whenever the
+			// number is not null. What is left is the card as it shipped
+			// before the fix: the aggregate is the sum over an empty set,
+			// and the card prints it as 0.0 MB/s.
+			name:  "the card prints the aggregate even when nobody reported a rate",
+			wants: "prints \"0.0\"",
+			doctor: func(b string) (string, bool) {
+				facts, violations := analyzeAggregateRates(b)
+				if len(violations) > 0 {
+					return "", false
+				}
+				out := b
+				doctored := false
+				for _, r := range facts.Rates {
+					if r.Unit == "" {
+						continue
+					}
+					oldDecision := r.TelemetryArray + ".length===0||" + r.Variable +
+						"==null?" + facts.NotCollected + ":"
+					newDecision := r.Variable + "==null?" + facts.NotCollected + ":"
+					if !strings.Contains(out, oldDecision) {
+						return "", false
+					}
+					out = strings.Replace(out, oldDecision, newDecision, 1)
+
+					oldUnit := r.TelemetryArray + ".length>0&&" + r.Variable + "!=null&&"
+					newUnit := r.Variable + "!=null&&"
+					if !strings.Contains(out, oldUnit) {
+						return "", false
+					}
+					out = strings.Replace(out, oldUnit, newUnit, 1)
+					doctored = true
+				}
+				if !doctored {
+					return "", false
+				}
+				return out, true
+			},
+		},
 	}
 
 	for _, c := range cases {
@@ -1310,7 +1407,7 @@ func TestCockpitAggregateRateGuardRejectsAFakedAggregate(t *testing.T) {
 			if !ok {
 				t.Skipf("the shipped bundle no longer has the text this case doctored: nothing to doctor")
 			}
-			_, violations := analyzeAggregateRates(doctored)
+			violations := cockpitAggregateViolations(doctored)
 			if len(violations) == 0 {
 				t.Fatalf("the guard accepted a bundle with %q; a faked aggregate must be caught", c.name)
 			}
@@ -1320,5 +1417,1128 @@ func TestCockpitAggregateRateGuardRejectsAFakedAggregate(t *testing.T) {
 				t.Errorf("the guard caught the doctored bundle, but not for the expected reason: %s", joined)
 			}
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// D6 — the aggregate card, BEHAVIOURALLY.
+//
+// The guard above reads the SHAPE of the shipped bundle. This one makes the
+// shipped bundle BEHAVE: it takes the expression the card uses to decide
+// what to print, feeds it the numbers a roster can produce, and looks at
+// what the reader would see.
+//
+// ★ WHY THE SHAPE ALONE IS NOT ENOUGH.
+//
+// The shape `X=A.length===B.length?A.reduce(…):null` is satisfied by a card
+// that prints 0.0 MB/s when the roster is empty: the sum over nobody IS
+// zero, and the shape says nothing about what the card does when A and B
+// are both empty. Only the DECISION tells.
+//
+// ★ WHAT IT PROVES, PRECISELY: in this artifact, the aggregate rate card
+// prints 未采集 — and prints no unit — when no member reported a rate, and
+// prints the measured rate when one did.
+//
+// ★ THE TWO SCENARIOS ARE THE PRODUCT'S OWN.
+//
+//   - nobody reported: A (the members that reported) is empty and B (the
+//     members that should have reported) is empty too, so the coverage
+//     comparison HOLDS and the aggregate is the sum over an empty set.
+//     That zero is the fake one: it was never measured.
+//   - one member reported 12.5: the aggregate is 12.5 and the card has to
+//     print it, with its unit.
+//
+// ★ A DECISION THE GUARD CANNOT READ IS A RED, NEVER A PASS.
+// ---------------------------------------------------------------------------
+
+// notCollectedText is the sentence the panel prints where a value was not
+// collected. It is the product's own wording, and the guard compares the
+// card's output against it.
+const notCollectedText = "未采集"
+
+// cockpitAggregateViolations runs every guard the D6 cell has: the shape of
+// the aggregate, and then its behaviour.
+func cockpitAggregateViolations(bundle string) []string {
+	facts, violations := analyzeAggregateRates(bundle)
+	if len(violations) > 0 {
+		return violations
+	}
+	return analyzeAggregateCard(bundle, facts)
+}
+
+// analyzeAggregateCard makes the shipped aggregate rate card behave, and
+// reports every way the reader could see a measurement that was never made.
+func analyzeAggregateCard(bundle string, facts aggregateFacts) []string {
+	var violations []string
+
+	if facts.NotCollected == "" {
+		return []string{"the bundle has no \"not collected\" constant: the card has nothing to print"}
+	}
+
+	seen := 0
+	for _, r := range facts.Rates {
+		if r.Unit == "" {
+			continue // the traffic card is not the rate card this cell is about
+		}
+		seen++
+		violations = append(violations, aggregateCardViolations(bundle, r, facts)...)
+	}
+	if seen == 0 {
+		violations = append(violations,
+			"the bundle shows no aggregate rate card to behave: the card that carries the network's rate is not among them")
+	}
+	return violations
+}
+
+// aggregateCardViolations runs ONE aggregate rate card in the two scenarios
+// of the product and reports what the reader would see.
+func aggregateCardViolations(bundle string, r aggregateRate, facts aggregateFacts) []string {
+	var violations []string
+
+	// ── Scenario 1: nobody reported a rate ──
+	//
+	// A is the members that reported (nobody), B is the members that
+	// should have reported (nobody is online), so the coverage comparison
+	// HOLDS and the aggregate is the sum over an empty set: zero. That zero
+	// is the fake one — the shipped code computes it, and the card would
+	// print it as a measurement.
+	emptyEnv := map[string]any{
+		r.TelemetryArray:   []any{},
+		r.ComparedArray:    []any{},
+		facts.NotCollected: notCollectedText,
+	}
+	aggregate, _, err := jsEvalString(r.Expression, emptyEnv)
+	if err != nil {
+		return []string{fmt.Sprintf(
+			"the aggregate %q cannot be evaluated by the guard: %v", r.Variable, err)}
+	}
+	emptyEnv[r.Variable] = aggregate
+
+	// The number the card prints.
+	number, ok := jsDecisionExpression(bundle, r.Variable, facts.NotCollected)
+	if !ok {
+		return []string{fmt.Sprintf(
+			"the card does not decide what to print for the aggregate %q", r.Variable)}
+	}
+	printed, _, err := jsEvalString(number, emptyEnv)
+	if err != nil {
+		return []string{fmt.Sprintf(
+			"the card's decision for the aggregate %q cannot be evaluated by the guard: %v", r.Variable, err)}
+	}
+	text, isText := printed.(string)
+	switch {
+	case !isText:
+		violations = append(violations, fmt.Sprintf(
+			"the card prints %v for the aggregate %q where nobody reported a rate: "+
+				"the reader would see a measurement that was never made", printed, r.Variable))
+	case text != notCollectedText:
+		violations = append(violations, fmt.Sprintf(
+			"the card prints %q for the aggregate %q where nobody reported a rate: "+
+				"it has to print %q — a rate that was never collected is not a rate of zero",
+			text, r.Variable, notCollectedText))
+	}
+
+	// The unit next to it: a unit standing next to 未采集 is the same lie
+	// in a smaller font.
+	unit, ok := jsUnitCondition(bundle, r.Variable, r.Unit)
+	if !ok {
+		return append(violations, fmt.Sprintf(
+			"the unit %q of the aggregate %q is not printed behind a condition the guard can read",
+			r.Unit, r.Variable))
+	}
+	shown, _, err := jsEvalString(unit, emptyEnv)
+	if err != nil {
+		return append(violations, fmt.Sprintf(
+			"the condition that prints the unit of the aggregate %q cannot be evaluated by the guard: %v",
+			r.Variable, err))
+	}
+	if jsTruthy(shown) {
+		violations = append(violations, fmt.Sprintf(
+			"the card prints the unit %q next to the aggregate %q although nothing was collected: "+
+				"the unit stands next to a value that was never measured", r.Unit, r.Variable))
+	}
+
+	// ── Scenario 2: one member reported 12.5 ──
+	//
+	// The other half of the criterion: a rate that WAS collected has to
+	// reach the reader, with its unit. A card that says 未采集 for
+	// everything is not honest either.
+	member := map[string]any{"device_id": "member"}
+	reportedEnv := map[string]any{
+		r.TelemetryArray:   []any{member},
+		r.ComparedArray:    []any{member},
+		facts.NotCollected: notCollectedText,
+		r.Variable:         12.5,
+	}
+	printed, _, err = jsEvalString(number, reportedEnv)
+	if err != nil {
+		return append(violations, fmt.Sprintf(
+			"the card's decision for the aggregate %q cannot be evaluated by the guard: %v", r.Variable, err))
+	}
+	text, isText = printed.(string)
+	if !isText || text != "12.5" {
+		violations = append(violations, fmt.Sprintf(
+			"the card prints %v for the aggregate %q although a member reported 12.5: "+
+				"a collected rate has to reach the reader", printed, r.Variable))
+	}
+	shown, _, err = jsEvalString(unit, reportedEnv)
+	if err != nil {
+		return append(violations, fmt.Sprintf(
+			"the condition that prints the unit of the aggregate %q cannot be evaluated by the guard: %v",
+			r.Variable, err))
+	}
+	if !jsTruthy(shown) {
+		violations = append(violations, fmt.Sprintf(
+			"the card does not print the unit %q although a member reported a rate", r.Unit))
+	}
+
+	return violations
+}
+
+// jsDecisionExpression returns the expression the card uses to decide what
+// it prints for the given value — the conditional whose branches are the
+// number the reader sees and the "not collected" sentence.
+func jsDecisionExpression(bundle, varName, notCollected string) (string, bool) {
+	for _, site := range rosterFindRenders(bundle, notCollected) {
+		if site.varName != varName {
+			continue
+		}
+		start := jsExpressionStart(bundle, site.at)
+		end, err := jsReadExpression(bundle[start:])
+		if err != nil {
+			return "", false
+		}
+		return bundle[start : start+end], true
+	}
+	return "", false
+}
+
+// jsUnitCondition returns the condition that decides whether the unit is
+// printed next to the given value.
+func jsUnitCondition(bundle, varName, unit string) (string, bool) {
+	for _, occ := range jsUnitOccurrences(bundle, unit) {
+		if occ.varName != varName {
+			continue
+		}
+		// The condition is the chain of && that ends right before the
+		// element the unit is printed in.
+		idx := strings.LastIndex(bundle[:occ.at], "&&")
+		if idx < 0 {
+			return "", false
+		}
+		start := jsExpressionStart(bundle, idx)
+		cond := strings.TrimSpace(bundle[start:idx])
+		if cond == "" {
+			return "", false
+		}
+		return cond, true
+	}
+	return "", false
+}
+
+// jsUnitOccurrence is one occurrence of a unit in the bundle.
+type jsUnitOccurrence struct {
+	varName string // the value it is printed next to
+	at      int    // where the unit is
+}
+
+// jsUnitOccurrences reports every occurrence of the unit that stands
+// behind a null check (`X!=null&&…`), and the value it stands next to.
+//
+// An occurrence with no null check in front of it is NOT a guarded rate:
+// it is either a per-member reading (which carries its own null check) or
+// a unit printed next to a value that was never collected.
+func jsUnitOccurrences(bundle, unit string) []jsUnitOccurrence {
+	var out []jsUnitOccurrence
+	for i := 0; ; {
+		j := strings.Index(bundle[i:], unit)
+		if j < 0 {
+			break
+		}
+		at := i + j
+		back := 300
+		if at < back {
+			back = at
+		}
+		window := bundle[at-back : at]
+		k := strings.LastIndex(window, "!=null&&")
+		if k < 0 {
+			i = at + len(unit)
+			continue
+		}
+		end := at - back + k
+		start := end
+		for start > 0 && rosterIsIdentChar(bundle[start-1]) {
+			start--
+		}
+		if start == end {
+			i = at + len(unit)
+			continue
+		}
+		out = append(out, jsUnitOccurrence{varName: bundle[start:end], at: at})
+		i = at + len(unit)
+	}
+	return out
+}
+
+// jsExpressionStart returns the offset where the expression that contains
+// the given offset starts.
+//
+// It walks BACKWARDS over the expression, so that the guard can take the
+// WHOLE decision — including the conjuncts in front of the null check —
+// and not just the tail of it.
+func jsExpressionStart(text string, at int) int {
+	depth := 0
+	for i := at - 1; i >= 0; i-- {
+		switch c := text[i]; c {
+		case ')', ']', '}':
+			depth++
+		case '(', '[', '{':
+			if depth == 0 {
+				return i + 1
+			}
+			depth--
+		case ',', ';', ':', '?':
+			if depth == 0 {
+				return i + 1
+			}
+		case '=':
+			// A lone '=' ends the previous expression; '==', '===', '!=',
+			// '<=' and '>=' are operators and do not.
+			if depth == 0 && !jsIsOperatorByte(text, i) {
+				return i + 1
+			}
+		}
+	}
+	return 0
+}
+
+// jsIsOperatorByte reports whether the byte at the given offset is part of
+// a comparison operator: the '=' of '==', '===', '!=', '<=' or '>='.
+func jsIsOperatorByte(text string, i int) bool {
+	if i > 0 {
+		switch text[i-1] {
+		case '=', '!', '<', '>':
+			return true
+		}
+	}
+	// The FIRST '=' of '==' and '===' is only known by what follows it.
+	return i+1 < len(text) && text[i+1] == '='
+}
+
+// ---------------------------------------------------------------------------
+// A very small JavaScript expression evaluator.
+//
+// It exists for ONE reason: to let the guard above BEHAVE the shipped card
+// instead of only reading its shape.
+//
+// The grammar is a subset of JavaScript's expressions:
+//
+//	expr          := ternary
+//	ternary       := logicalOr ('?' expr ':' expr)?
+//	logicalOr     := logicalAnd (('||' | '??') logicalAnd)*
+//	logicalAnd    := equality ('&&' equality)*
+//	equality      := relational (('===' | '!==' | '==' | '!=') relational)*
+//	relational    := additive (('<' | '>' | '<=' | '>=') additive)*
+//	additive      := multiplicative (('+' | '-') multiplicative)*
+//	multiplicative:= unary (('*' | '/' | '%') unary)*
+//	unary         := ('!' | '-') unary | postfix
+//	postfix       := primary ('.' name ['(' args ')'] | '[' expr ']' | '?.' name)*
+//	primary       := number | string | 'null' | 'true' | 'false' | name
+//	               | '(' expr ')' | arrow
+//	arrow         := '(' names ')' '=>' expr
+//
+// Anything outside it is an ERROR, and an error is a RED, never a pass: a
+// decision the guard cannot read is a decision it cannot vouch for.
+// ---------------------------------------------------------------------------
+
+// jsFunc is a function the evaluator knows.
+type jsFunc struct {
+	name   string
+	params []string
+	body   any
+}
+
+// jsUnknown stands for a value the evaluator cannot know: the receiver of
+// a callback it never runs, and the names inside such a callback.
+type jsUnknown struct{}
+
+// jsParser reads one JavaScript expression.
+type jsParser struct {
+	src string
+	pos int
+	env map[string]any
+	// dry reads the expression without judging it: the names the
+	// environment does not know become placeholders instead of errors. It
+	// is used to find WHERE an expression ends; the values are judged
+	// afterwards, with the environment of the scenario.
+	dry bool
+	// inCallback counts how deep the parser is inside a callback body,
+	// where a name nobody knows is a parameter, not a mistake.
+	inCallback int
+}
+
+// jsEvalString evaluates one JavaScript expression and reports the offset
+// just after it.
+func jsEvalString(src string, env map[string]any) (any, int, error) {
+	p := &jsParser{src: src, env: env}
+	v, err := p.parseExpr()
+	if err != nil {
+		return nil, 0, err
+	}
+	return v, p.pos, nil
+}
+
+// jsReadExpression reads one JavaScript expression without judging it, and
+// reports how long it is.
+func jsReadExpression(src string) (int, error) {
+	p := &jsParser{src: src, dry: true}
+	if _, err := p.parseExpr(); err != nil {
+		return 0, err
+	}
+	return p.pos, nil
+}
+
+func (p *jsParser) errf(format string, args ...any) error {
+	return fmt.Errorf("%s (in %q)", fmt.Sprintf(format, args...), p.snippet())
+}
+
+func (p *jsParser) snippet() string {
+	at := p.pos
+	if at > len(p.src) {
+		at = len(p.src)
+	}
+	start := at - 10
+	if start < 0 {
+		start = 0
+	}
+	end := at + 30
+	if end > len(p.src) {
+		end = len(p.src)
+	}
+	return p.src[start:end]
+}
+
+func (p *jsParser) skipSpace() {
+	for p.pos < len(p.src) {
+		switch p.src[p.pos] {
+		case ' ', '\t', '\n', '\r':
+			p.pos++
+		default:
+			return
+		}
+	}
+}
+
+func (p *jsParser) peek() byte {
+	if p.pos < len(p.src) {
+		return p.src[p.pos]
+	}
+	return 0
+}
+
+func (p *jsParser) hasPrefix(s string) bool {
+	return strings.HasPrefix(p.src[p.pos:], s)
+}
+
+func (p *jsParser) readName() (string, bool) {
+	start := p.pos
+	for p.pos < len(p.src) && rosterIsIdentChar(p.src[p.pos]) {
+		p.pos++
+	}
+	if start == p.pos {
+		return "", false
+	}
+	return p.src[start:p.pos], true
+}
+
+func (p *jsParser) parseExpr() (any, error) {
+	cond, err := p.parseLogicalOr()
+	if err != nil {
+		return nil, err
+	}
+	p.skipSpace()
+	if p.peek() != '?' {
+		return cond, nil
+	}
+	p.pos++
+	then, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	p.skipSpace()
+	if p.peek() != ':' {
+		return nil, p.errf("expected ':' in the conditional")
+	}
+	p.pos++
+	els, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	if jsTruthy(cond) {
+		return then, nil
+	}
+	return els, nil
+}
+
+func (p *jsParser) parseLogicalOr() (any, error) {
+	left, err := p.parseLogicalAnd()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		p.skipSpace()
+		switch {
+		case p.hasPrefix("||"):
+			p.pos += 2
+			right, err := p.parseLogicalAnd()
+			if err != nil {
+				return nil, err
+			}
+			if !jsTruthy(left) {
+				left = right
+			}
+		case p.hasPrefix("??"):
+			p.pos += 2
+			right, err := p.parseLogicalAnd()
+			if err != nil {
+				return nil, err
+			}
+			if jsIsNullish(left) {
+				left = right
+			}
+		default:
+			return left, nil
+		}
+	}
+}
+
+func (p *jsParser) parseLogicalAnd() (any, error) {
+	left, err := p.parseEquality()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		p.skipSpace()
+		if !p.hasPrefix("&&") {
+			return left, nil
+		}
+		p.pos += 2
+		right, err := p.parseEquality()
+		if err != nil {
+			return nil, err
+		}
+		if jsTruthy(left) {
+			left = right
+		}
+	}
+}
+
+func (p *jsParser) parseEquality() (any, error) {
+	left, err := p.parseRelational()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		p.skipSpace()
+		var op string
+		switch {
+		case p.hasPrefix("==="):
+			op = "==="
+		case p.hasPrefix("!=="):
+			op = "!=="
+		case p.hasPrefix("=="):
+			op = "=="
+		case p.hasPrefix("!="):
+			op = "!="
+		default:
+			return left, nil
+		}
+		p.pos += len(op)
+		right, err := p.parseRelational()
+		if err != nil {
+			return nil, err
+		}
+		left = jsCompare(op, left, right)
+	}
+}
+
+func (p *jsParser) parseRelational() (any, error) {
+	left, err := p.parseAdditive()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		p.skipSpace()
+		var op string
+		switch {
+		case p.hasPrefix("<="):
+			op = "<="
+		case p.hasPrefix(">="):
+			op = ">="
+		case p.hasPrefix("<"):
+			op = "<"
+		case p.hasPrefix(">"):
+			op = ">"
+		default:
+			return left, nil
+		}
+		p.pos += len(op)
+		right, err := p.parseAdditive()
+		if err != nil {
+			return nil, err
+		}
+		left = jsRelational(op, left, right)
+	}
+}
+
+func (p *jsParser) parseAdditive() (any, error) {
+	left, err := p.parseMultiplicative()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		p.skipSpace()
+		var op string
+		switch {
+		case p.hasPrefix("+"):
+			op = "+"
+		case p.hasPrefix("-"):
+			op = "-"
+		default:
+			return left, nil
+		}
+		p.pos++
+		right, err := p.parseMultiplicative()
+		if err != nil {
+			return nil, err
+		}
+		if op == "+" {
+			left = jsAdd(left, right)
+		} else {
+			left = jsSub(left, right)
+		}
+	}
+}
+
+func (p *jsParser) parseMultiplicative() (any, error) {
+	left, err := p.parseUnary()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		p.skipSpace()
+		var op string
+		switch {
+		case p.hasPrefix("*"):
+			op = "*"
+		case p.hasPrefix("/"):
+			op = "/"
+		case p.hasPrefix("%"):
+			op = "%"
+		default:
+			return left, nil
+		}
+		p.pos++
+		right, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		left = jsArithmetic(op, left, right)
+	}
+}
+
+func (p *jsParser) parseUnary() (any, error) {
+	p.skipSpace()
+	if p.hasPrefix("!") {
+		p.pos++
+		v, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		return !jsTruthy(v), nil
+	}
+	if p.hasPrefix("-") {
+		p.pos++
+		v, err := p.parseUnary()
+		if err != nil {
+			return nil, err
+		}
+		if n, ok := v.(float64); ok {
+			return -n, nil
+		}
+		return jsUnknown{}, nil
+	}
+	return p.parsePostfix()
+}
+
+func (p *jsParser) parsePostfix() (any, error) {
+	v, err := p.parsePrimary()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		p.skipSpace()
+		switch {
+		case p.hasPrefix("?."):
+			p.pos += 2
+			name, ok := p.readName()
+			if !ok {
+				return nil, p.errf("expected a property name after '?.'")
+			}
+			if jsIsNullish(v) {
+				v = nil
+				continue
+			}
+			v = p.member(v, name)
+		case p.peek() == '.':
+			p.pos++
+			name, ok := p.readName()
+			if !ok {
+				return nil, p.errf("expected a property name after '.'")
+			}
+			p.skipSpace()
+			if p.peek() == '(' {
+				args, err := p.parseArgs()
+				if err != nil {
+					return nil, err
+				}
+				v, err = p.method(v, name, args)
+				if err != nil {
+					return nil, err
+				}
+				continue
+			}
+			v = p.member(v, name)
+		case p.peek() == '[':
+			p.pos++
+			idx, err := p.parseExpr()
+			if err != nil {
+				return nil, err
+			}
+			p.skipSpace()
+			if p.peek() != ']' {
+				return nil, p.errf("expected ']'")
+			}
+			p.pos++
+			v = p.index(v, idx)
+		case p.peek() == '(':
+			args, err := p.parseArgs()
+			if err != nil {
+				return nil, err
+			}
+			v, err = p.call(v, args)
+			if err != nil {
+				return nil, err
+			}
+		default:
+			return v, nil
+		}
+	}
+}
+
+func (p *jsParser) parsePrimary() (any, error) {
+	p.skipSpace()
+	if p.pos >= len(p.src) {
+		return nil, p.errf("the expression ends early")
+	}
+	c := p.src[p.pos]
+	switch {
+	case c >= '0' && c <= '9':
+		return p.readNumber()
+	case c == '"' || c == '\'':
+		return p.readString()
+	case c == '`':
+		return p.readTemplate()
+	case c == '(':
+		if ok, close := p.arrowAhead(); ok {
+			params := strings.Split(p.src[p.pos+1:close], ",")
+			for i := range params {
+				params[i] = strings.TrimSpace(params[i])
+			}
+			p.pos = close + 1
+			p.skipSpace()
+			p.pos += 2 // "=>"
+			p.inCallback++
+			body, err := p.parseExpr()
+			p.inCallback--
+			if err != nil {
+				return nil, err
+			}
+			return jsFunc{name: "arrow", params: params, body: body}, nil
+		}
+		return p.parseParen()
+	}
+	name, ok := p.readName()
+	if !ok {
+		return nil, p.errf("unexpected %q", string(c))
+	}
+	switch name {
+	case "null":
+		return nil, nil
+	case "undefined":
+		return jsUnknown{}, nil
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return p.lookup(name)
+}
+
+// arrowAhead reports whether the '(' at the current position opens the
+// parameter list of an arrow function, and where that list ends.
+func (p *jsParser) arrowAhead() (bool, int) {
+	close := rosterMatchPair(p.src, p.pos)
+	if close < 0 {
+		return false, 0
+	}
+	rest := strings.TrimLeft(p.src[close+1:], " \t\n\r")
+	return strings.HasPrefix(rest, "=>"), close
+}
+
+func (p *jsParser) parseParen() (any, error) {
+	p.pos++ // '('
+	v, err := p.parseExpr()
+	if err != nil {
+		return nil, err
+	}
+	p.skipSpace()
+	if p.peek() != ')' {
+		return nil, p.errf("expected ')'")
+	}
+	p.pos++
+	return v, nil
+}
+
+func (p *jsParser) parseArgs() ([]any, error) {
+	p.pos++ // '('
+	var args []any
+	p.skipSpace()
+	if p.peek() == ')' {
+		p.pos++
+		return args, nil
+	}
+	for {
+		v, err := p.parseExpr()
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, v)
+		p.skipSpace()
+		switch p.peek() {
+		case ',':
+			p.pos++
+		case ')':
+			p.pos++
+			return args, nil
+		default:
+			return nil, p.errf("expected ',' or ')' in the argument list")
+		}
+	}
+}
+
+func (p *jsParser) readNumber() (any, error) {
+	start := p.pos
+	for p.pos < len(p.src) &&
+		(p.src[p.pos] >= '0' && p.src[p.pos] <= '9' || p.src[p.pos] == '.') {
+		p.pos++
+	}
+	text := p.src[start:p.pos]
+	n, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return nil, p.errf("%q is not a number", text)
+	}
+	return n, nil
+}
+
+func (p *jsParser) readString() (any, error) {
+	quote := p.src[p.pos]
+	p.pos++
+	var b strings.Builder
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		if c == '\\' && p.pos+1 < len(p.src) {
+			b.WriteByte(p.src[p.pos+1])
+			p.pos += 2
+			continue
+		}
+		if c == quote {
+			p.pos++
+			return b.String(), nil
+		}
+		b.WriteByte(c)
+		p.pos++
+	}
+	return nil, p.errf("the string is not closed")
+}
+
+func (p *jsParser) readTemplate() (any, error) {
+	end := rosterSkipTemplate(p.src, p.pos)
+	text := p.src[p.pos:end]
+	p.pos = end
+	return text, nil
+}
+
+// lookup resolves a name.
+func (p *jsParser) lookup(name string) (any, error) {
+	if v, ok := p.env[name]; ok {
+		return v, nil
+	}
+	if p.dry || p.inCallback > 0 {
+		return jsUnknown{}, nil
+	}
+	return nil, p.errf("the guard does not know the value of %q", name)
+}
+
+// member reads a property of a value.
+func (p *jsParser) member(v any, name string) any {
+	switch x := v.(type) {
+	case jsUnknown:
+		return jsUnknown{}
+	case []any:
+		if name == "length" {
+			return float64(len(x))
+		}
+	case map[string]any:
+		return x[name]
+	case float64:
+		if name == "toFixed" {
+			return jsFunc{name: "toFixed"}
+		}
+	}
+	return nil
+}
+
+// index reads an element of a value.
+func (p *jsParser) index(v, idx any) any {
+	switch x := v.(type) {
+	case jsUnknown:
+		return jsUnknown{}
+	case []any:
+		n, ok := idx.(float64)
+		if !ok {
+			return nil
+		}
+		i := int(n)
+		if i < 0 || i >= len(x) {
+			return nil
+		}
+		return x[i]
+	case map[string]any:
+		key, ok := idx.(string)
+		if !ok {
+			return nil
+		}
+		return x[key]
+	}
+	return nil
+}
+
+// method calls a method on a receiver.
+func (p *jsParser) method(recv any, name string, args []any) (any, error) {
+	switch name {
+	case "toFixed":
+		n, ok := recv.(float64)
+		if !ok {
+			return jsUnknown{}, nil
+		}
+		digits := 0
+		if len(args) > 0 {
+			if d, ok := args[0].(float64); ok {
+				digits = int(d)
+			}
+		}
+		return strconv.FormatFloat(n, 'f', digits, 64), nil
+	case "reduce":
+		arr, ok := recv.([]any)
+		if !ok {
+			return jsUnknown{}, nil
+		}
+		if len(arr) == 0 {
+			// The sum over nobody is the value the reduction starts from.
+			if len(args) >= 2 {
+				return args[1], nil
+			}
+			return nil, nil
+		}
+		if p.dry {
+			return jsUnknown{}, nil
+		}
+		return nil, p.errf("the guard does not run a callback over %d member(s)", len(arr))
+	}
+	return nil, p.errf("the guard does not know the method %q", name)
+}
+
+// call calls a function.
+func (p *jsParser) call(fn any, args []any) (any, error) {
+	if p.dry {
+		return jsUnknown{}, nil
+	}
+	switch f := fn.(type) {
+	case jsFunc:
+		return nil, p.errf("the guard does not call %q", f.name)
+	default:
+		return nil, p.errf("the guard cannot call %T", fn)
+	}
+}
+
+// jsTruthy reports whether a value counts as true in JavaScript.
+func jsTruthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case float64:
+		return x != 0
+	case string:
+		return x != ""
+	case []any:
+		return len(x) > 0
+	case map[string]any:
+		return len(x) > 0
+	case jsUnknown:
+		return false
+	}
+	return true
+}
+
+// jsIsNullish reports whether a value is null or undefined.
+func jsIsNullish(v any) bool { return v == nil }
+
+// jsCompare compares two values the way JavaScript does.
+func jsCompare(op string, left, right any) any {
+	switch op {
+	case "===":
+		return jsStrictEqual(left, right)
+	case "!==":
+		return !jsStrictEqual(left, right)
+	case "==":
+		return jsLooseEqual(left, right)
+	case "!=":
+		return !jsLooseEqual(left, right)
+	}
+	return false
+}
+
+func jsStrictEqual(left, right any) bool {
+	switch l := left.(type) {
+	case nil:
+		return right == nil
+	case float64:
+		r, ok := right.(float64)
+		return ok && l == r
+	case string:
+		r, ok := right.(string)
+		return ok && l == r
+	case bool:
+		r, ok := right.(bool)
+		return ok && l == r
+	}
+	return false
+}
+
+// jsLooseEqual is the loose equality of JavaScript, reduced to what the
+// expressions of the card use: null equals null and nothing else, so a
+// number is never null — 0 is a number that was measured, or not measured
+// at all, but it is not a missing value.
+func jsLooseEqual(left, right any) bool {
+	if jsIsNullish(left) || jsIsNullish(right) {
+		return jsIsNullish(left) && jsIsNullish(right)
+	}
+	return jsStrictEqual(left, right)
+}
+
+func jsRelational(op string, left, right any) any {
+	l, lok := left.(float64)
+	r, rok := right.(float64)
+	if !lok || !rok {
+		return false
+	}
+	switch op {
+	case "<":
+		return l < r
+	case ">":
+		return l > r
+	case "<=":
+		return l <= r
+	case ">=":
+		return l >= r
+	}
+	return false
+}
+
+func jsAdd(left, right any) any {
+	l, lok := left.(float64)
+	r, rok := right.(float64)
+	if lok && rok {
+		return l + r
+	}
+	ls, lok2 := left.(string)
+	rs, rok2 := right.(string)
+	if lok2 && rok2 {
+		return ls + rs
+	}
+	return jsUnknown{}
+}
+
+func jsSub(left, right any) any {
+	l, lok := left.(float64)
+	r, rok := right.(float64)
+	if lok && rok {
+		return l - r
+	}
+	return jsUnknown{}
+}
+
+func jsArithmetic(op string, left, right any) any {
+	l, lok := left.(float64)
+	r, rok := right.(float64)
+	if !lok || !rok {
+		return jsUnknown{}
+	}
+	switch op {
+	case "*":
+		return l * r
+	case "/":
+		if r == 0 {
+			return jsUnknown{}
+		}
+		return l / r
+	case "%":
+		if r == 0 {
+			return jsUnknown{}
+		}
+		return float64(int(l) % int(r))
+	}
+	return jsUnknown{}
+}
+
+// ---------------------------------------------------------------------------
+// The behavioural guard, and the mutation that has to make it red.
+// ---------------------------------------------------------------------------
+
+// TestCockpitAggregateCardSaysNotCollectedInsteadOfAFakeZero is the D6
+// behavioural guard: the aggregate rate card of the SHIPPED artifact says
+// 未采集 — not 0.0 MB/s — when no member reported a rate, and says the
+// rate when one did.
+//
+// It does not look at the shape of the code. It takes the expression the
+// card uses to decide what to print, runs it on the numbers the roster can
+// produce, and looks at what the reader would see:
+//
+//   - nobody reported a rate: the aggregate is the sum over an empty set —
+//     zero — and the card has to print 未采集, with no unit next to it;
+//   - one member reported 12.5: the card has to print 12.5, with its unit.
+//
+// ★ A GUARD THAT CANNOT GO RED IS DECORATION. The mutation below puts the
+// fake zero back and requires this guard to refuse it.
+func TestCockpitAggregateCardSaysNotCollectedInsteadOfAFakeZero(t *testing.T) {
+	bundle := renderBundle(t)
+
+	violations := cockpitAggregateViolations(bundle)
+	for _, v := range violations {
+		t.Errorf("the aggregate card can dress a missing measurement up as a number: %s", v)
 	}
 }

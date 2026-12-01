@@ -556,8 +556,20 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   <span>出站上传</span>
                 </div>
                 <div className={`text-xl font-bold mt-0.5 ${textPrimaryClass}`}>
-                  {totalUpMbps == null ? NOT_COLLECTED : totalUpMbps.toFixed(1)}{' '}
-                  {totalUpMbps != null && <span className={`text-xs font-normal ${textMutedClass}`}>MB/s</span>}
+                  {/* ★ THE RENDER POINT.
+                      The aggregate above is the sum over the members that
+                      REPORTED a rate. When nobody reported, that sum is a
+                      zero over an empty set — a number that was never
+                      measured, and printing it would claim we measured an
+                      idle link. So the card says 未采集, and the unit
+                      stays away from a word: a unit next to 未采集 is the
+                      same lie in a smaller font. */}
+                  {telemetryMembers.length === 0 || totalUpMbps == null
+                    ? NOT_COLLECTED
+                    : totalUpMbps.toFixed(1)}{' '}
+                  {telemetryMembers.length > 0 && totalUpMbps != null && (
+                    <span className={`text-xs font-normal ${textMutedClass}`}>MB/s</span>
+                  )}
                 </div>
               </div>
               <div>
@@ -570,8 +582,14 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   <span>入站下载</span>
                 </div>
                 <div className={`text-xl font-bold mt-0.5 ${textPrimaryClass}`}>
-                  {totalDownMbps == null ? NOT_COLLECTED : totalDownMbps.toFixed(1)}{' '}
-                  {totalDownMbps != null && <span className={`text-xs font-normal ${textMutedClass}`}>MB/s</span>}
+                  {/* The same guard, the same reason: a rate nobody reported
+                      is not a rate of zero. */}
+                  {telemetryMembers.length === 0 || totalDownMbps == null
+                    ? NOT_COLLECTED
+                    : totalDownMbps.toFixed(1)}{' '}
+                  {telemetryMembers.length > 0 && totalDownMbps != null && (
+                    <span className={`text-xs font-normal ${textMutedClass}`}>MB/s</span>
+                  )}
                 </div>
               </div>
             </div>

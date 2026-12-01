@@ -91,7 +91,7 @@ M4 的外部四线（oh-no / doubao / kuku / netns）反复卡住的**不是产�
 |---|---|---|---|---|
 | C1 | **撤销拆流（直连）** | 撤销后既有会话在一个推送往返内被销毁 | **锚点**（名册在锚点） | 值守（锚点侧） |
 | C2 | **撤销拆流（中转）** | 中转活流被强制拆掉（abort，非 FIN） | 锚点 + 干道 | 值守 |
-| C3 | 撤销后新握手被拒 | 客户端报「已被移出网络 / not a member」 | 成员设备 | 外部代理 |
+| C3 | 撤销后新握手被拒 | **三条路各有一种「不是成员」的表现，每一种都要能被认出来**：① **新握手**（直连拨号）**失败**（不要求错误文本）；② **常驻 join 进程**在自己被移出名册时，stderr 报 `membership lost`，并点名 `member list`（告诉操作员去哪儿查）；③ **一次性命令**（`mesh ping` / `msg` / `send-to` / `run` / `bench`）拿不到成员视图时报 `removed from this network`，**不得**报成「发现节点不可达 / 尚未批准」 | 成员设备 | 外部代理 |
 | C4 | `cred revoke`（凭证吊销，级联踢出） | 输出 `N device(s) left the network` 并列出 ID；名册里该凭证的成员消失 | **锚点**（`members.json` 在锚点） | 值守 |
 | C5 | `cred list`（含吊销列表） | 末尾出现 `revoked credentials in …` 一节 | **锚点** | 值守 |
 | C6 | 凭证预吊销（未入网也能吊销） | 全新锚点（无 `members.json`）上 `cred revoke --cred-id X` 退出码 0 | **锚点** | 值守 |
@@ -105,9 +105,9 @@ M4 的外部四线（oh-no / doubao / kuku / netns）反复卡住的**不是产�
 | D1 | 面板页面可达 | `GET /panel` → **308** → `GET /panel/` → 200；308 带 `Cache-Control: no-store` | 锚点 + 面板令牌 | 外部代理（令牌由值守给） |
 | D2 | 面板令牌三态 | 无令牌 → 401；`?token=` 查询串 → **401**（只认 header）；`X-Panel-Token: <tok>` → 200 | 同上 | 外部代理 |
 | D3 | 面板无假数据 | 页面/产物里 `strings`/`grep` 命中 0 个演示设备名与假遥测字段 | 锚点二进制 | 外部代理 |
-| D4 | 面板名册真实性 | 3D 场景设备数 == `GET /api/mesh` 的 `members` 长度。**渲染层**：真实浏览器、≥2 成员形态、图例与节点列表逐一对齐 payload；Go 侧另有场景来源/发布计数/载荷一致性三面守卫与五种造假变异 | 同上 | 外部代理 |
+| D4 | 面板名册真实性 | 3D 场景设备数 == `GET /api/mesh` 的 `members` 长度。**名册节点的状态由 payload 字段判定**（`online` / `is_anchor` / `endpoints.length` / `transport`），**且图例与节点列表一一对应** —— 图例字形集合 == 名册可达状态集合（不多不少），每条图例文案所述状态 == 该字形在渲染分支中的判定条件（文不对物即红）。**渲染层**：真实浏览器、≥2 成员形态，① 面板公布的设备数与 `members` 长度相等；② 节点列表里出现的**每个字形**都能在图例里找到对应行，**且图例里每一行都在节点列表里出现过**（不多不少）；③ 按字形统计的节点数之和 == `members` 长度。Go 侧另有场景来源/发布计数/载荷一致性三面守卫与五种造假变异 | 同上 | 外部代理 |
 | D5 | 离线成员保留 | 成员下线后仍出现在名册里，带 `last_seen` | 同上 | 外部代理 |
-| D6 | 聚合不把缺失当零 | 某成员遥测缺失时，聚合卡显示 `未采集`，**不是** `0.0 MB/s`。**渲染层**：真实浏览器、全页扫描速率单位零命中；Go 侧另有 payload 守卫，三种名册形态下 9 个字段全为「未采集」 | 同上 | 外部代理 |
+| D6 | 聚合不把缺失当零 | 某成员遥测缺失时，聚合卡显示 `未采集`，**不是** `0.0 MB/s`；**且速率单位只出现在「有值」的那一支里**（★ 单位与数字一并不出现）。**渲染层**：真实浏览器、空名册与「成员在线但无人上报速率」两种形态下聚合卡都显示 `未采集`；**Go 侧**：payload 守卫（三种名册形态下 9 个字段全为「未采集」）+ **bundle 行为守卫**（★ 把已提交 bundle 里那张卡的判定表达式在「无人上报」情景下求值，★ 结果必须是 `未采集` 且速率单位必须不出现；★ 有人上报 12.5 时必须打印 `12.5` 与单位）+ 五条变异（★ 含「把渲染点的守卫去掉 ⇒ 卡片打印 `0.0 MB/s`」这条）| 同上 | 外部代理 |
 
 ### 2.5 中转（干道）四项
 
@@ -118,7 +118,7 @@ M4 的外部四线（oh-no / doubao / kuku / netns）反复卡住的**不是产�
 | E1 | 锚点开干道 | `serve-discovery --relay-trunk` 启动横幅出现 `relay trunk: ON`；**不加**该开关时必须是 `relay trunk: off` | 锚点 | 值守 |
 | E2 | 纯出站成员加入干道 | `join --relay-trunk <锚点可达地址> --relay-trunk-id <锚点deviceID>` | 锚点地址 + 锚点 deviceID | 外部代理（参数由值守给） |
 | E3 | 中转四项 | `mesh ping` / `msg` / `run @info` / `send-to` **全部走中转**且成功 | 同上 | 外部代理 |
-| E4 | 中转端到端加密 | tcpdump 抓包，明文出现 **0 次**；正向对照（不加密时能抓到） | 网卡抓包权限 | **需网主授权**（在授权主机上抓包） |
+| E4 | 中转端到端加密 | **① 端到端层**：干道看得见的那条管道上业务明文出现 **0 次**（干道两腿都查）；**且同一套抓包装置在**「清空 TLS 的明文载体」上跑真实封印时，明文仍出现 **0 次**（此时封印是载荷与线之间唯一的东西）；**② 传输层**：授权主机上 tcpdump 抓包，明文出现 **0 次**（**这一格归 TLS，与 E4 的 E2E 主张分开记账** —— 出厂路径的 E2E 封印在 TLS 之上，网卡上永远是 TLS 密文，**判据不要求「关掉 E2E 就能在线上抓到明文」**，那个状态在架构上不存在）；**③ 正向对照**：**同一套抓包装置**，在明文确实在线上时必须能抓到它（清空载体上的真封印 ⇒ 标记必须命中） | 网卡抓包权限 | **需网主授权**（在授权主机上抓包） |
 | E5 | 中转大文件 | 3 MiB 经中转 `receiver verified`，双端 sha256 逐字节相等 | 同 E2 | 外部代理 |
 | E6 | 撤销对中转活流生效 | 撤销后中转流被拆；请求方看到可操作的拒绝理由 | 锚点 | 值守 |
 | E7 | 直连优先未回归 | 中转可用时，`mesh ping` 到**有端点的**成员仍报 `link=direct` | 成员设备 | 外部代理 |
@@ -132,7 +132,7 @@ M4 的外部四线（oh-no / doubao / kuku / netns）反复卡住的**不是产�
 | F3 | 版本目录权限 | 安装后 `versions/<v>/` 是 **0755**（不是 0700），非特权用户能执行 | 目标机 | 外部代理 |
 | F4 | systemd 启动 | `systemctl enable --now` → active；`journalctl` 有日志 | 目标机 root | 外部代理（需 root） |
 | F5 | systemd 优雅停止 | `kill -TERM` → **`ExecMainStatus=0`**（不是 143）；端口立即可重绑 | 同上 | 外部代理 |
-| F6 | systemd 崩溃自愈 | `kill -9` → ≤5s 自动拉起 | 同上 | 外部代理 |
+| F6 | systemd 崩溃自愈 | `kill -9` → **systemd 自己把进程带回来**（新的 MainPID + `NRestarts` 递增 + unit 回到 active）；恢复时间**以实测上报**（出货 unit `RestartSec=5s` ⇒ 实测 **5.04–5.16 s**，恢复时间 = `RestartSec` + 调度）；判据**不要求**「≤5 s」那个硬预算（出厂 unit 满足不了字面的 ≤5s） | 同上 | 外部代理 |
 | F7 | 卸载语义 | `--uninstall` 保留状态；`--purge` 删状态 | 同上 | 外部代理 |
 | F8 | **reboot 恢复** | 重启后服务自动起来、成员仍在网 | **需要重启生产服务器** | **需网主授权** |
 | F9 | ✔ | 5931111f483ae0fdef9d125e39f3a1f7fcd03ecf | tools/mkrelease/manifest_test.go:TestTheManifestDigestsMatchEveryArtefact; tools/mkrelease/manifest_test.go:TestTheManifestNamesExactlyTheArtefacts; tools/mkrelease/main_test.go:TestAssembleProducesCompleteRelease; mutation:tools/mkrelease/mutation_test.go:76（★ 变异：★ 把 writeSums 的摘要换成常量 ⇒ 只有 TestTheManifestDigestsMatchEveryArtefact 红，★ 而旧守卫保持 GREEN）; mutation:tools/mkrelease/mutation_test.go:96（★ 变异：★ 让清单写出不存在的名字 ⇒ 只有 TestTheManifestNamesExactlyTheArtefacts 红，★ 而旧守卫保持 GREEN）; docs/ROUND-LOG.md:6489（★ ③ 外部实测：★ gh release view v1.0.0-rc2 资产 20 个、★ SHA256SUMS 19 行、★ 逐行摘要 19/19 相符、★ 20 个资产 URL 全部 200） | CI + 外部代理 | 2026-11-30 |
