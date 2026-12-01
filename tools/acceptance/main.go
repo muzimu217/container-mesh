@@ -21,6 +21,7 @@
 //	go run ./tools/acceptance check               # exit 1 when a rule is broken
 //	go run ./tools/acceptance counts              # the four numbers, group by group
 //	go run ./tools/acceptance dashboard           # the HTML fragment for the board
+//	go run ./tools/acceptance board               # the other generated parts of the board
 //	go run ./tools/acceptance apply results.tsv   # merge a TSV into §10
 //
 // Every subcommand takes --doc <path> to read another copy of the document
@@ -83,6 +84,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = cmdCounts(args[1:], stdout)
 	case "dashboard":
 		err = cmdDashboard(args[1:], stdout)
+	case "board":
+		err = cmdBoard(args[1:], stdout)
 	case "apply":
 		err = cmdApply(args[1:], stdout)
 	case "help", "-h", "--help":
@@ -131,6 +134,7 @@ commands:
   selfcheck           check that the tool can still see the records it accepted
   counts              print the four numbers (✔ ◐ ✘ 未验), group by group
   dashboard           print the HTML fragment for docs/project-dashboard.html
+  board               print the generated regions of docs/project-dashboard.html
   apply <file.tsv>    merge a TSV into the ledger of §10
 
 flags:
