@@ -111,8 +111,28 @@ func TestAGuardsOwnDocCommentIsARecord(t *testing.T) {
 	const guardName = "TestTheDocCommentFixtureGuard"
 	rel := "tools/acceptance/doccomment_fixture_test.go"
 	path := filepath.Join(root, rel)
+	// ★ ★ A LINGERING FIXTURE MUST NOT SILENCE THIS GUARD. ★ ★
+	//
+	// ★ This test used to skip when the fixture file was already there.
+	// ★ A run that was killed — the machine restarted, an agent was
+	// ★ reaped — left the fixture behind, and from then on the guard
+	// ★ skipped on EVERY run.
+	//
+	// ★ ★ AND A SKIP IS GREEN IN GO. ★ ★ So a guard that stopped
+	// ★ running entirely painted the whole gate green without saying
+	// ★ so, and this is the very guard that proves a doc comment
+	// ★ longer than the ±3 window is visible to the rule — the shape
+	// ★ that blinded the tool once before.
+	//
+	// ★ ⇒ So a lingering fixture is removed and the guard runs.
 	if _, err := os.Stat(path); err == nil {
-		t.Skip("the fixture file is already there")
+		if err := os.Remove(path); err != nil {
+			t.Fatalf("the lingering fixture could not be removed: %v", err)
+		}
+		// The fixture was staged for the rule to see it; unstaging it
+		// leaves the repository as it was.
+		rm := exec.Command("git", "-C", root, "rm", "--cached", "--force", "--", rel)
+		_ = rm.Run()
 	}
 	body := `package main
 
