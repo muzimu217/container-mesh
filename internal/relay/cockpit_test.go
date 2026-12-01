@@ -270,6 +270,21 @@ func TestCockpitDoesNotInventGeography(t *testing.T) {
 }
 
 // TestCockpitIsServedAtPanel: the built app is what /panel serves.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// In internal/relay/relay.go, change the mux line
+// `mux.HandleFunc("/panel/", s.handleCockpit)` to
+// `mux.HandleFunc("/panel/", s.handlePanelLite)` — the panel route then
+// serves the LIGHT single-file page instead of the built application.
+//
+// The redirect is untouched, so TestPanelRedirectsToItsSlashForm stays
+// green, and the page still answers 200 — but the document is the light
+// page, and TestCockpitIsServedAtPanel goes red with "GET /panel does
+// not look like the built app": the light page's first 2048 bytes carry
+// neither "<div id=" nor "<script", while the built index.html carries
+// both. TestCockpitAssetsLoadThroughTheMount goes red with it ("the
+// served page references no assets").
 func TestCockpitIsServedAtPanel(t *testing.T) {
 	acc, err := identity.GenerateAccount()
 	if err != nil {
@@ -456,23 +471,18 @@ func TestCockpitHasNoDemoControls(t *testing.T) {
 	for _, f := range files {
 		scanned++
 		for _, bad := range cockpitDemoBlacklist {
-			// note: the four names of the design-specification page are NOT
-			// on this list. They are exempt on purpose — they are printed
-			// inside a sentence that says the names there are placeholders
-			// and the live roster is elsewhere, and blacklisting them would
-			// force that disclaimer to be deleted to make a test pass,
-			// which is exactly backwards. The exemption is written down in
-			// cockpitDemoExemptions, and TestCockpitDemoNameExemptionStaysOnTheSpecPage
-			// pins it: the names may only appear in their region, only as
-			// often as the exemption allows, and only next to the
-			// disclaimer.
+			// ★ The design-specification page's placeholder names are NOT
+			// on this list, and they do not need an exemption either: they were
+			// renamed to the `spec-example-*` family (2026-11-29) and the
+			// artifact was rebuilt, so the criterion's literal "0 hits" holds
+			// for them as well.
 			//
-			// The demo NETWORK names are NOT on this list either, but they
-			// are on the exemption list with their own scope: the panel
-			// does print them, in the specification page and in the
-			// multi-mesh modal. Listing them as plain hits of the
-			// blacklist would be a guard that is red for ever — and a guard
-			// nobody runs guards nothing.
+			// What keeps them honest is a SEPARATE invariant, not an excuse:
+			// cockpitSpecPlaceholderNames holds them, with the region they may
+			// appear in and the exact number of times.
+			// TestCockpitSpecPlaceholderStaysOnTheSpecPage pins it — the
+			// names may only appear in their region, only as often as the
+			// list allows, and only next to the disclaimer.
 			if bytes.Contains(f.data, []byte(bad)) {
 				t.Errorf("the shipped cockpit artifact still contains prototype-only machinery (%q) in %s", bad, f.name)
 			}
@@ -483,21 +493,20 @@ func TestCockpitHasNoDemoControls(t *testing.T) {
 	}
 }
 
-// TestCockpitDesignSpecCarriesItsDisclaimer: the names of the design
-// specification page are deliberately exempt from the demo blacklist
-// because they appear only on that page, inside a sentence that says the
-// device names there are placeholders, not members of this network. An
-// exemption nobody guards is just an open door — someone could later add
-// real fake-roster content around those names and the blacklist would
-// never notice. So this pins the disclaimer itself: it must stay in the
-// artifact, and it must sit near every name it excuses
-// (doubao-cloud-vm-01, round 60; M4-4 extended it to the whole
-// exemption list).
+// TestCockpitDesignSpecCarriesItsDisclaimer: the specification page's
+// placeholder names are placeholders, and the page has to SAY so.
+// They appear only on that page, inside a sentence that says the device
+// names there are placeholders, not members of this network. A
+// placeholder nobody guards is just an open door — someone could
+// later delete the disclaimer and the names would read as real devices. So
+// this pins the disclaimer itself: it must stay in the artifact, and it
+// must sit near every name it excuses (doubao-cloud-vm-01, round 60;
+// M4-4 extended it to the whole list).
 func TestCockpitDesignSpecCarriesItsDisclaimer(t *testing.T) {
 	files := cockpitArtifactFiles(t)
 	found := false
 	for _, f := range files {
-		for _, e := range cockpitDemoExemptions {
+		for _, e := range cockpitSpecPlaceholderNames {
 			if !bytes.Contains(f.data, []byte(e.token)) {
 				continue
 			}
@@ -508,25 +517,26 @@ func TestCockpitDesignSpecCarriesItsDisclaimer(t *testing.T) {
 			d := cockpitScopeMarkers[cockpitScopeSpec].disclaimer
 			if !bytes.Contains(f.data, []byte(d[0])) || !bytes.Contains(f.data, []byte(d[1])) {
 				t.Errorf("%s uses %s but no longer says the names on that page are placeholders "+
-					"(both %q and %q must be present) — the demo-content exemption has lost its cover",
+					"(both %q and %q must be present) — the placeholder names have lost their cover",
 					f.name, e.token, d[0], d[1])
 			}
 		}
 	}
 	if !found {
 		t.Error("the design-specification page's placeholder names are gone from the artifact; " +
-			"update cockpitDemoExemptions and the exemption note in TestCockpitHasNoDemoControls")
+			"update cockpitSpecPlaceholderNames")
 	}
 }
 
 // TestCockpitMultiMeshModalStillSaysItIsAPreview pins the sentence that
 // keeps the multi-mesh dialog a preview of a future feature.
 //
-// ★ The dialog prints "当前激活网络: prod-container-mesh (acct_9f82c104 …)",
-// which reads as a claim about the network in use — that is why the two
-// names are on the exemption list with the multi-mesh scope and NOT on
-// the blacklist. This test makes sure the dialog keeps announcing itself
-// as a preview, so the exemption keeps its cover.
+// ★ The dialog used to print "当前激活网络: prod-container-mesh
+// (acct_9f82c104 …)", which reads as a claim about the network in use.
+// That was cleaned on 2026-11-28: the dialog now names the LIVE network
+// ("本机自组网", web/src/App.tsx:829), so the demo network names are gone
+// from the product entirely. This test keeps the dialog announcing itself
+// as a preview, which is what makes the future-feature wording honest.
 func TestCockpitMultiMeshModalStillSaysItIsAPreview(t *testing.T) {
 	files := cockpitArtifactFiles(t)
 	found := false
@@ -596,24 +606,34 @@ func TestCockpitShippedBinaryCarriesNoDemoContent(t *testing.T) {
 	}
 }
 
-// TestCockpitDemoNameExemptionStaysOnTheSpecPage keeps the exemptions
-// honest. Three things have to hold at the same time:
+// TestCockpitSpecPlaceholderStaysOnTheSpecPage keeps the specification
+// page's placeholder names honest. Three things have to hold at
+// the same time:
 //
-//   - every demo identity that still appears in the artifact is written
-//     down in the exemption list or the residue list (an identity nobody
-//     listed is an identity nobody checked);
-//   - an exempt name appears ONLY inside the regions its exemption names
-//     — the roster views and the 3D scene are not the specification page,
-//     and the multi-mesh modal is not the specification page either;
-//   - it appears there no more often than the exemption allows, so an
-//     exemption cannot grow into a hiding place.
-func TestCockpitDemoNameExemptionStaysOnTheSpecPage(t *testing.T) {
-	exempt := map[string]cockpitDemoExemption{}
-	for _, e := range cockpitDemoExemptions {
-		if _, dup := exempt[e.token]; dup {
-			t.Errorf("the exemption list names %q twice", e.token)
+//   - every placeholder name the page prints is written down in
+//     cockpitSpecPlaceholderNames (a name nobody listed is a name nobody
+//     checked);
+//   - a placeholder name appears ONLY inside the region its entry
+//     names — the roster views and the 3D scene are not the specification
+//     page, and the multi-mesh modal is not the specification page either;
+//   - it appears there no more often than the entry allows, so the list
+//     cannot grow into a hiding place.
+//
+// ★ THIS IS THE GUARD THAT MATTERS MOST for the criterion's literal "0
+// hits". The prototype's own device names are gone from the page (renamed
+// to `spec-example-*` on 2026-11-29), so they hit the blacklist zero
+// times — the criterion holds with no carve-out. But renaming them would
+// have been worthless if the page's placeholder names were then
+// free to wander: "spec-example-anchor" printed in the roster view would
+// read as a real device, and NO guard would notice, because it is not on
+// the blacklist. This test is what notices.
+func TestCockpitSpecPlaceholderStaysOnTheSpecPage(t *testing.T) {
+	placeholders := map[string]cockpitSpecPlaceholder{}
+	for _, e := range cockpitSpecPlaceholderNames {
+		if _, dup := placeholders[e.token]; dup {
+			t.Errorf("the placeholder list names %q twice", e.token)
 		}
-		exempt[e.token] = e
+		placeholders[e.token] = e
 	}
 
 	files := cockpitArtifactFiles(t)
@@ -621,40 +641,42 @@ func TestCockpitDemoNameExemptionStaysOnTheSpecPage(t *testing.T) {
 		t.Fatal("the embedded cockpit has no files to scan")
 	}
 
+	// ★ Every placeholder name that appears in the artifact must
+	// be one of the listed ones, and must stay inside its region.
+	//
+	// The list is scanned first (so a listed name that has gone missing is
+	// reported), then the artifact is scanned for the `spec-example-*`
+	// family, so a placeholder that was added to the page but NOT
+	// to the list is reported too.
 	found := 0
 	for _, f := range files {
-		for _, name := range cockpitPrototypeDemoNames {
-			if !bytes.Contains(f.data, []byte(name)) {
+		for _, e := range cockpitSpecPlaceholderNames {
+			if !bytes.Contains(f.data, []byte(e.token)) {
 				continue
 			}
 			found++
-			e, ok := exempt[name]
-			if !ok {
-				t.Errorf("%s carries the demo device name %q and the exemption list does not name it; "+
-					"either delete it from the product or write the exemption down", f.name, name)
-				continue
-			}
-			cockpitCheckExemptScope(t, f, e)
+			cockpitCheckPlaceholderScope(t, f, e)
 		}
 	}
 	if found == 0 {
-		t.Errorf("none of the prototype's demo device names is in the artifact any more; " +
-			"update cockpitDemoExemptions and the exemption note in TestCockpitHasNoDemoControls")
+		t.Errorf("none of the specification page's placeholder names is in the artifact any more; " +
+			"update cockpitSpecPlaceholderNames")
 	}
 
-	// The demo network names go through the same scope check.
+	// ★ A placeholder on the page that nobody wrote down: the
+	// family is matched by its prefix, so a new `spec-example-*` name that
+	// was added to the page without a list entry goes red here.
+	//
+	// The scope check is NOT repeated for the listed names — the loop above
+	// already did it, and a second pass would report the same violation
+	// twice.
 	for _, f := range files {
-		for _, name := range cockpitDemoNetworkNames {
-			if !bytes.Contains(f.data, []byte(name)) {
-				continue
+		for _, name := range cockpitSpecPlaceholderTokensIn(f.data) {
+			if _, ok := placeholders[name]; !ok {
+				t.Errorf("%s prints the placeholder name %q, and the placeholder list does not name it; "+
+					"either delete it from the product or write it down with a region and an exact count",
+					f.name, name)
 			}
-			e, ok := exempt[name]
-			if !ok {
-				t.Errorf("%s names the demo network %q and the exemption list does not name it; "+
-					"either delete it from the product or write the exemption down", f.name, name)
-				continue
-			}
-			cockpitCheckExemptScope(t, f, e)
 		}
 	}
 }
@@ -718,13 +740,22 @@ func TestCockpitDemoResidueIsOnlyTheKnownOne(t *testing.T) {
 // names of the specification page, and the network names of the
 // multi-mesh modal. A name that nobody wrote down goes red here.
 //
-// The scan is deliberately narrow: identity-like names only (lower-case
+// ★ The scan is deliberately narrow: identity-like names only (lower-case
 // words joined by dashes), and only inside text nodes, so the panel's
 // styling classes and the three.js internals do not drown it.
+//
+// ★ The three known categories are not equally free. A name on
+// cockpitProductOwnNames is only REGISTERED here — it carries no region
+// and no count, because it is the product's own truth (the network is
+// called "container-mesh"). A placeholder name on
+// cockpitSpecPlaceholderNames is REGISTERED here AND CONSTRAINED there:
+// TestCockpitSpecPlaceholderStaysOnTheSpecPage holds it to the
+// specification region and to its exact count. Registering a name here is
+// not permission to print it anywhere.
 func TestCockpitLivePathNamesNoUnknownIdentity(t *testing.T) {
 	known := map[string]string{}
-	for _, e := range cockpitDemoExemptions {
-		known[e.token] = "exempt"
+	for _, e := range cockpitSpecPlaceholderNames {
+		known[e.token] = "placeholder"
 	}
 	for _, r := range cockpitDemoResidues {
 		known[r.token] = "residue"
@@ -738,7 +769,7 @@ func TestCockpitLivePathNamesNoUnknownIdentity(t *testing.T) {
 		for _, token := range cockpitIdentityNamesInText(f.data) {
 			if _, ok := known[token]; !ok {
 				t.Errorf("%s shows the identity-like name %q to the operator, and it is on neither the "+
-					"exemption list nor the residue list: the criterion's zero-hits would miss it. "+
+					"placeholder list nor the residue list: the criterion's zero-hits would miss it. "+
 					"Write it down, or take it out of the product", f.name, token)
 			}
 		}
@@ -785,8 +816,8 @@ func cockpitIdentityNamesInText(data []byte) []string {
 //
 // The criterion is "zero hits". A blacklist can only hit what it lists, so
 // the list has to be checked against the artifact: every demo identity the
-// artifact still carries must be written down in the exemption list or in
-// the residue list.
+// artifact still carries must be written down in the placeholder
+// list or in the residue list.
 //
 // ★ This is what keeps the criterion honest: when the frontend drops the
 // names, the lists shrink; when somebody adds a new demo name, this test
@@ -794,8 +825,8 @@ func cockpitIdentityNamesInText(data []byte) []string {
 // through a list that nobody re-checked.
 func TestCockpitDemoCriterionMissesOnlyKnownIdentities(t *testing.T) {
 	known := map[string]string{}
-	for _, e := range cockpitDemoExemptions {
-		known[e.token] = "exempt"
+	for _, e := range cockpitSpecPlaceholderNames {
+		known[e.token] = "placeholder"
 	}
 	for _, r := range cockpitDemoResidues {
 		known[r.token] = "residue"
@@ -808,7 +839,7 @@ func TestCockpitDemoCriterionMissesOnlyKnownIdentities(t *testing.T) {
 				continue
 			}
 			if _, ok := known[name]; !ok {
-				t.Errorf("%s carries the demo identity %q, which is on neither the exemption list nor the residue list: "+
+				t.Errorf("%s carries the demo identity %q, which is on neither the placeholder list nor the residue list: "+
 					"the criterion's zero-hits would miss it. Write it down, or take it out of the product",
 					f.name, name)
 			}
@@ -913,8 +944,14 @@ func TestCockpitPrototypeZoneResidueIsInert(t *testing.T) {
 
 // cockpitPrototypeDemoNames is the prototype's demo corpus: every device
 // name and device id the design prototype invented. The product ships none
-// of them; the design-specification page is allowed to PRINT some of them
-// as placeholders (see cockpitDemoExemptions).
+// of them.
+//
+// ★ As of 2026-11-29 the design-specification page does not print them
+// either: its four example devices were renamed to the `spec-example-*`
+// family (see cockpitSpecPlaceholderNames) and the artifact was rebuilt.
+// So this whole corpus hits ZERO in the artifact and in the product
+// binary — which is what makes the criterion's literal "0 hits" hold
+// without an exemption.
 //
 // Source: design-prototypes/aistudio-v1/src/data/meshSnapshots.ts and
 // design-prototypes/aistudio-v1/src/components/IsometricMeshCockpit.tsx.
@@ -1018,23 +1055,25 @@ var cockpitPrototypeControls = []string{
 	"香港3机智能聚合",
 }
 
-// cockpitDemoNetworkNames are the demo NETWORKS the panel names: the
-// network it claims to be connected to and the networks it promises for
+// cockpitDemoNetworkNames are the demo NETWORKS the panel used to name: the
+// network it claimed to be connected to and the networks it promised for
 // the future.
 //
-// Source: web/src/App.tsx:829-835 ("● 当前激活网络: prod-container-mesh
-// (acct_9f82c104 …)") and web/src/components/DesignSystemManual.tsx:487.
+// Source: the design prototype's web/src/App.tsx ("● 当前激活网络:
+// prod-container-mesh (acct_9f82c104 …)") and the specification page's
+// "一机多网" extension slot.
 //
-// ★ THE IMPORTANT ONE: `prod-container-mesh` and `acct_9f82c104` are
-// printed by the MULTI-MESH MODAL, which a user opens from the panel's
-// own toolbar ("多网切换", web/src/App.tsx:537). That is a LIVE path, not
-// the design-specification page — so the specification-page exemption
-// cannot cover it. The panel shows the operator a network name and an
-// account id that do not exist.
+// ★ THE IMPORTANT ONE, AND IT IS NOW HISTORY: `prod-container-mesh` and
+// `acct_9f82c104` used to be printed by the MULTI-MESH MODAL, which a user
+// opens from the panel's own toolbar ("多网切换", web/src/App.tsx:537). That
+// is a LIVE path, and it showed the operator a network name and an account
+// id that did not exist. The modal was cleaned on 2026-11-28 — it now names
+// the LIVE network ("本机自组网", web/src/App.tsx:829) — and the
+// specification page's examples were renamed to `spec-example-*` on
+// 2026-11-29.
 //
-// They are on the exemption list with their own scope (the specification
-// page and the multi-mesh modal), and the guards pin both the scope and
-// the count.
+// ⇒ Every one of these hits ZERO in the artifact and in the product
+// binary. They stay on this list as the corpus the blacklist enforces.
 var cockpitDemoNetworkNames = []string{
 	"prod-container-mesh",
 	"acct_9f82c104",
@@ -1054,35 +1093,42 @@ var cockpitDemoNetworkNames = []string{
 // a device name is: an operator reading them believes the network is
 // called "prod-container-mesh" and belongs to "acct_9f82c104".
 //
-// The exempt and residue identities are NOT on this list: they are
-// handled by their own guards, which pin their scope and their count.
+// ★ As of 2026-11-29 this list has NO exemptions: the prototype's device
+// names, its fake roster data and its controls all hit ZERO in the
+// artifact and in the binary, so the criterion's literal "0 hits" holds
+// with nothing carved out. The names that used to need an exemption were
+// renamed on the specification page (spec-example-*) and the artifact was
+// rebuilt; the guards for the specification page's own placeholder
+// names live in cockpitSpecPlaceholderNames, with their own scope and count.
 var cockpitDemoBlacklist = func() []string {
-	exempt := map[string]bool{}
-	for _, e := range cockpitDemoExemptions {
-		exempt[e.token] = true
-	}
 	out := make([]string, 0, len(cockpitPrototypeDemoNames)+len(cockpitPrototypeDemoData)+
 		len(cockpitPrototypeControls))
-	for _, name := range cockpitPrototypeDemoNames {
-		if exempt[name] {
-			continue
-		}
-		out = append(out, name)
-	}
+	out = append(out, cockpitPrototypeDemoNames...)
 	out = append(out, cockpitPrototypeDemoData...)
 	out = append(out, cockpitPrototypeControls...)
 	return out
 }()
 
-// cockpitDemoExemption is one identifier the product is allowed to print,
-// with the reason it is allowed and the regions it is allowed in.
+// cockpitSpecPlaceholder is one placeholder name the
+// design-specification page prints, with the region it may appear in and
+// how many times.
 //
 // ★ The region matters as much as the count. A name printed on the
 // design-specification page is a specification; the same name printed in
 // the multi-mesh modal — which the operator opens from the panel's own
 // toolbar — is a live claim about the network, and a specification-page
-// exemption cannot cover that.
-type cockpitDemoExemption struct {
+// allowance cannot cover that.
+//
+// ★ WHY THIS IS NOT THE OLD "EXEMPTION" LIST: an exemption was a carve-out
+// from the criterion ("0 hits, except these"). A placeholder name is
+// not a carve-out at all — it is product content that happens to be a
+// placeholder. The criterion's blacklist hits it ZERO times and
+// needs no exception. What this list holds is a DIFFERENT invariant: the
+// specification page's placeholder names must stay inside the
+// specification page, must not multiply, and must keep their disclaimer.
+// Without this list the panel would be free to print "spec-example-anchor"
+// in the roster view, where it would read as a real device.
+type cockpitSpecPlaceholder struct {
 	token string
 	why   string
 	// scope is the region the token may appear in, and how many times.
@@ -1101,50 +1147,44 @@ type cockpitDemoResidue struct {
 	count int
 }
 
-// cockpitDemoExemptions is THE exemption list. It is short on purpose: an
-// exemption nobody can see is how a fake roster comes back.
+// cockpitSpecPlaceholderNames is the specification page's placeholder
+// names. It is short on purpose: a placeholder nobody can see is
+// how a fake roster comes back.
 //
-// ★ EVERY demo identity the panel still carries is on one of the two
-// lists below — the exemption list or the residue list. The guard
-// TestCockpitDemoCriterionMissesOnlyKnownIdentities checks that: a demo
-// identity that nobody wrote down is a defect, and it goes red.
+// ★ These are NOT exemptions from the criterion. The criterion's blacklist
+// (cockpitDemoBlacklist) hits every one of these tokens ZERO times in the
+// artifact and in the product binary, so "0 hits" holds literally, with
+// nothing carved out.
 //
-// The four device names are the ones the design-specification page prints
-// in its "four-dimensional device state matrix" table. That page is a
-// specification, not a roster: it says so in the sentence right above the
-// table ("本页是设计规范。表格中的设备名…是示意占位，不是本网络里的真实设备"),
-// and it points the reader at the real roster.
+// ★ What this list holds instead is the invariant that KEEPS them honest
+// now that they are not exempt: the specification page's placeholder
+// names must (a) stay inside the specification region, (b) not appear more
+// often than the count below, and (c) keep the disclaimer sentence next to
+// them. The region is what makes the difference between "a specification
+// that names example devices" and "a panel that shows a device that does
+// not exist" — the operator reaches the roster view and the 3D scene from
+// the panel's own toolbar, so a placeholder that escaped into
+// those paths would be a fake roster entry.
 //
-// The demo NETWORK names are the ones the panel invents a network and an
-// account with. Two of them (`prod-container-mesh`, `acct_9f82c104`) are
-// printed by the multi-mesh modal, which the operator opens from the
-// panel's toolbar — a LIVE path, so a specification-page exemption does
-// not cover them; they carry the multi-mesh scope as well, and that
-// dialog must keep announcing itself as a preview.
+// Source: web/src/components/DesignSystemManual.tsx — the "四维正交状态矩阵"
+// table (four device placeholders, each printed twice: once in the
+// disclaimer sentence above the table, once in the table row) and the
+// "一机多网" extension slot (four network placeholders, each printed
+// once).
 //
-// ★ The alternative to every exemption — deleting the names — is not on
-// the table in this round: the pages' sources are web/src/App.tsx and
-// web/src/components/DesignSystemManual.tsx, and the product ships a BUILD
-// of them (internal/relay/cockpit-dist). Editing the artifact by hand
-// would leave the shipped panel and the repository's source saying
-// different things, which is worse than a documented exemption. So the
-// names stay, the exemptions are written down here with their scope, and
-// the guards below hold them to that scope.
-//
-// WHAT THE 网主 HAS TO RULE ON: either the frontend drops the names and
-// rebuilds the artifact (next round, the frontend's line), or the
-// criterion's wording gets an explicit exemption for them. Today they
-// are exempt BY THIS TABLE only — the criterion's literal "0 hits" is not
-// met.
-var cockpitDemoExemptions = []cockpitDemoExemption{
-	{"anchor-hk-01", "design-specification page, printed as a placeholder next to the disclaimer", map[string]int{cockpitScopeSpec: 2}},
-	{"gpu-trainer-02", "design-specification page, printed as a placeholder next to the disclaimer", map[string]int{cockpitScopeSpec: 2}},
-	{"ci-runner-ephemeral", "design-specification page, printed as a placeholder next to the disclaimer", map[string]int{cockpitScopeSpec: 2}},
-	{"home-nas-vault", "design-specification page, printed as a placeholder next to the disclaimer", map[string]int{cockpitScopeSpec: 2}},
-	{"prod-container-mesh", "the design-specification page's example of what the panel's connection line looks like; the multi-mesh modal used to print it as the LIVE network and was cleaned (2026-11-28)", map[string]int{cockpitScopeSpec: 1}},
-	{"acct_9f82c104", "the design-specification page's example account id; the multi-mesh modal used to print it as the LIVE account and was cleaned (2026-11-28)", map[string]int{cockpitScopeSpec: 1}},
-	{"corp-dev-mesh", "a network the panel promises for the future; printed by the design-specification page", map[string]int{cockpitScopeSpec: 1}},
-	{"home-lab-mesh", "a network the panel promises for the future; printed by the design-specification page", map[string]int{cockpitScopeSpec: 1}},
+// ★ The prototype's own names are gone from the page: they used to be
+// printed here under their prototype spellings and needed an exemption.
+// They were renamed to the `spec-example-*` family on 2026-11-29 and the
+// artifact was rebuilt, so the criterion's literal "0 hits" now holds.
+var cockpitSpecPlaceholderNames = []cockpitSpecPlaceholder{
+	{"spec-example-anchor", "the specification page's placeholder for the self-hosted discovery anchor; printed in the disclaimer sentence and in the state-matrix row", map[string]int{cockpitScopeSpec: 2}},
+	{"spec-example-container", "the specification page's placeholder for the online direct container; printed in the disclaimer sentence and in the state-matrix row", map[string]int{cockpitScopeSpec: 2}},
+	{"spec-example-sandbox", "the specification page's placeholder for the endpoint-less sandbox; printed in the state-matrix row and in the copywriting rule table", map[string]int{cockpitScopeSpec: 2}},
+	{"spec-example-archive", "the specification page's placeholder for the offline archive device; printed in the state-matrix row and in the copywriting rule table", map[string]int{cockpitScopeSpec: 2}},
+	{"spec-example-network", "the specification page's example of the network the connection line names; the multi-mesh modal used to print it as the LIVE network and was cleaned (2026-11-28)", map[string]int{cockpitScopeSpec: 1}},
+	{"spec-example-account", "the specification page's example account id; the multi-mesh modal used to print it as the LIVE account and was cleaned (2026-11-28)", map[string]int{cockpitScopeSpec: 1}},
+	{"spec-example-mesh-a", "a network the panel promises for the future; printed by the specification page", map[string]int{cockpitScopeSpec: 1}},
+	{"spec-example-mesh-b", "a network the panel promises for the future; printed by the specification page", map[string]int{cockpitScopeSpec: 1}},
 }
 
 // cockpitDemoResidues are the demo identities that are still in the
@@ -1159,8 +1199,8 @@ var cockpitDemoExemptions = []cockpitDemoExemption{
 // ABSENCE — if the id ever comes back, that test goes red.
 //
 // An empty table is the goal state: nothing in the shipped artifact needs
-// an excuse. New demo identities must go into cockpitDemoExemptions (with
-// a region and an exact count) or be deleted from the frontend.
+// an excuse. New demo identities must go into cockpitSpecPlaceholderNames
+// (with a region and an exact count) or be deleted from the frontend.
 var cockpitDemoResidues = []cockpitDemoResidue{}
 
 // The regions of the artifact. Each is delimited by two markers that
@@ -1169,8 +1209,8 @@ var cockpitDemoResidues = []cockpitDemoResidue{}
 var cockpitScopeMarkers = map[string]struct {
 	start, end string
 	// disclaimer is the pair of sentences the region must carry while
-	// anything is exempt inside it. Both halves must be there: one
-	// without the other reads as a plain name.
+	// anything is a placeholder inside it. Both halves must be there:
+	// one without the other reads as a plain name.
 	disclaimer [2]string
 }{
 	cockpitScopeSpec: {
@@ -1197,37 +1237,47 @@ const (
 
 // cockpitAllDemoIdentities is every demo identity the criterion knows
 // about: the prototype's device names, its fake roster data, its
-// controls, and the demo networks the panel invents.
+// controls, the demo networks the panel used to invent, and the
+// specification page's placeholder names.
+//
+// ★ The placeholder names are in this list for the completeness
+// guard (TestCockpitDemoCriterionMissesOnlyKnownIdentities): every identity
+// the artifact carries must be written down somewhere. The prototype's own
+// names are in it too — and they hit ZERO, which is the criterion's literal
+// "0 hits" holding with no carve-out.
 func cockpitAllDemoIdentities() []string {
 	out := make([]string, 0, len(cockpitPrototypeDemoNames)+len(cockpitPrototypeDemoData)+
-		len(cockpitPrototypeControls)+len(cockpitDemoNetworkNames))
+		len(cockpitPrototypeControls)+len(cockpitDemoNetworkNames)+len(cockpitSpecPlaceholderNames))
 	out = append(out, cockpitPrototypeDemoNames...)
 	out = append(out, cockpitPrototypeDemoData...)
 	out = append(out, cockpitPrototypeControls...)
 	out = append(out, cockpitDemoNetworkNames...)
+	for _, e := range cockpitSpecPlaceholderNames {
+		out = append(out, e.token)
+	}
 	return out
 }
 
-// cockpitCheckExemptScope checks one exemption against one file: the token
-// may appear only inside the regions the exemption names, and no more
-// often there than the exemption allows.
-func cockpitCheckExemptScope(t *testing.T, f cockpitArtifactFile, e cockpitDemoExemption) {
+// cockpitCheckPlaceholderScope checks one placeholder against one
+// file: the token may appear only inside the regions its entry names, and
+// no more often there than the entry allows.
+func cockpitCheckPlaceholderScope(t *testing.T, f cockpitArtifactFile, e cockpitSpecPlaceholder) {
 	t.Helper()
 
-	// Every region the exemption names must be there, exactly once.
+	// Every region the entry names must be there, exactly once.
 	bounds := map[string][2]int{}
 	for scope := range e.scope {
 		start, end, ok := cockpitScopeBounds(f.data, scope)
 		if !ok {
-			t.Errorf("%s carries the exempt name %q but the %q region's markers are not both there exactly once; "+
-				"the exemption's scope cannot be checked", f.name, e.token, scope)
+			t.Errorf("%s carries the placeholder name %q but the %q region's markers are not both there exactly once; "+
+				"the placeholder's scope cannot be checked", f.name, e.token, scope)
 			return
 		}
 		bounds[scope] = [2]int{start, end}
 	}
 
 	// And the token must be inside one of them, no more often than the
-	// exemption allows.
+	// entry allows.
 	inside := map[string]int{}
 	for _, at := range bytesIndices(f.data, e.token) {
 		in := ""
@@ -1237,7 +1287,7 @@ func cockpitCheckExemptScope(t *testing.T, f cockpitArtifactFile, e cockpitDemoE
 			}
 		}
 		if in == "" {
-			t.Errorf("%s carries the exempt name %q at offset %d, which is OUTSIDE every region it is exempt in "+
+			t.Errorf("%s carries the placeholder name %q at offset %d, which is OUTSIDE every region it is allowed in "+
 				"(%s): a placeholder name outside its region is a fake roster entry",
 				f.name, e.token, at, strings.Join(cockpitScopeNames(e.scope), ", "))
 			continue
@@ -1246,11 +1296,41 @@ func cockpitCheckExemptScope(t *testing.T, f cockpitArtifactFile, e cockpitDemoE
 	}
 	for scope, want := range e.scope {
 		if inside[scope] != want {
-			t.Errorf("%s prints the exempt name %q %d time(s) inside the %q region, want %d: "+
-				"the exemption has grown beyond what it covers",
+			t.Errorf("%s prints the placeholder name %q %d time(s) inside the %q region, want %d: "+
+				"the placeholder list has grown beyond what it covers",
 				f.name, e.token, inside[scope], scope, want)
 		}
 	}
+}
+
+// reCockpitSpecPlaceholder matches one placeholder name of the
+// specification page's family: `spec-example-<something>`.
+//
+// ★ The family is matched by its PREFIX, not by an enumeration, and that is
+// the point: a new placeholder name added to the page but not to
+// cockpitSpecPlaceholderNames is caught by this matcher. (The enumeration in
+// the list is what pins each name's region and count.)
+//
+// The tail is matched GREEDILY, so a mangled name is reported whole
+// ("spec-example-anchorspec-example-anchor") rather than as a prefix of
+// itself.
+var reCockpitSpecPlaceholder = regexp.MustCompile(`\bspec-example-[a-z0-9]+(?:-[a-z0-9]+)*\b`)
+
+// cockpitSpecPlaceholderTokensIn returns the placeholder names
+// the artifact prints, deduplicated and sorted.
+func cockpitSpecPlaceholderTokensIn(data []byte) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range reCockpitSpecPlaceholder.FindAll(data, -1) {
+		tok := string(m)
+		if seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		out = append(out, tok)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // cockpitScopeNames lists the regions of an exemption's scope, for the

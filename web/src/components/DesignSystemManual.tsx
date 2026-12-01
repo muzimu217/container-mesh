@@ -246,8 +246,8 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                 placeholders chosen to cover each combination; none of them
                 comes from /api/mesh. */}
             <p className="text-[11px] text-slate-500">
-              说明：本页是设计规范。表格中的设备名（<code>anchor-hk-01</code>、
-              <code>gpu-trainer-02</code> …）是<b>示意占位</b>，不是本网络里的真实设备；
+              说明：本页是设计规范。表格中的设备名（<code>spec-example-anchor</code>、
+              <code>spec-example-container</code> …）是<b>示意占位</b>，不是本网络里的真实设备；
               真实名册请看「标准面板」或「3D 驾驶舱模式」。
             </p>
             <div className="overflow-x-auto">
@@ -265,7 +265,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-slate-700">
                   <tr>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">自托管发现锚点 (`anchor-hk-01`)</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">自托管发现锚点 (`spec-example-anchor`)</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">In Roster（示意）</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">Online</td>
                     <td className="py-2.5 px-3 font-mono">2 个公网端点</td>
@@ -274,7 +274,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                     <td className="py-2.5 px-3">用户自托管信任中心，负责名册同步与受限环境中继兜底。</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">在线直连容器 (`gpu-trainer-02`)</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">在线直连容器 (`spec-example-container`)</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">In Roster（示意）</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">Online</td>
                     <td className="py-2.5 px-3 font-mono">已公告可拨地址</td>
@@ -283,7 +283,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                     <td className="py-2.5 px-3">数据面直接通过用户态 UDP 加密互通，不经过锚点中转。</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">无端点受限沙箱 (`ci-runner-ephemeral`)</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">无端点受限沙箱 (`spec-example-sandbox`)</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">In Roster（示意）</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">Online</td>
                     <td className="py-2.5 px-3 font-mono text-amber-700">无 (`endpoints: []`)</td>
@@ -301,7 +301,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                     <td className="py-2.5 px-3">无公网入站条件，当前经由自托管锚点安全中继通信。</td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">离线归档设备 (`home-nas-vault`)</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">离线归档设备 (`spec-example-archive`)</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">In Roster (仍在册)</td>
                     <td className="py-2.5 px-3 font-mono text-slate-500">Offline (不可达)</td>
                     <td className="py-2.5 px-3 font-mono text-slate-400">保留历史端点</td>
@@ -403,12 +403,12 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               {[
                 {
-                  wrong: '“设备 home-nas-vault 已离线并从网络移除 / 节点崩溃告警”',
+                  wrong: '“设备 spec-example-archive 已离线并从网络移除 / 节点崩溃告警”',
                   right: '“○ 当前离线（仍在网络名册中，版本号以实时面板为准 · 最后在线 时间示意）”',
                   why: '离线不等于被删除，也不等于安全事故。',
                 },
                 {
-                  wrong: '“ci-runner-ephemeral 已批准入网，其他设备现在可以直接拨通”',
+                  wrong: '“spec-example-sandbox 已批准入网，其他设备现在可以直接拨通”',
                   right: '“◆ 已属于网络名册 · 当前无公告端点（可能未开启 --listen 或尚未完成首次公告）”',
                   why: '已批准入网不等于已经提供了可被其他节点拨号的地址。',
                 },
@@ -484,7 +484,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
               <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
                 <div className="font-semibold text-slate-900">1. 一机多网与多租网切换槽（顶栏左侧）</div>
                 <p className="text-slate-600 mt-0.5">
-                  当前显示单一网络 `prod-container-mesh [acct_9f82c104]`。后续支持一台设备同时挂载多个隔离网络（如 `corp-dev-mesh` + `home-lab-mesh`）时，可直接展开顶栏下拉抽屉切换对应名册与 3D 机房拓扑，无需重构主界面。
+                  当前显示单一网络 `spec-example-network [spec-example-account]`。后续支持一台设备同时挂载多个隔离网络（如 `spec-example-mesh-a` + `spec-example-mesh-b`）时，可直接展开顶栏下拉抽屉切换对应名册与 3D 机房拓扑，无需重构主界面。
                 </p>
               </div>
               <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
