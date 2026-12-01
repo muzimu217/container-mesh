@@ -325,6 +325,8 @@ func cmdApply(args []string, stdout io.Writer) error {
 	if err := writeFileAtomic(path, []byte(merged)); err != nil {
 		return err
 	}
+	// ★ THE CACHE MUST NOT SERVE THE LEDGER AS IT WAS BEFORE THE WRITE.
+	forgetCachedLines(path)
 	fmt.Fprintf(stdout, "wrote %s: %d row(s) merged, %d cells, 0 problems\n", name, len(rows), len(cells))
 	return nil
 }

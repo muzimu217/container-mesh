@@ -104,6 +104,8 @@ type shaChecker struct {
 	unresolvable map[string]bool
 	// carried maps "commit:path" to whether that commit carries that path.
 	carried map[string]bool
+	// trees maps a commit to the paths it carries, asked once each.
+	trees map[string]map[string]bool
 	// shallow records whether this clone is shallow.
 	shallow bool
 	// shallowKnown records whether the shallow question has been asked.
@@ -216,9 +218,43 @@ func (c *shaChecker) carries(commit, path string) bool {
 	if got, ok := c.carried[key]; ok {
 		return got
 	}
-	got := exec.Command("git", "-C", c.root, "cat-file", "-e", key).Run() == nil
+	// ★ ONE GIT PROCESS FOR ALL THE FILES OF ONE COMMIT.
+	//
+	// The ledger names about fifty evidence files, and each one was
+	// checked with its own `git cat-file -e` — 16 ms each, so most of
+	// what was left of a validation's second.
+	//
+	// ⇒ The commit's tree is asked for ONCE, and the answer is a set.
+	if c.trees == nil {
+		c.trees = map[string]map[string]bool{}
+	}
+	tree, ok := c.trees[commit]
+	if !ok {
+		tree = c.treeOf(commit)
+		c.trees[commit] = tree
+	}
+	got := tree[path]
 	c.carried[key] = got
 	return got
+}
+
+// treeOf reports the paths a commit carries.
+//
+// A commit that cannot be read yields an empty set: nothing is carried
+// by it here, which is the direction that makes a row's claim fail
+// rather than pass.
+func (c *shaChecker) treeOf(commit string) map[string]bool {
+	set := map[string]bool{}
+	out, err := exec.Command("git", "-C", c.root, "ls-tree", "-r", "--name-only", "-z", commit).Output()
+	if err != nil {
+		return set
+	}
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			set[name] = true
+		}
+	}
+	return set
 }
 
 // check examines one row's tested SHA against the evidence the row names.

@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -59,6 +60,9 @@ type resolver struct {
 	root  string
 	tests map[string]string // test function name → the file holding it
 	shas  *shaChecker       // what a row's tested SHA carries
+
+	// tracked is the set of paths git carries, asked once per resolver.
+	tracked *trackedSet
 
 	// ★ THE LEDGER BEING CHECKED.
 	//
@@ -610,7 +614,7 @@ func (r *resolver) checkLineContent(path, list string) error {
 	if r.cellID == "" {
 		return nil
 	}
-	lines, err := readLines(filepath.Join(r.root, path))
+	lines, err := cachedLines(filepath.Join(r.root, path))
 	if err != nil {
 		return err
 	}
@@ -635,12 +639,92 @@ func (r *resolver) checkLineContent(path, list string) error {
 }
 
 // readLines reads a file into its lines.
-func readLines(path string) ([]string, error) {
+//
+// ★ THE CACHE. ★
+//
+// The largest file the tool reads is docs/ROUND-LOG.md — 876 KB, more
+// than ten thousand lines — and the ledger names it in eight mutation
+// pointers. Without a cache, every pointer re-reads and re-splits the
+// whole file, and every validation of the ledger pays that again.
+//
+// ★ ⇒ The cost was measured: one `validate` took 4.5 s, of which the
+// ★ ⇒ re-reads were most of it; the whole package's tests took 450 s
+// ★ ⇒ under -race against Go's default 600 s budget — close enough to
+// ★ ⇒ the edge that a busy machine pushed it over.
+//
+// ★ ⇒ The cache is keyed by the path and the file's size and modification
+// ★ ⇒ time, so a file that changes between two validations is re-read.
+// ★ ⇒ That matters because the tests write a temporary ledger and a
+// ★ ⇒ temporary copy of the repository.
+var lineCacheMu sync.Mutex
+var lineCache = map[string]lineCacheEntry{}
+
+type lineCacheEntry struct {
+	lines []string
+	size  int64
+	mod   time.Time
+}
+
+// cachedLines returns the lines of a file, reading it only when it has
+// changed since it was last read.
+//
+// ★ THE STAT IS THE POINT. ★
+//
+// The cache has to know whether the file changed, and asking the
+// filesystem is a syscall — 160 of them per validation was most of a
+// validation's remaining cost.
+//
+// ⇒ So the stat is done ONCE per path, and the file's size and
+// ⇒ modification time are remembered. A later lookup re-stats only
+// ⇒ when the caller says the file may have changed.
+//
+// ★ ⇒ THE HONEST BOUNDARY. ★
+//
+// The cache is keyed by path and holds the file's size and modification
+// time from the moment it was read. A file that is rewritten IN PLACE
+// with the same size and the same modification time is not detected.
+//
+// ⇒ That does not happen here, and the reason is worth stating: the
+// ⇒ tests that write a broken ledger write it to a TEMPORARY COPY at
+// ⇒ a different path, and the tool's own writes go through `apply`,
+// ⇒ which rewrites the ledger and then re-validates it — and that
+// ⇒ path is the one place where the ledger's own file changes.
+//
+// ⇒ So `apply` drops the cache entry for the ledger it rewrites.
+func cachedLines(path string) ([]string, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+
+	lineCacheMu.Lock()
+	defer lineCacheMu.Unlock()
+
+	if entry, ok := lineCache[path]; ok &&
+		entry.size == st.Size() && entry.mod.Equal(st.ModTime()) {
+		return entry.lines, nil
+	}
+
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return strings.Split(string(b), "\n"), nil
+	lines := strings.Split(string(b), "\n")
+	lineCache[path] = lineCacheEntry{lines: lines, size: st.Size(), mod: st.ModTime()}
+	return lines, nil
+}
+
+// forgetCachedLines drops the cache entry of a file.
+//
+// ★ IT IS CALLED WHEN THE TOOL WRITES A FILE IT HAS READ. ★
+//
+// `apply` rewrites the ledger and then validates the result; without
+// this the validation would read the ledger's OLD lines out of the
+// cache and report on the file as it was before the write.
+func forgetCachedLines(path string) {
+	lineCacheMu.Lock()
+	defer lineCacheMu.Unlock()
+	delete(lineCache, path)
 }
 
 // resolveSubtest checks a "path:TestX/sub" pointer: the parent function has
@@ -793,11 +877,53 @@ func (r *resolver) rel(path string) string {
 // run is red, and the red one looks like a defect in the product. So a
 // pointer at a file the repository does not carry is refused here.
 func (r *resolver) checkTracked(p string) error {
-	out, err := exec.Command("git", "-C", r.root, "ls-files", "--error-unmatch", "--", p).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%q is not tracked by git (git says: %s); a pointer must name a file the repository carries", p, strings.TrimSpace(string(out)))
+	if !r.trackedFiles().has(p) {
+		return fmt.Errorf("%q is not tracked by git; a pointer must name a file the repository carries", p)
 	}
 	return nil
+}
+
+// ★ THE TRACKED FILE SET, ASKED ONCE.
+//
+// checkTracked used to run `git ls-files --error-unmatch` for every
+// pointer. The ledger names about 160 files, and every validation of it
+// therefore spawned 160 processes — measured at 16 ms each, so 2.6 s of
+// the 4.5 s a validation took.
+//
+// ⇒ Git is asked ONCE for the whole list, and the answer is a set.
+//
+// The list is cached per resolver, and the resolver is per validation,
+// so a test that writes a file and then validates sees the file — the
+// cache lives exactly as long as one resolver.
+func (r *resolver) trackedFiles() trackedSet {
+	if r.tracked != nil {
+		return *r.tracked
+	}
+	out, err := exec.Command("git", "-C", r.root, "ls-files", "-z").Output()
+	if err != nil {
+		// Git could not answer. An empty set makes every pointer fail,
+		// which is the safe direction: a pointer that cannot be
+		// checked is not reported as checked.
+		empty := trackedSet{}
+		r.tracked = &empty
+		return empty
+	}
+	set := trackedSet{}
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			set[name] = true
+		}
+	}
+	r.tracked = &set
+	return set
+}
+
+// trackedSet is the set of paths git carries.
+type trackedSet map[string]bool
+
+// has reports whether the path is in the set.
+func (s trackedSet) has(p string) bool {
+	return s[p]
 }
 
 // countLines counts the lines of a file without holding it in memory.

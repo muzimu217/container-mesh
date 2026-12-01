@@ -87,6 +87,161 @@ func TestTheShapeIsCaseInsensitiveAboutItsOwnKeywords(t *testing.T) {
 	}
 }
 
+// TestThePreCheckNeverHidesAMatchTheRegexWouldFind pins the third
+// defect.
+//
+// ★ THE PRE-CHECK IS A SPEED DEVICE, NOT A RULE. ★
+//
+// The index scans every line of every prose file in the repository,
+// and the shape regexes cost 25 µs a line — measured, because Go's
+// regexp has to try every case-insensitive spelling of every
+// alternative at every position. So each shape is preceded by a
+// substring test that is 55× cheaper.
+//
+// ★ ⇒ The rule that decides is still the regex. The pre-check may only
+// ★ ⇒ skip lines the regex would reject.
+//
+// ★ ⇒ ⇒ SO THE TWO MUST NOT DISAGREE. ★ ⇒
+//
+// A new alternative in the regex with no matching substring in the
+// pre-check's list would make the tool blind to that shape — and a
+// blind rule looks exactly like a rule that found nothing, which is
+// the failure this file exists to prevent.
+//
+// ★ THE PROPERTY, NOT A LIST OF EXAMPLES. ★
+//
+// A guard that checks a hand-written list of examples only proves that
+// those examples agree. So this guard checks the PROPERTY: for every
+// alternative of the shape, the pre-check's list must hold a substring
+// that the alternative contains.
+//
+// ★ ⇒ The alternatives are read out of the regex's own pattern, so a
+// ★ ⇒ new alternative in the regex is covered the moment it is written
+// ★ ⇒ — and the guard goes red if it has no substring in the list.
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// Add "zzqx" to mutationShapeX and leave the pre-check's list alone.
+// The shape then recognises "zzqx" and the pre-check does not, so a
+// line saying it would be skipped — and this guard goes red.
+func TestThePreCheckNeverHidesAMatchTheRegexWouldFind(t *testing.T) {
+	// ★ EVERY ALTERNATIVE OF THE X SHAPE MUST HAVE A SUBSTRING IN THE
+	// ★ PRE-CHECK'S LIST.
+	for _, alt := range shapeAlternatives(mutationShapeX.String()) {
+		if alt == "" {
+			continue
+		}
+		lower := strings.ToLower(alt)
+		covered := false
+		for _, c := range mutationShapeXCandidates {
+			if strings.Contains(lower, c) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			t.Errorf("the shape accepts %q but the pre-check has no substring for it: "+
+				"a line saying %q would be skipped and the tool would be blind to it.\n"+
+				"Add a substring of %q to mutationShapeXCandidates.", alt, alt, alt)
+		}
+	}
+
+	// ★ AND EVERY ALTERNATIVE OF THE Y SHAPE.
+	for _, alt := range shapeAlternatives(mutationShapeY.String()) {
+		if alt == "" {
+			continue
+		}
+		lower := strings.ToLower(alt)
+		covered := false
+		for _, c := range mutationShapeYCandidates {
+			if strings.Contains(lower, c) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			t.Errorf("the shape accepts %q but the pre-check has no substring for it: "+
+				"a line saying %q would be skipped and the tool would be blind to it.\n"+
+				"Add a substring of %q to mutationShapeYCandidates.", alt, alt, alt)
+		}
+	}
+}
+
+// shapeAlternatives splits a shape's pattern into its alternatives.
+//
+// ★ WHAT A SHAPE'S PATTERN LOOKS LIKE. ★
+//
+// The shape is written as a chain of `+`-concatenated groups, and each
+// group holds `|`-separated alternatives. A group may itself be a
+// parenthesised sub-pattern — `(?i:...)` — and its contents are the
+// alternatives.
+//
+// ⇒ The splitting is deliberately simple: it reads the pattern's text,
+// ⇒ not its compiled structure, because the point is to notice a NEW
+// ⇒ alternative as soon as somebody types one.
+func shapeAlternatives(pattern string) []string {
+	// The inline group markers are not alternatives.
+	pattern = strings.ReplaceAll(pattern, "(?i:", "(")
+	pattern = strings.ReplaceAll(pattern, "(?i)", "(")
+
+	var out []string
+	for _, group := range strings.Split(pattern, "+") {
+		group = strings.TrimSpace(group)
+		if group == "" {
+			continue
+		}
+		group = strings.TrimPrefix(group, "(")
+		group = strings.TrimSuffix(group, ")")
+		for _, alt := range strings.Split(group, "|") {
+			alt = strings.TrimSpace(alt)
+			if alt == "" {
+				continue
+			}
+			out = append(out, alt)
+		}
+	}
+	return out
+}
+
+// TestThePreCheckIsNotTheRule: the regex decides, and the pre-check
+// only skips what it would reject.
+//
+// ★ THE POINT. ★
+//
+// The pre-check is a performance device. If it ever became the rule —
+// if a line the regex accepts were skipped — the tool would be blind
+// to that shape, and a blind tool looks exactly like a tool that found
+// nothing.
+//
+// ★ ⇒ So a line the pre-check rejects must also be rejected by the
+// ★ ⇒ regex, and a line the pre-check accepts must be judged by the
+// ★ ⇒ regex alone.
+//
+// ★ ⇒ The examples below are the ones the two lists were written for,
+// ★ ⇒ and each is checked against the REGEX, not against the list.
+func TestThePreCheckIsNotTheRule(t *testing.T) {
+	// A line with nothing in it: the pre-check rejects it, and so must
+	// the regex.
+	plain := "the quick brown fox jumps over the lazy dog 12345"
+	if mayHoldShapeX(strings.ToLower(plain)) {
+		t.Errorf("the pre-check accepts a line with no shape word: %q", plain)
+	}
+	if mutationShapeX.MatchString(plain) {
+		t.Errorf("the shape accepts a line with no shape word: %q", plain)
+	}
+
+	// A line the pre-check lets through is judged by the regex: it may
+	// still be rejected.
+	mixed := "the mutation of the order was recorded in the ledger"
+	if !mayHoldShapeX(strings.ToLower(mixed)) {
+		t.Errorf("the pre-check rejects a line that holds a shape word: %q", mixed)
+	}
+	// "mutation" alone IS a shape word, so this one is accepted.
+	if !mutationShapeX.MatchString(mixed) {
+		t.Errorf("the shape rejects a line that holds \"mutation\": %q", mixed)
+	}
+}
+
 // TestAGuardsOwnDocCommentIsARecord pins the second defect.
 //
 // ★ THE POINT. The repository's other kind of mutation record is the
@@ -201,7 +356,7 @@ func ` + guardName + `(t *testing.T) {
 	}
 
 	// ★ AND THE CHECK MUST ACCEPT A POINTER AT IT.
-	lines, err := readLines(path)
+	lines, err := cachedLines(path)
 	if err != nil {
 		t.Fatal(err)
 	}
