@@ -26,7 +26,16 @@ import (
 // The distinction matters for the operator: "unreachable" sends you off
 // to debug routing, while "revoked" says the account owner removed you.
 //
-// ★ THE MESSAGE WAS DEAD CODE.
+// ★ THE MESSAGE WAS DEAD CODE. ★ ★ AND IT IS NOT DEAD ANY MORE. ★ ★
+//
+// ★ ⇒ ★ THIS IS THE RECORD OF A DEFECT THAT WAS FIXED, ★ ★ NOT OF A
+// ★ ⇒ DEFECT THAT IS STILL THERE. ★ ★
+// ★ ⇒ The fix landed in commit b80a3f5 ("fix(mesh,cli): three defects
+// ★ ⇒ the M4 acceptance line and the root-cause hunt found"), and this
+// ★ ⇒ file shipped in that same commit — so the header described the
+// ★ ⇒ bug the commit fixes.
+//
+// ★ ⇒ The bug:
 //
 //	internal/cli/meshcmd.go
 //	  waitCtx, cancel := context.WithTimeout(ctx, snapshotTimeout)
@@ -38,20 +47,41 @@ import (
 //	          }
 //	          return nil, fmt.Errorf("no member view within %s (discovery node unreachable, ...)")
 //
-// The `Announce` call is given `waitCtx` — the context whose deadline
-// JUST fired. So the request never leaves the process: the HTTP client
-// fails with "context deadline exceeded", never with the 401 that
-// `IsNotAMember` looks for. The condition is therefore always false and
-// the revocation message is NEVER printed.
+// The `Announce` call was given `waitCtx` — the context whose deadline
+// JUST fired. So the request never left the process: the HTTP client
+// failed with "context deadline exceeded", never with the 401 that
+// `IsNotAMember` looks for. The condition was therefore always false
+// and the revocation message was NEVER printed.
 //
-// The user sees "no member view within 15s (discovery node unreachable,
+// The user saw "no member view within 15s (discovery node unreachable,
 // or not approved yet?)" for a device that was revoked hours ago.
 //
-// ★ The resident path (a long-running `join`) DOES report it — the
-// watch loop there is not on an expired context. That is why the
-// acceptance cell C3 looked covered: the coverage was of the OTHER
-// path. (See `TestARevokedDeviceIsToldItWasRemoved` in
-// m4acceptance_runtime_test.go, which covers the resident path.)
+// ★ ⇒ THE FIX (b80a3f5): the announce gets its OWN, FRESH budget.
+//
+//	announceCtx, announceCancel := context.WithTimeout(ctx, 5*time.Second)
+//	perr := cl.Announce(announceCtx)
+//	announceCancel()
+//	if perr != nil && discovery.IsNotAMember(perr) { ... }
+//
+// The request now leaves the process, the anchor answers 401, and
+// `IsNotAMember` — which reads the HTTP STATUS CODE
+// (internal/discovery/client.go:662-671), not the message — recognises
+// it. The branch is LIVE.
+//
+// ★ ⇒ THE MUTATION THAT MAKES THIS RED.
+//
+// Put the old behaviour back: change `announceCtx` to `waitCtx` in
+// internal/cli/meshcmd.go. The request never leaves the process, the
+// revocation branch becomes unreachable, and the one-shot command goes
+// back to saying "no member view within 15s (discovery node
+// unreachable, or not approved yet?)" — so this guard fails on its
+// first assertion, the one that refuses the word "unreachable".
+//
+// ★ ⇒ The resident path (a long-running `join`) reports it too — the
+// ★ ⇒ watch loop there is not on an expired context. That is why the
+// ★ ⇒ acceptance cell C3 looked covered: the coverage was of the OTHER
+// ★ ⇒ path. (See `TestARevokedDeviceIsToldItWasRemoved` in
+// ★ ⇒ m4acceptance_runtime_test.go, which covers the resident path.)
 //
 // This test drives the ONE-SHOT path, because that is the one that was
 // dead.

@@ -440,8 +440,30 @@ func TestRunCatStreamsPastHelloLimit(t *testing.T) {
 	}
 }
 
+// TestRevokedMemberCannotConnect pins the FIRST of the three paths that
+// acceptance cell C3 names: after revocation, a NEW HANDSHAKE fails.
+//
 // the device is out of the member list, its certificate no longer pins and
 // the TLS handshake fails.
+//
+// ★ ⇒ THE MUTATION THAT MAKES THIS RED. ★ ⇒
+//
+// ★ ⇒ Drop the membership pin in the listener's TLS verification
+// ★ ⇒ (internal/mesh/direct.go, the `VerifyConnection` callback that
+// ★ ⇒ resolves the peer's key through `cfg.Members.KeyFor(id)`), so the
+// ★ ⇒ listener accepts any certificate it is offered. The revoked
+// ★ ⇒ device's dial then SUCCEEDS — the handshake completes and the
+// ★ ⇒ "revoked member must fail to connect" assertion goes red.
+//
+// ★ ⇒ ⇒ WHY THE TEST NEEDS NO ERROR TEXT. ★ ⇒
+//
+// ★ ⇒ The acceptance criterion for this path says the handshake must
+// ★ ⇒ fail, and says NOTHING about what the error says. That is
+// ★ ⇒ deliberate: the wording is pinned by the other two paths (the
+// ★ ⇒ resident join's "membership lost", and the one-shot command's
+// ★ ⇒ "removed from this network"), and a third wording requirement
+// ★ ⇒ here would make the cell demand a sentence no product path
+// ★ ⇒ prints — which is how C3 sat at ◐ for a month.
 func TestRevokedMemberCannotConnect(t *testing.T) {
 	f := newDirectFixture(t)
 	l, err := NewListener(context.Background(), ListenerConfig{

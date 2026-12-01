@@ -713,13 +713,12 @@ func TestMsgAndRunGoThroughTheRelay(t *testing.T) {
 // A member of a real anchor; the owner then takes it out of the roster.
 // The member's own process must say so.
 //
-// ★ A SECOND, LOUDER FINDING — THE ONE-SHOT PATH IS DEAD.
+// ★ A SECOND FINDING — THE ONE-SHOT PATH WAS DEAD, AND WAS FIXED.
 //
 // While building this test the one-shot wording was checked too
 // ("this device has been removed from this network (revoked by the
 // account owner, or the approval never happened)", internal/cli/meshcmd.go).
-// That path is UNREACHABLE today, and it is not this test's job to fix
-// production code — so the finding is recorded here instead:
+// At the time, that path was UNREACHABLE:
 //
 //	openMeshSession waits for the snapshot with a 15-second budget. When
 //	the budget runs out it calls cl.Announce(waitCtx) — with waitCtx
@@ -733,9 +732,32 @@ func TestMsgAndRunGoThroughTheRelay(t *testing.T) {
 //	device (probed directly), and the live-context announce DOES carry
 //	the 401 — but the expired one cannot.
 //
-//	So the C3 wording is only reachable through the RESIDENT JOIN, which
-//	is what this test pins. The one-shot path is a REAL GAP and is
-//	reported to the coordinator; it is not silently ignored.
+// ★ ⇒ THE FIX LANDED IN b80a3f5, ★ ⇒ AND THIS COMMENT WAS WRITTEN
+// ★ ⇒ TWO MINUTES LATER. ★ ⇒
+// ★ ⇒ b80a3f5 (2026-11-25 03:53:56) gave the announce its own fresh
+// ★ ⇒ budget; this comment was added in bb1e225 (2026-11-25 03:56:03).
+// ★ ⇒ So the "REAL GAP" it reports was already closed when the comment
+// ★ ⇒ was written, and it stayed here for a month.
+//
+// ★ ⇒ The one-shot path is now LIVE, and it has its own guard:
+// ★ ⇒ TestTheOneShotCommandSaysTheDeviceWasRevoked in
+// ★ ⇒ internal/cli/revocation_one_shot_test.go.
+//
+// ★ ⇒ THE MUTATION THAT MAKES THIS RED.
+//
+// Drop the
+// `fmt.Fprintf(os.Stderr, "membership lost: this device is no longer in the member list\n")`
+// line in internal/cli/discovery.go. The join keeps running, the member
+// silently stops being a member, and every other guard stays green —
+// the operator's only signal was that line.
+//
+// ★ ⇒ ★ ⇒ THE C3 CELL NOW HAS THREE PATHS, ★ ⇒ ★ ⇒ AND EACH ONE IS
+// ★ ⇒ ★ ⇒ PINNED BY ITS OWN GUARD. ★ ⇒ ★ ⇒
+// ★ ⇒ ★ ⇒ ① the new handshake FAILS (internal/mesh/direct_test.go:
+// ★ ⇒ ★ ⇒ TestRevokedMemberCannotConnect) · ★ ⇒ ② the resident join
+// ★ ⇒ ★ ⇒ says "membership lost" and names the member list (this
+// ★ ⇒ ★ ⇒ test) · ★ ⇒ ★ ⇒ ③ the one-shot command says "removed from
+// ★ ⇒ ★ ⇒ this network" and NOT "unreachable" (the guard named above).
 func TestARevokedDeviceIsToldItWasRemoved(t *testing.T) {
 	f := newM4CLIRelayFixture(t)
 
