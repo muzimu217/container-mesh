@@ -4110,9 +4110,22 @@ func (h *RelayHandler) serveRequester(trunk *RelayTrunk, conn *quic.Conn, sess S
 
 // RelayListener accepts relay-protocol connections.
 type RelayListener struct {
-	lns  []*quic.Listener
-	cfg  RelayListenerConfig
-	stop chan struct{}
+	lns []*quic.Listener
+	// conns are the UDP sockets this listener opened.
+	//
+	// ★ THE LISTENER OWNS THEM, AND quic-go DOES NOT. Same shape as the
+	// direct Listener's conns field (direct.go): quic.Listen wraps a
+	// CALLER-SUPPLIED net.PacketConn, and quic-go closes the underlying
+	// connection only when it created it (quic-go v0.55.0
+	// server.go:227-230 and transport.go:470-477). So without this field
+	// the socket the product opened was unreachable from Close(), and the
+	// relay's UDP port stayed bound for the life of the process.
+	conns []*net.UDPConn
+	cfg   RelayListenerConfig
+	stop  chan struct{}
+	// closeOnce guards the whole teardown, so the sockets are closed
+	// exactly once no matter how many times Close is called.
+	closeOnce sync.Once
 	// bufferWarnings records what the kernel actually granted the
 	// relay's sockets.
 	//
@@ -4214,6 +4227,9 @@ func NewRelayListener(ctx context.Context, cfg RelayListenerConfig) (*RelayListe
 			return nil, fmt.Errorf("mesh: relay listener: quic listen on %s: %w", a, err)
 		}
 		l.lns = append(l.lns, ln)
+		// The socket belongs to the listener now: quic-go will not close it
+		// (see the conns field), so Close() has to.
+		l.conns = append(l.conns, conn)
 	}
 	for _, ln := range l.lns {
 		go l.acceptLoop(ln)
@@ -4231,18 +4247,24 @@ func (l *RelayListener) BoundAddrs() []string {
 }
 
 // Close shuts the relay listener down.
+//
+// ★ THE SOCKET IS CLOSED EXACTLY ONCE. The whole teardown runs under one
+// sync.Once, so Close() is safe to call twice, safe to call from two
+// goroutines at once, and safe on a nil receiver.
 func (l *RelayListener) Close() {
 	if l == nil {
 		return
 	}
-	select {
-	case <-l.stop:
-	default:
+	l.closeOnce.Do(func() {
 		close(l.stop)
-	}
-	for _, ln := range l.lns {
-		_ = ln.Close()
-	}
+		for _, ln := range l.lns {
+			_ = ln.Close()
+		}
+		// ★ THE SOCKET quic-go DID NOT CLOSE. (See the conns field.)
+		for _, c := range l.conns {
+			_ = c.Close()
+		}
+	})
 }
 
 // acceptLoop accepts relay connections until the listener closes.
@@ -4470,16 +4492,46 @@ func joinRelayTrunkOnce(ctx context.Context, cfg RelayJoinConfig) error {
 
 	// The first stream: the join record was written on it, and it stays
 	// open as the connection's keepalive. Nothing else is read from it.
-	// A BROKEN stream (records that promised bytes that never came) is
-	// not the same event as a clean disconnect; say which one happened.
+	// A BROKEN stream (records that promised bytes that never came)
+	// is not the same event as a clean disconnect; say which one happened.
+	//
+	// ★ ★ THE CONTEXT HAS TO BE WATCHED. ★ ★
+	//
+	// ★ ★ ★ This loop reads records until the read fails, ★ ★ ★ and
+	// ★ ★ ★ without the context it never ends early: ★ ★ ★ ★ a cancelled
+	// ★ ★ ★ ★ node kept its join connection — and its socket — alive for
+	// ★ ★ ★ ★ the life of the process, ★ ★ ★ ★ ★ and the trunk kept the
+	// ★ ★ ★ ★ slot it had reserved. ★ ★ ★ ★ ★
+	// ★ ★ ★ ★
+	// ★ ★ ★ ★ The read is BLOCKING, ★ ★ ★ ★ so watching the context means
+	// ★ ★ ★ ★ unblocking the read: ★ ★ ★ ★ ★ the session's Abort cancels
+	// ★ ★ ★ ★ ★ a pending read (★ ★ ★ ★ internal/mesh/session.go:165),
+	// ★ ★ ★ ★ ★ and the read then fails with an error that is not EOF —
+	// ★ ★ ★ ★ ★ ★ which is exactly the "the join stream broke" case
+	// ★ ★ ★ ★ ★ ★ ★ this loop already reports. ★ ★ ★ ★ ★ ★ ★ ★
 	br := bufio.NewReader(sess)
-	for {
-		if _, err := readRelayRecordAs(br, format); err != nil {
-			if !errors.Is(err, io.EOF) {
-				fmt.Fprintf(relayLogWriter(), "mesh: relay trunk: the join stream broke: %v\n", err)
+	readDone := make(chan error, 1)
+	go func() {
+		for {
+			if _, err := readRelayRecordAs(br, format); err != nil {
+				if !errors.Is(err, io.EOF) {
+					fmt.Fprintf(relayLogWriter(), "mesh: relay trunk: the join stream broke: %v\n", err)
+				}
+				readDone <- err
+				return
 			}
-			return err
 		}
+	}()
+
+	select {
+	case err := <-readDone:
+		return err
+	case <-ctx.Done():
+		// ★ ★ UNBLOCK THE READ, ★ ★ ★ or the goroutine above would
+		// ★ ★ ★ ★ keep running and hold the socket. ★ ★ ★ ★ ★
+		_ = abortSession(sess)
+		<-readDone
+		return ctx.Err()
 	}
 }
 

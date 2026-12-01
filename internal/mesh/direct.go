@@ -37,6 +37,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/muzimu217/container-mesh/internal/discovery"
@@ -563,10 +564,33 @@ type ListenerConfig struct {
 // negotiated protocol decides which one a connection speaks.
 type Listener struct {
 	lns []*quic.Listener
-	cfg ListenerConfig
+	// conns are the UDP sockets this listener opened.
+	//
+	// ★ THE LISTENER OWNS THEM, AND quic-go DOES NOT.
+	//
+	// quic.Listen wraps a CALLER-SUPPLIED net.PacketConn: it builds
+	// Transport{Conn: conn, isSingleUse: true}, whose createdConn is FALSE
+	// (quic-go v0.55.0 server.go:227-230), and Transport.Close closes the
+	// underlying connection ONLY when createdConn is TRUE
+	// (quic-go v0.55.0 transport.go:470-477).
+	//
+	// So closing the quic.Listener does NOT close the socket the product
+	// opened, and before this field existed the socket was UNREACHABLE from
+	// Close(): the listener's UDP port stayed bound for the life of the
+	// process. Measured: one descriptor before the listener, one after
+	// Listener.Close.
+	//
+	// The socket is closed exactly once: Close() closes the quic.Listeners
+	// first (that ends the accept loops and the established connections),
+	// and then these sockets, and only if Close() has not run before.
+	conns []*net.UDPConn
+	cfg   ListenerConfig
 	// bound records the resolved local endpoints (port 0 → actual port).
 	bound []string
 	stop  chan struct{}
+	// closeOnce guards the whole teardown, so the sockets are closed
+	// exactly once no matter how many times Close is called.
+	closeOnce sync.Once
 	// relay is the handler for the connections that negotiated the relay
 	// ALPN. It is nil when this listener does not run a trunk.
 	relay *RelayHandler
@@ -676,6 +700,9 @@ func NewListener(ctx context.Context, cfg ListenerConfig) (*Listener, error) {
 			return nil, fmt.Errorf("mesh: quic listen on %s: %w", a, err)
 		}
 		l.lns = append(l.lns, ln)
+		// The socket belongs to the listener now: quic-go will not close it
+		// (see the conns field), so Close() has to.
+		l.conns = append(l.conns, conn)
 		l.bound = append(l.bound, ln.Addr().String())
 	}
 	for _, ln := range l.lns {
@@ -715,18 +742,34 @@ func (l *Listener) WildcardAddrs() []string {
 
 // Close shuts every listener socket down; pending Accepts fail and the
 // accept loops exit.
+//
+// ★ THE ORDER IS LOAD-BEARING. The quic.Listeners go first, then the UDP
+// sockets. quic-go's listener close does NOT tear down the connections
+// that were already accepted on that socket (measured: a connection
+// accepted on a listener keeps streaming in both directions after
+// quic.Listener.Close), so the socket close is what finally stops the
+// traffic — and the accept loops must already be out of the way before
+// the socket they read from goes away.
+//
+// ★ THE SOCKET IS CLOSED EXACTLY ONCE. The whole teardown runs under one
+// sync.Once, so Close() is safe to call twice, safe to call from two
+// goroutines at once, and safe on a nil receiver. The old
+// check-then-close on the stop channel was not: two concurrent calls could
+// both pass the check and the second would panic on the double close.
 func (l *Listener) Close() {
 	if l == nil {
 		return
 	}
-	select {
-	case <-l.stop:
-	default:
+	l.closeOnce.Do(func() {
 		close(l.stop)
-	}
-	for _, ln := range l.lns {
-		_ = ln.Close()
-	}
+		for _, ln := range l.lns {
+			_ = ln.Close()
+		}
+		// ★ THE SOCKET quic-go DID NOT CLOSE. (See the conns field.)
+		for _, c := range l.conns {
+			_ = c.Close()
+		}
+	})
 }
 
 func (l *Listener) acceptLoop(ln *quic.Listener) {

@@ -100,6 +100,72 @@ func TestDialReleasesTheSocketWhenTheHelloIsNeverAnswered(t *testing.T) {
 	}
 }
 
+// TestTheListenerReleasesItsSocket pins that a LISTENER releases the UDP
+// socket it opened.
+//
+// ★ ★ ★ WHY THIS IS A SEPARATE CASE FROM THE DIAL. ★ ★ ★
+//
+// ★ ★ ★ The two guards above cover the DIAL path: ★ ★ ★ this package
+// ★ ★ ★ opens one UDP socket per endpoint attempt and must release it.
+// ★ ★ ★ The LISTENER opens a socket too — ★ ★ ★ net.ListenUDP, handed to
+// ★ ★ ★ quic.Listen — ★ ★ ★ and quic-go does not take ownership of it:
+// ★ ★ ★ quic.Listen wraps a CALLER-SUPPLIED net.PacketConn in a
+// ★ ★ ★ Transport whose createdConn is FALSE (quic-go v0.55.0
+// ★ ★ ★ server.go:227-230), ★ ★ ★ and Transport.Close closes the
+// ★ ★ ★ connection only when createdConn is TRUE (transport.go:470-477).
+// ★ ★ ★ ★ ★
+// ★ ★ ★ ★ So closing the quic.Listener never closed the socket, ★ ★ ★ ★ ★
+// ★ ★ ★ and before the Listener kept a reference, ★ ★ ★ ★ ★ the socket was
+// ★ ★ ★ ★ ★ UNREACHABLE from Close(): ★ ★ ★ ★ ★ the listener's UDP port
+// ★ ★ ★ ★ ★ stayed bound for the life of the process. ★ ★ ★ ★ ★ ★
+//
+// ★ ★ ★ ★ ★ ★ WHY IT MATTERED. ★ ★ ★ ★ ★ Every failure in this
+// ★ ★ ★ ★ ★ package's flaky set was "quic dial ...: timeout: no recent
+// ★ ★ ★ ★ ★ network activity" at exactly 15 s — ★ ★ ★ ★ ★ the transport's
+// ★ ★ ★ ★ ★ handshake idle timeout (quicTransportHandshakeTimeout).
+// ★ ★ ★ ★ ★ ★ The timeout was firing CORRECTLY; ★ ★ ★ ★ ★ ★ the
+// ★ ★ ★ ★ ★ connections it fired on were starved by a socket table that
+// ★ ★ ★ ★ ★ grew with every fixture. ★ ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ Measured on this machine: one mesh package run leaked
+// ★ ★ ★ ★ ★ ★ about twenty sockets, ★ ★ ★ ★ ★ ★ and the count grew with
+// ★ ★ ★ ★ ★ ★ every run. ★ ★ ★ ★ ★ ★
+//
+// ★ ★ ★ ★ ★ ★ ★ THE COUNT IS TAKEN BEFORE THE LISTENER EXISTS. ★ ★ ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ A fixture that leaks something else must not hide the
+// ★ ★ ★ ★ ★ ★ ★ listener's leak, ★ ★ ★ ★ ★ ★ ★ and the listener's leak
+// ★ ★ ★ ★ ★ ★ ★ must not hide behind somebody else's. ★ ★ ★ ★ ★ ★ ★ ★ ★ ★
+func TestTheListenerReleasesItsSocket(t *testing.T) {
+	before := openFDs(t)
+
+	// ★ THE LISTENER NEEDS A DEVICE AND A MEMBER RESOLVER, ★ ★ ★ because
+	// ★ ★ ★ it pins the member's key against the TLS certificate. ★ ★ ★ ★ ★
+	f := newDirectFixture(t)
+	l, err := NewListener(context.Background(), ListenerConfig{
+		Device:  f.aline,
+		Members: MemberListAdapter{List: f.members},
+		Addrs:   []string{"127.0.0.1:0"},
+	})
+	if err != nil {
+		t.Fatalf("cannot listen: %v", err)
+	}
+	withListener := openFDs(t)
+
+	l.Close()
+	after := waitForFDsAtMost(t, before)
+
+	// ★ THE LISTENER MUST HAVE OPENED SOMETHING, ★ ★ or this guard
+	// ★ ★ proves nothing about the socket it is supposed to close. ★ ★
+	if withListener <= before {
+		t.Fatalf("the listener opened no descriptor, so this guard proves nothing: "+
+			"before=%d with=%d", before, withListener)
+	}
+	if after > before {
+		t.Fatalf("the listener left a socket open: %d descriptors before, %d with the "+
+			"listener, %d after Close(). The socket the listener opened must be "+
+			"closed by Close().", before, withListener, after)
+	}
+}
+
 // startSilentServer accepts a QUIC connection, reads the hello, and closes
 // the stream without ever answering — the shape that used to leave the
 // dialer's QUIC connection and its UDP socket behind.
