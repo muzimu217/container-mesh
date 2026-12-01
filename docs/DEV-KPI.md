@@ -1,6 +1,6 @@
 # container-mesh 开发与平台 KPI 看板
 
-更新时间：2026-11-28 22:27（本地）。分支：`develop`。远端 tip：**`9c627e3`**（CI 全绿）；本地与远端一致；远端 `origin/main` @ `34fb7de`（develop 领先 290 笔）。**本轮（M4 收口）：台账 ✔45/◐5/未验2，剩余 7 格全部需网主授权或外部条件；M5 一个都不动。**
+更新时间：2026-12-01 15:35（本地）。分支：`develop`。远端 develop tip：**`236e509`**（CI 绿）；**本地有未推的提交**（领先数：`git rev-list --count origin/develop..HEAD`）；远端 `origin/main` @ `34fb7de`（领先数：`git rev-list --count origin/main..HEAD`）。**本轮（M4 收口）：台账 ✔45/◐6/✘0/未验1，剩余 7 格全部需网主授权或外部条件；M5 一个都不动。**　**★ 取现值只认这三条命令**（`go run ./tools/acceptance counts` · `git rev-parse origin/develop` · `git rev-list --count origin/develop..HEAD`），**上面那行的数是写下来时的快照，不是现值。**
 
 **⓿⓿⓿ 门禁（2026-11-23 05:22Z）：整条 CI 路线 exit 0、零 FAIL** —— gofmt / vet / build / **`go test ./... -race`（19 包全过）** / **e2e 49-0（含 `--large` 的 1 GiB 传输）** / 安装回归 ok / linux amd64+arm64 交叉编译 ok。
 

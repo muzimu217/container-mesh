@@ -45,7 +45,9 @@ package main
 // condition is met when it is not.
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -73,6 +75,16 @@ type gitFactValue struct {
 	ahead int
 	// known says whether git answered at all.
 	known bool
+}
+
+// readRepoFile reads one file of the repository.
+func readRepoFile(t *testing.T, root, relPath string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, relPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 // gitFactOf asks git about one remote branch.
@@ -103,9 +115,45 @@ func gitFactOf(root, remote string) gitFactValue {
 // local tree and the remote are in the same state.
 var boardLocalClaimRe = regexp.MustCompile(`本地\s*=\s*远端`)
 
-// boardAheadClaimRe finds "develop 领先 N 笔" — the count of commits
-// the local branch is ahead of the other one.
-var boardAheadClaimRe = regexp.MustCompile(`领先\s*(\d+)\s*笔`)
+// kpiLocalClaimRe finds the same sentence in the KPI board.
+var kpiLocalClaimRe = regexp.MustCompile(`本地与远端一致`)
+
+// boardAheadCountRe finds a FROZEN count of commits — "领先 299 笔".
+//
+// ★ ⇒ ★ A FROZEN COUNT IS THE DEFECT, NOT THE CLAIM. ★ ⇒
+// ★ ⇒ The first version of this guard compared the number in the
+// ★ ⇒ board with git's number. It went red on its own: one commit
+// ★ ⇒ later, the count was one short — because a commit had been
+// ★ ⇒ made. That is the point: a count in a document is a snapshot,
+// ★ ⇒ and the snapshot rots the moment the tree moves.
+//
+// ★ ⇒ So the board does not carry the count. It carries the COMMAND
+// ★ ⇒ that produces it, and the guard checks that the command is
+// ★ ⇒ there — so a reader can always get the live number, and there
+// ★ ⇒ is no number to rot.
+var boardAheadCountRe = regexp.MustCompile(`领先\s*(\d+)\s*笔`)
+
+// boardAheadCommandRe finds the command the board points the reader
+// at for the live count.
+var boardAheadCommandRe = regexp.MustCompile(`git rev-list --count origin/(develop|main)\.\.HEAD`)
+
+// ★ THE DOCUMENTS THAT STATE THE GIT FACTS.
+//
+// The board and the KPI board both open with "where the repository
+// stands", and both stated the same two facts — the remote tip and
+// how far ahead the local tree is. Both went stale the same way.
+//
+// ★ ⇒ The KPI board is checked by the same two rules, because it is
+// ★ ⇒ the same claim: it is the document the owner reads first.
+var gitFactDocuments = []struct {
+	// relPath is where the document lives.
+	relPath string
+	// localClaimRe finds its "the local tree is the remote" sentence.
+	localClaimRe *regexp.Regexp
+}{
+	{relPath: filepath.Join("docs", "project-dashboard.html"), localClaimRe: boardLocalClaimRe},
+	{relPath: filepath.Join("docs", "DEV-KPI.md"), localClaimRe: kpiLocalClaimRe},
+}
 
 // TestTheBoardDoesNotClaimTheLocalTreeIsTheRemote: the board must not
 // say "本地 = 远端" while the local tip is ahead of the remote.
@@ -118,7 +166,6 @@ var boardAheadClaimRe = regexp.MustCompile(`领先\s*(\d+)\s*笔`)
 // condition (remote tip = local tip) is met.
 func TestTheBoardDoesNotClaimTheLocalTreeIsTheRemote(t *testing.T) {
 	root := repoRoot(t)
-	text := boardText(t)
 
 	fact := gitFactOf(root, "origin/develop")
 	if !fact.known {
@@ -126,17 +173,21 @@ func TestTheBoardDoesNotClaimTheLocalTreeIsTheRemote(t *testing.T) {
 	}
 
 	if fact.ahead == 0 {
-		// The two really are the same commit; the board may say so.
+		// The two really are the same commit; the documents may say so.
 		return
 	}
 
-	if boardLocalClaimRe.MatchString(text) {
-		t.Fatalf("the board says the local tree IS the remote, but the local tip is "+
+	for _, doc := range gitFactDocuments {
+		text := readRepoFile(t, root, doc.relPath)
+		if !doc.localClaimRe.MatchString(text) {
+			continue
+		}
+		t.Fatalf("%s says the local tree IS the remote, but the local tip is "+
 			"%d commit(s) ahead of origin/develop (%s).\n"+
-			"A board that says \"本地 = 远端\" while the two differ tells the reader "+
-			"that M4's sealing condition (remote tip = local tip) is met when it is not.\n"+
+			"A document that says the two are the same tells the reader that M4's "+
+			"sealing condition (remote tip = local tip) is met when it is not.\n"+
 			"Either push, or write the truth: 本地领先远端 %d 笔.",
-			fact.ahead, fact.remoteSHA[:7], fact.ahead)
+			doc.relPath, fact.ahead, fact.remoteSHA[:7], fact.ahead)
 	}
 }
 
@@ -150,32 +201,38 @@ func TestTheBoardDoesNotClaimTheLocalTreeIsTheRemote(t *testing.T) {
 // drifts silently: "develop 领先 299 笔" was written when it was 299,
 // and the tree moved, and the number stayed.
 //
-// ★ THE MUTATION THAT MAKES THIS RED.
+// ★ ⇒ ⇒ SO THE GUARD CHECKS THE SHAPE, NOT THE NUMBER.
 //
-// Change the number in the board. Nothing else in the repository
-// changes, and nothing else notices.
-func TestTheBoardAheadCountMatchesGit(t *testing.T) {
+// ★ ⇒ A document that carries a frozen count cannot be checked: the
+// ★ ⇒ count is a snapshot, and it is wrong the moment the next commit
+// ★ ⇒ lands. The first version of this guard compared the number with
+// ★ ⇒ git's number and went red on its own, one commit later.
+//
+// ★ ⇒ What a document CAN carry is the COMMAND that produces the live
+// ★ ⇒ number, and what it must NOT carry is a frozen one. So this
+// ★ ⇒ guard refuses a frozen count and requires the command.
+//
+// ★ ⇒ THE MUTATION THAT MAKES THIS RED.
+//
+// Put "领先 299 笔" back into the board. Nothing else in the
+// repository changes, and nothing else notices.
+func TestTheBoardPointsAtTheCommandInsteadOfAFrozenCount(t *testing.T) {
 	root := repoRoot(t)
-	text := boardText(t)
 
-	fact := gitFactOf(root, "origin/main")
-	if !fact.known {
-		t.Skip("this clone has no origin/main to compare with")
-	}
-
-	m := boardAheadClaimRe.FindStringSubmatch(text)
-	if m == nil {
-		t.Fatalf("the board states no \"领先 N 笔\" count, so its git facts are not "+
-			"checkable.\nThe board must say how far ahead develop is, and the number "+
-			"must be the one git reports: %d.", fact.ahead)
-	}
-	got, err := strconv.Atoi(m[1])
-	if err != nil {
-		t.Fatalf("the board's ahead count %q is not a number", m[1])
-	}
-	if got != fact.ahead {
-		t.Fatalf("the board says develop is %d commit(s) ahead of origin/main, but git "+
-			"says %d.\nA hand-written count drifts the moment the tree moves, and nothing "+
-			"compares it with anything.", got, fact.ahead)
+	for _, doc := range gitFactDocuments {
+		text := readRepoFile(t, root, doc.relPath)
+		if m := boardAheadCountRe.FindStringSubmatch(text); m != nil {
+			t.Fatalf("%s carries a frozen count: \"领先 %s 笔\".\n"+
+				"A number in a document is a snapshot, and it rots the moment the tree "+
+				"moves — that is how \"领先 299 笔\" outlived the commit it was true for.\n"+
+				"Carry the command instead: git rev-list --count origin/main..HEAD",
+				doc.relPath, m[1])
+		}
+		if !boardAheadCommandRe.MatchString(text) {
+			t.Fatalf("%s states no count of commits ahead, and points the reader at no "+
+				"command that produces one.\nThe document must either name the live "+
+				"number's command (git rev-list --count origin/main..HEAD) or not claim "+
+				"a number at all.", doc.relPath)
+		}
 	}
 }
