@@ -13,7 +13,7 @@
 <main class="wrap">
 <header class="top">
   <div><div class="eyebrow">container-mesh / daily delivery board</div><h1 class="title">项目进度与路线看板</h1><p class="sub">每天看这里：当前开发完成到哪一步、门禁是否全绿、哪个平台真的能安装运行、下一步由谁推进。状态按代码和测试证据记录。</p></div>
-  <div class="stamp">看板更新<br><strong id="updated">2026-12-02 07:00Z</strong><br>远端 develop<br><strong>2950185</strong>（<b>已推送 · CI 绿</b>）· <b style="color:var(--green)">本地 = 远端（<b>已推送 · CI 绿</b>，tip <code>2950185</code>）</b><br>远端 main <code>34fb7de</code>（<b>领先数见 <code>git rev-list --count origin/main..HEAD</code></b>）<br><b style="color:var(--green)">★ 台账：<!-- board:stamp:begin --><b>✔ 47 / ◐ 4 / ✘ 0 / 未验 1</b>（离封口条件「✔ = 52」还差 <b>5 格</b>）<!-- board:stamp:end --> · <b>Round 132 逐格复核 47 个 ✔：升 D3、降 D4/D6/F2/F9/B2/A9</b>（Round 129 复核降 5 格 · Round 130-131 升 D2 / E5 / F4 / F5）</b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
+  <div class="stamp">看板更新<br><strong id="updated">2026-12-02 07:00Z</strong><br>远端 develop<br><strong>2950185</strong>（<b>已推送 · CI 绿</b>）· <b style="color:var(--green)">本地 = 远端（<b>已推送 · CI 绿</b>，tip <code>2950185</code>）</b><br>远端 main <code>34fb7de</code>（<b>领先数见 <code>git rev-list --count origin/main..HEAD</code></b>）<br><b style="color:var(--green)">★ 台账：<!-- board:stamp:begin --><b>✔ 48 / ◐ 3 / ✘ 0 / 未验 1</b>（离封口条件「✔ = 52」还差 <b>4 格</b>）<!-- board:stamp:end --> · <b>Round 132 逐格复核 47 个 ✔：升 D3、降 D4/D6/F2/F9/B2/A9</b>（Round 129 复核降 5 格 · Round 130-131 升 D2 / E5 / F4 / F5）</b><br><b style="color:var(--yellow)">★ 阶段：M4 收口 · <b>M5 一个都不动</b></b></div>
 </header>
 <section class="grid kpis">
   <div class="card kpi"><div class="label">M4 收口</div><div class="value warn">0 / 10 任务完成</div><div class="label">部分完成 1 · 进行中 4 · 待办 2 · <b>等网主裁定 3</b><br><b>干道已在真机跑通</b>，但那是 11-17 的外部复测，锚点现在落后远端 39 笔</div></div>
@@ -49,11 +49,11 @@
 <section class="section" id="ledger">
   <div class="section-head"><h2>M4 验收台账</h2><p>52 格 · 数据来自 docs/design/M4-ACCEPTANCE.md §10 · `go run ./tools/acceptance counts`</p></div>
   <section class="grid kpis">
-    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">47</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
-    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">4</div><div class="label">只达成了一部分</div></div>
+    <div class="card kpi"><div class="label">✔ 判据达成</div><div class="value warn">48</div><div class="label">判据达成，且有被测 SHA、复测人、日期和证据</div></div>
+    <div class="card kpi"><div class="label">◐ 部分达成</div><div class="value warn">3</div><div class="label">只达成了一部分</div></div>
     <div class="card kpi"><div class="label">✘ 判据未达成</div><div class="value muted">0</div><div class="label">真跑了，判据没达成</div></div>
     <div class="card kpi"><div class="label">未验</div><div class="value warn">1</div><div class="label">没跑，或跑不了</div></div>
-    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 47 / 52</div><div class="progress"><i style="width:90.3%"></i></div><div class="label">42 格带 CI 守卫</div></div>
+    <div class="card kpi"><div class="label">台账进度</div><div class="value warn">✔ 48 / 52</div><div class="progress"><i style="width:92.3%"></i></div><div class="label">42 格带 CI 守卫</div></div>
     <div class="card kpi"><div class="label">CI 守卫</div><div class="value info">42</div><div class="label">✔ 里复测人写 CI、证据指向测试函数的格数</div></div>
   </section>
   <article class="card matrix-wrap">
@@ -65,7 +65,7 @@
         <tr><td>C · 撤销、拆流、配额</td><td>8</td><td class="warn">8</td><td class="muted">0</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:100.0%"></i></div></td></tr>
         <tr><td>D · 面板</td><td>6</td><td class="warn">4</td><td class="warn">2</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:66.6%"></i></div></td></tr>
         <tr><td>E · 中转（干道）四项</td><td>7</td><td class="warn">6</td><td class="warn">1</td><td class="muted">0</td><td class="muted">0</td><td><div class="progress"><i style="width:85.7%"></i></div></td></tr>
-        <tr><td>F · 安装、发布、systemd</td><td>10</td><td class="warn">8</td><td class="warn">1</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:80.0%"></i></div></td></tr>
+        <tr><td>F · 安装、发布、systemd</td><td>10</td><td class="warn">9</td><td class="muted">0</td><td class="muted">0</td><td class="warn">1</td><td><div class="progress"><i style="width:90.0%"></i></div></td></tr>
       </tbody>
     </table>
   </article>
@@ -101,16 +101,16 @@
   <article class="card">
     <div class="section-head" style="margin-bottom:4px"><h3 style="margin:0;font-size:16px">M3 · v1.0 收口 <span style="font-weight:400;color:var(--muted);font-size:12px">＝里程碑 M4 · 当前阶段</span></h3><span class="pill yellow">进行中</span></div>
     <p class="muted" style="margin:0;font-size:12px">文档口径：<b>里程碑 M4</b>（v1.0 收口）· <b>10 个任务</b> · 封口条件：M4-1~M4-10 全绿 + 验收台账 ✔ = <b>52</b> + 远端 tip = 本地 tip + 真机锚点跑的就是那个 SHA</p>
-    <!-- board:milestone-progress:begin --><div class="progress"><i style="width:90.3%"></i></div><!-- board:milestone-progress:end -->
+    <!-- board:milestone-progress:begin --><div class="progress"><i style="width:92.3%"></i></div><!-- board:milestone-progress:end -->
 <!-- board:milestone-note:begin -->
-    <p class="muted" style="margin:4px 0 0;font-size:11px">进度条 = 验收台账已证实的格数（47 / 52 = 90.3%）；★ <b>而 47 个 ✔ 格现在每一格都带实测的变异证据</b>（★ 缺证明 0）。</p>
+    <p class="muted" style="margin:4px 0 0;font-size:11px">进度条 = 验收台账已证实的格数（48 / 52 = 92.3%）；★ <b>而 48 个 ✔ 格现在每一格都带实测的变异证据</b>（★ 缺证明 0）。</p>
 <!-- board:milestone-note:end -->
     <div class="checklist" style="margin-top:10px">
       <div class="check"><b class="ok">✓</b><div><span><strong style="color:var(--text)">统一凭证一键入网</strong> · cred create / join --cred；B-1/B-2/B-3 外部复测 PASS</span></div></div>
       <div class="check"><b class="ok">✓</b><div><span><strong style="color:var(--text)">真实驾驶舱</strong> · /panel + /panel-lite：令牌鉴权、真实名册、假数据归零</span></div></div>
       <div class="check"><b class="ok">✓</b><div><span><strong style="color:var(--text)">运维命令</strong> · status / mesh ping / bench / doctor（doctor 待独立外部复测）</span></div></div>
       <div class="check"><b class="warn">!</b><div><span><strong style="color:var(--text)">任务完成度</strong> · <b>1 / 10 完成</b>：已完成 1（M4-1）· 进行中 6（M4-2/3/4/5/7/10）· 待办 1（M4-6）· <b>等网主裁定 2</b>（M4-8 · M4-9）</span></div></div>
-      <div class="check"><b class="warn">!</b><div><span><strong style="color:var(--text)">验收台账</strong> · <b>52 格</b>，结果台账（M4-3）· <!-- board:milestone-ledger:begin --><b>现值 ✔ 47 / ◐ 4 / ✘ 0 / 未验 1</b>（离封口还差 <b>5 格</b>）· <b>47 个 ✔ 格全部有变异证据</b>（★ 缺证明 0）<!-- board:milestone-ledger:end --> · ★ 「✔ 必须能被证明是承重的」这条规则已落地</span></div></div>
+      <div class="check"><b class="warn">!</b><div><span><strong style="color:var(--text)">验收台账</strong> · <b>52 格</b>，结果台账（M4-3）· <!-- board:milestone-ledger:begin --><b>现值 ✔ 48 / ◐ 3 / ✘ 0 / 未验 1</b>（离封口还差 <b>4 格</b>）· <b>48 个 ✔ 格全部有变异证据</b>（★ 缺证明 0）<!-- board:milestone-ledger:end --> · ★ 「✔ 必须能被证明是承重的」这条规则已落地</span></div></div>
       <div class="check"><b class="warn">!</b><div><span><strong style="color:var(--text)">真实 Release</strong> · rc2 的 20 个资产已上传，但<b>从 337a364 构建、落后 develop 127 笔</b>，README 的下载地址仍指 rc1</span></div></div>
       <div class="check"><b class="warn">!</b><div><span><strong style="color:var(--text)">Linux headless</strong> · systemd 真机 16/17 PASS；仅 reboot 恢复待网主授权</span></div></div>
     </div>
@@ -166,9 +166,9 @@
   <article class="card"><div class="section-head"><h2>今日状态</h2><p>当前阶段：<b>M4（v1.0 收口）</b> · <b>M5 一个都不动</b> · ★ <b>协调通道已退役（网主主动），现行通道 = 群聊 alpha</b> · 远端 develop = <code>2950185</code>（<b>已推送 · CI 绿</b>）· <b style="color:var(--yellow)">本地有未推的提交</b>（<b>领先数：<code>git rev-list --count origin/develop..HEAD</code></b>）· 远端 main = <code>34fb7de</code></p></div>
 <!-- board:first-screen:begin -->
     <div class="card" style="margin-bottom:12px">
-      <div class="section-head" style="margin-bottom:4px"><h3 style="margin:0;font-size:14px">验收台账现值</h3><span class="pill yellow">离封口还差 5 格</span></div>
-      <div class="progress"><i style="width:90.3%"></i></div>
-      <p class="muted" style="font-size:12px;margin:8px 0 0">✔ 47 / ◐ 4 / ✘ 0 / 未验 1 · 共 52 格 · 42 格带 CI 守卫<br><b>47 个 ✔ 格全部有变异证据</b>（★ 缺证明 0）<br>数据来自 docs/design/M4-ACCEPTANCE.md §10（<code>go run ./tools/acceptance board</code>）</p>
+      <div class="section-head" style="margin-bottom:4px"><h3 style="margin:0;font-size:14px">验收台账现值</h3><span class="pill yellow">离封口还差 4 格</span></div>
+      <div class="progress"><i style="width:92.3%"></i></div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">✔ 48 / ◐ 3 / ✘ 0 / 未验 1 · 共 52 格 · 42 格带 CI 守卫<br><b>48 个 ✔ 格全部有变异证据</b>（★ 缺证明 0）<br>数据来自 docs/design/M4-ACCEPTANCE.md §10（<code>go run ./tools/acceptance board</code>）</p>
     </div>
 <!-- board:first-screen:end -->
 <div class="checklist">

@@ -328,6 +328,25 @@ func (r *resolver) resolve(p string) (evidenceKind, error) {
 	if p == "" {
 		return evidenceNone, errors.New("the pointer is empty (a stray \";\"?)")
 	}
+	// ★ THE MANUAL-RETEST MARKER IS NOT A POINTER.
+	//
+	// "人工复测（不要求变异证据）" is a declaration the mutation rule
+	// reads (mutation.go, manualRetestMarker): it is a WHOLE segment of
+	// its own and must not be asked to resolve as a file or a test name.
+	//
+	// ★ ⇒ Without this exemption the tool contradicts itself: the rule
+	// ★ ⇒ tells the writer "declare it this way", and the resolver then
+	// ★ ⇒ refuses the very segment the rule asked for — measured here:
+	// ★ ⇒ a ✔ row that declared the marker was rejected with
+	// ★ ⇒ "\"人工复测\" is not a file of the repository".
+	//
+	// ★ The comparison is exact (isManualRetestMarker trims and compares
+	// ★ whole), so a remark that merely mentions 人工复测 mid-sentence is
+	// ★ still parsed as a pointer and still refused — the same shape the
+	// ★ rule's own documentation warns about.
+	if isManualRetestMarker(p) {
+		return evidenceNone, nil
+	}
 	// ★ A POINTER MAY CARRY A REMARK.
 	//
 	// The evidence column holds a pointer and, sometimes, a note about it

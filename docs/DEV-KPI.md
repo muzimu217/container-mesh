@@ -1,6 +1,6 @@
 # container-mesh 开发与平台 KPI 看板
 
-更新时间：2026-12-02 07:05（本地）。分支：`develop`。远端 develop tip：**`2950185`**（**已推送 · CI 绿**）；**本地 = 远端**（领先数：`git rev-list --count origin/develop..HEAD` = 0）；远端 `origin/main` @ `34fb7de`（领先数：`git rev-list --count origin/main..HEAD`）。**本轮（M4 收口）：台账 ✔47/◐4/✘0/未验1，剩余 5 格：D4/D6（渲染层，网主已裁定缓一缓换人做）、E4（等抓包授权）、F8（等 reboot 授权）、F10（等真机采样）；M5 一个都不动。**　**★ 取现值只认这三条命令**（`go run ./tools/acceptance counts` · `git rev-parse origin/develop` · `git rev-list --count origin/develop..HEAD`），**上面那行的数是写下来时的快照，不是现值。**
+更新时间：2026-12-02 07:05（本地）。分支：`develop`。远端 develop tip：**`2950185`**（**已推送 · CI 绿**）；**本地 = 远端**（领先数：`git rev-list --count origin/develop..HEAD` = 0）；远端 `origin/main` @ `34fb7de`（领先数：`git rev-list --count origin/main..HEAD`）。**本轮（M4 收口）：台账 ✔48/◐3/✘0/未验1，剩余 4 格：D4/D6（渲染层，网主裁定缓一缓换人做）、E4（本机抓包无 root 没做成，如实记录）；F8（网主裁定不做）与 F10（已完成 ✔）已结；M5 一个都不动。**　**★ 取现值只认这三条命令**（`go run ./tools/acceptance counts` · `git rev-parse origin/develop` · `git rev-list --count origin/develop..HEAD`），**上面那行的数是写下来时的快照，不是现值。**
 
 **⓿⓿⓿ 门禁（2026-11-23 05:22Z）：整条 CI 路线 exit 0、零 FAIL** —— gofmt / vet / build / **`go test ./... -race`（19 包全过）** / **e2e 49-0（含 `--large` 的 1 GiB 传输）** / 安装回归 ok / linux amd64+arm64 交叉编译 ok。
 
