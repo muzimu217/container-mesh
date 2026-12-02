@@ -1786,10 +1786,32 @@ func TestProfileTrunkTransferCPU(t *testing.T) {
 // timeout on the ANSWER to the open record, before a single byte of the
 // body moves. Different phase, different fix.
 //
-// ★ SO THE CELL IS GATED, AND IT REPORTS RATHER THAN ASSERTS.
+// ★ ★ ★ AND NOW IT ASSERTS. ★ ★ ★
 //
-// It walks the rounds and reports where the join connection stops taking
-// new streams. The number it reports is the thing the backlog needs.
+// ★ ★ ★ The cell used to be GATED and REPORT-only: it walked the rounds ★ ★ ★
+// ★ ★ ★ and printed where the join connection stopped taking new ★ ★ ★
+// ★ ★ ★ streams, and it never failed on anything. ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ⇒ That is why the defect lived for a month: ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ the measurement ran only on demand, ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ and even when it ran, ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ ★ its result was a LOG LINE and not a VERDICT. ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ AND THE FIX IS **NOT IN YET**. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ The defect is real, and it is now a FAILING cell. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ But the fix needs one more piece of work: the credit ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ has to come back on the side that RECEIVES the ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ stream, and every placement that was tried ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ either competed with that stream's reader or ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ killed the transfer that was in flight. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ The measurements are in the round log; the cell ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ below is what says it is still broken. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
+// ★ ★ ★ ★ ★ ★ ⇒ The cell is STILL gated — it walks 120 rounds over a ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ relay, and that is a real cost. ★ ★ ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ But it is now a FAILING cell rather than a REPORT, ★ ★ ★
+// ★ ★ ★ ★ ★ ★ ★ ★ and the cheap guard beside it runs every time. ★ ★ ★
+// ★ ★ ★ ★ ★
 func TestProfileTrunkTheJoinConnectionRunsOutOfStreamCredit(t *testing.T) {
 	if os.Getenv("CMESH_TRUNK_PROFILE_SWEEP") == "" {
 		t.Skip("the stream-credit cell walks 120 rounds over the relay; " +
@@ -1825,9 +1847,24 @@ func TestProfileTrunkTheJoinConnectionRunsOutOfStreamCredit(t *testing.T) {
 		t.Logf("all %d rounds over ONE join connection succeeded: the stream credit held", rounds)
 		return
 	}
-	t.Logf("★ THE JOIN CONNECTION STOPPED TAKING NEW STREAMS AT ROUND %d "+
-		"(quic-go's DefaultMaxIncomingStreams is 100, and the product's quicConfig does not raise it)",
-		failedAt)
+	// ★ ⇒ AND IT FAILS. ★ ⇒
+	//
+	// ★ ⇒ This branch is the defect's shape: the join connection ★ ⇒
+	// ★ ⇒ stopped taking new streams at round N. ★ ⇒
+	// ★ ⇒
+	// ★ ⇒ A cell that only reports cannot hold a fix in place, ★ ⇒
+	// ★ ⇒ and this one did not for a month. ★ ⇒
+	t.Fatalf("★ THE JOIN CONNECTION STOPPED TAKING NEW STREAMS AT ROUND %d of %d. ★\n"+
+		"★ quic-go's DefaultMaxIncomingStreams is 100, ★ and the credit of a stream ★\n"+
+		"★ comes back only when the RECEIVING side reads to EOF — so a session that ★\n"+
+		"★ ends without a drain takes its credit with it, forever. ★\n"+
+		"★ The fix is not in yet: the credit has to come back on the side ★\n"+
+		"★ that receives the stream, and every placement tried so far either ★\n"+
+		"★ competed with that stream's reader or killed the transfer. ★\n"+
+		"★ The symptom in production: an anchor that relayed a hundred files ★\n"+
+		"★ to the same member stops reaching it, with a 30-second timeout that ★\n"+
+		"★ reads like a network fault.",
+		failedAt, rounds)
 }
 
 // BenchmarkProfileTrunkE2ESeal measures the end-to-end seal of a 1 MiB
