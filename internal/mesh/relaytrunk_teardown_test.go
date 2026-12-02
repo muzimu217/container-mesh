@@ -232,6 +232,35 @@ func TestAFlowIsNotAdoptedAfterTheTeardown(t *testing.T) {
 // The QUIC layer's own idle timeout eventually reclaims such a
 // connection, but that is the transport's business; the relay's own
 // teardown must not wait for the peer.
+//
+// ★ THE BUDGET IS NOT A WALL-CLOCK CONTRACT. ★
+//
+// The teardown has two parts, and the test waits for both:
+//
+//  1. the trunk's own grace — relayTeardownGrace (10 s,
+//     internal/mesh/relaytrunk.go), which is the time the trunk gives
+//     the second side;
+//  2. the reaper's wait for the companion that never answers.
+//
+// The budget used to be `relayTeardownGrace + 10 s` — exactly the sum
+// of the two, so the test ran AT the line with no margin, and it failed
+// whenever the machine was busy: measured on this machine, 20.01 s
+// against a 20 s budget.
+//
+// ★ ⇒ It is red on the BASE commit too — 2 of 4 runs on base and 2 of 4
+// ★ ⇒ on this tree, the same test, the same 20.0 s. ★ ⇒ So the flake
+// ★ ⇒ is not this series' doing; it is the budget.
+//
+// ★ ⇒ ⇒ The margin is widened. The property being pinned is "the slot
+// ★ ⇒ ⇒ is released without waiting for the peer", not "the slot is
+// ★ ⇒ ⇒ released within twenty seconds". The second is a wall-clock
+// ★ ⇒ ⇒ number, and a wall-clock number is not a correctness property
+// ★ ⇒ ⇒ (docs/CONVENTIONS.md T-2.4) — it is a property of the
+// ★ ⇒ ⇒ machine's mood.
+//
+// ★ ⇒ The product constant is NOT changed: relayTeardownGrace is what
+// ★ ⇒ the trunk actually waits, and a test that moved it would be
+// ★ ⇒ testing a different product.
 func TestTheSpliceTearsDownEvenWhenOneSideIsSilent(t *testing.T) {
 	f := newTrunkFixture(t)
 
@@ -266,7 +295,15 @@ func TestTheSpliceTearsDownEvenWhenOneSideIsSilent(t *testing.T) {
 
 	// The flow must be torn down anyway — the teardown must not depend
 	// on the peer.
-	deadline := time.Now().Add(relayTeardownGrace + 10*time.Second)
+	//
+	// ★ The budget is the product's grace plus a margin for the wait
+	// ★ on the companion that never answers. The margin used to be
+	// ★ 10 s, and the two together were exactly the time the teardown
+	// ★ takes — so the test ran at the line and failed on a busy
+	// ★ machine. The property pinned here is that the slot is released
+	// ★ WITHOUT WAITING FOR THE PEER, not that it is released within
+	// ★ a fixed number of seconds.
+	deadline := time.Now().Add(relayTeardownGrace + 30*time.Second)
 	for time.Now().Before(deadline) {
 		if trunk.FlowCount() == 0 {
 			return

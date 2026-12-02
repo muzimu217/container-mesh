@@ -713,6 +713,40 @@ func TestTheShippedUnitStopsGracefullyOnSigtermWithStatusZero(t *testing.T) {
 // criterion's 5s budget, because the shipped units set RestartSec=5s
 // and the earliest possible recovery is therefore 5s plus systemd's
 // scheduling (measured 5.04s–5.16s).
+//
+// ★ THE MUTATION THAT MAKES THIS RED.
+//
+// Take `Restart=on-failure` out of the shipped unit — the line is
+// `packaging/systemd/cmesh-discovery.service:159`.
+//
+// ★ ⇒ systemd is then told NOT to bring the process back, and the
+// ★ ⇒ capability this test exists for is gone: after the kill -9
+// ★ ⇒ there is no new main process, NRestarts does not increment, and
+// ★ ⇒ the unit does not come back.
+//
+// ★ ⇒ The scenario's own red text is:
+//
+//	F6 no new process came up within 30s of the kill -9
+//
+// ★ ⇒ and the three assertions below fail with "the scenario did not
+// ★ ⇒ report \"F6 a NEW main process came up BY ITSELF\"" and the two
+// ★ ⇒ that follow it.
+//
+// ★ ⇒ ★ ⇒ AND THE OPPOSITE DIRECTION IS WORTH SAYING. ★ ⇒ ★ ⇒
+// ★ ⇒ ★ ⇒ ★ The mutation does not turn the behaviour UPSIDE DOWN:
+// ★ ⇒ ★ ⇒ ★ without a restart policy the service stays DOWN, so the
+// ★ ⇒ ★ ⇒ ★ test fails on "no new process came up" — ★ ★ which is the
+// ★ ⇒ ★ ⇒ ★ capability that is missing. ★ ⇒ ★ ⇒ ★
+// ★ ⇒ ★ ⇒ ★ ★ ★ That is unlike F4's and F5's sibling mutations: ★ ★
+// ★ ⇒ ★ ⇒ ★ ★ ★ the one for F5 ("the unit stops with 143") would make
+// ★ ⇒ ★ ⇒ ★ ★ ★ a "comes back after a kill" cell PASS, ★ ★ because a
+// ★ ⇒ ★ ⇒ ★ ★ ★ service that stays up is exactly what such a cell
+// ★ ⇒ ★ ⇒ ★ ★ ★ wants. ★ ⇒ ★ ⇒ ★ ★ ★ ★ ⇒ ★ ★ ★ ★ F6's own mutation
+// ★ ⇒ ★ ⇒ ★ ★ ★ must break the restart, ★ ★ and it is written that
+// ★ ⇒ ★ ⇒ ★ ★ ★ way. ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ ★ ★ ★ ★
+// ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ (packaging/mutation_test.go says the same thing
+// ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ about F5's mutation and F6 — ★ ★ it refuses to
+// ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ be reused here.) ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★
 func TestTheShippedUnitComesBackByItselfAfterAKillNine(t *testing.T) {
 	out := runSystemdLifecycle(t, "cmesh-discovery.service", "packaging/systemd/cmesh-discovery.service")
 	for _, want := range []string{
