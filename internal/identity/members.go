@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -713,16 +712,6 @@ func (m *MemberList) saveMembers(path string, mergeFileRevocations bool) error {
 		}
 	}
 	return os.Rename(tmpName, path)
-}
-
-// ownerOf reports the uid and gid that own a file, when the platform
-// exposes them.
-func ownerOf(fi os.FileInfo) (int, int, bool) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, 0, false
-	}
-	return int(st.Uid), int(st.Gid), true
 }
 
 // LoadMembers reads a member list written by SaveMembers.
