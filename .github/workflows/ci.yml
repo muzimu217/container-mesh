@@ -13,26 +13,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        # ★ FULL HISTORY, ON PURPOSE. ★
-        #
-        # The acceptance ledger's "被测 SHA" column makes a claim about a
-        # commit, and the tool validates it: the SHA must resolve to a
-        # commit of the repository, and that commit must carry the file
-        # the row's evidence names.
-        #
-        # A shallow checkout (this action's default, fetch-depth: 1)
-        # cannot run that rule: a SHA it cannot find is indistinguishable
-        # from a SHA that does not exist, so the tool reports "unknowable"
-        # instead of rejecting — and the guard
-        # TestTheTestedSHAMustExistAndCarryTheEvidence, which asserts the
-        # rejection of a made-up SHA, would fail here rather than pass.
-        #
-        # ⇒ With the full history the rule is EVALUABLE in CI: every
-        # tested-SHA claim in the ledger is checked on every push, which
-        # is where a wrong claim should be caught. (It caught one locally
-        # already: the ledger's own D2 row named a commit that did not
-        # carry its guard.)
-        fetch-depth: 0
+        with:
+          # ★ FULL HISTORY, ON PURPOSE. ★
+          #
+          # The acceptance ledger's "被测 SHA" column makes a claim about a
+          # commit, and the tool validates it: the SHA must resolve to a
+          # commit of the repository, and that commit must carry the file
+          # the row's evidence names.
+          #
+          # A shallow checkout (this action's default, fetch-depth: 1)
+          # cannot run that rule: a SHA it cannot find is indistinguishable
+          # from a SHA that does not exist, so the tool reports "unknowable"
+          # instead of rejecting — and the guard
+          # TestTheTestedSHAMustExistAndCarryTheEvidence, which asserts the
+          # rejection of a made-up SHA, would fail here rather than pass.
+          #
+          # ⇒ With the full history the rule is EVALUABLE in CI: every
+          # tested-SHA claim in the ledger is checked on every push, which
+          # is where a wrong claim should be caught. (It caught one locally
+          # already: the ledger's own D2 row named a commit that did not
+          # carry its guard.)
+          #
+          # ★ AND THE KEY BELONGS UNDER `with:`. ★ The first version of
+          # ★ this edit put `fetch-depth: 0` at the step level, and GitHub
+          # ★ refused to instantiate the workflow at all — zero jobs, with
+          # ★ only "this run likely failed because of a workflow file
+          # ★ issue" as the explanation. A YAML parser cannot catch it
+          # ★ (fetch-depth at the step level is legal YAML); it is a
+          # ★ SCHEMA error, and only GitHub's own schema knows it.
+          fetch-depth: 0
 
       - name: 安装 Go
         uses: actions/setup-go@v5
