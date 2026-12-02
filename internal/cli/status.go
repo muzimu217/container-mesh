@@ -28,7 +28,24 @@ const (
 	reachabilityUnknown   = "unknown"
 	reachabilityDegraded  = "degraded"
 
-	defaultStatusSnapshotTimeout = 800 * time.Millisecond
+	// ★ THE DEFAULT SNAPSHOT BUDGET. ★
+	//
+	// It used to be 800 ms, and that was too tight: the snapshot
+	// arrives on the discovery node's push, so a machine that has just
+	// come up — or a busy one — can miss the first push and then the
+	// command reports "no member view within 800ms" for a network that
+	// is perfectly fine.
+	//
+	// Measured by two independent testers on v1.0.0-rc3, from different
+	// machines: `status --probe` failed on the first run and succeeded
+	// on the second, with the same command.
+	//
+	// ⇒ 5 s is the budget. It is a WALL-CLOCK number, so it is not a
+	// ⇒ correctness property and nothing asserts it — but it must be
+	// ⇒ long enough that a healthy machine does not trip over it, and
+	// ⇒ short enough that an unreachable node still fails fast. The
+	// ⇒ operator can raise or lower it with --timeout.
+	defaultStatusSnapshotTimeout = 5 * time.Second
 )
 
 // statusMember is the stable, read-only status contract. Reachability is
