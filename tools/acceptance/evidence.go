@@ -653,6 +653,28 @@ func (r *resolver) checkLineContent(path, list string) error {
 					"and no rare term of that cell's criterion is there either",
 				path, item, r.cellID, anchorWindow, r.cellID)
 		}
+		// ★ ★ ★ AND THE ROW IT LANDS ON MUST NOT BE ANOTHER CELL'S. ★ ★ ★
+		//
+		// The anchor rule above looks in a WINDOW around the pointed
+		// line. A window can find the cell id in a NEIGHBOUR — and
+		// then it passes a pointer that has drifted onto a different
+		// cell's row.
+		//
+		// ★ ⇒ That is not hypothetical: the F8 row pointed at
+		// ★ ⇒ docs/PLAN.md:86, and a commit inserted two lines above
+		// ★ ⇒ the F8 row, so :86 became the E4 row. The window still
+		// ★ ⇒ mentioned F8 nearby, so the tool accepted a pointer that
+		// ★ ⇒ named the wrong cell, and a round went by before anyone
+		// ★ ⇒ noticed.
+		//
+		// ★ ⇒ The window cannot be narrowed — a pointer names the
+		// ★ ⇒ paragraph a fact sits in, and the neighbours of a cell
+		// ★ ⇒ row are other cells' rows. So the rule is about the
+		// ★ ⇒ pointed LINE itself: a cell row begins with that cell's
+		// ★ ⇒ id, so a pointer landing on it names THAT cell.
+		if err := checkPointerDoesNotNameAnotherCell(lines, n, r.cellID); err != nil {
+			return fmt.Errorf("%s:%s: %v", path, item, err)
+		}
 	}
 	return nil
 }

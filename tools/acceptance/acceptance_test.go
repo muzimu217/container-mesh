@@ -795,11 +795,19 @@ func TestALinePointerMustPointAtSomethingAboutTheCell(t *testing.T) {
 	}
 
 	// ★ A POINTER ONE LINE OFF IS STILL ACCEPTED. The real ledger's own
-	// F8 row points at docs/DEV-KPI.md:319, and the line that says
-	// "reboot" is line 318 — one line away. A rule that demanded the
-	// pointed line itself carry the term would refuse the ledger's own
-	// pointer, so the window is a window.
-	near := mutateEvidence(t, base, "F8", "docs/DEV-KPI.md:319", "docs/DEV-KPI.md:318")
+	// F8 row points at docs/DEV-KPI.md:826, and the line that says
+	// "reboot" is that very line — one line further down (827) is
+	// still inside the window. A rule that demanded the pointed line
+	// itself carry the term would refuse the ledger's own pointer, so
+	// the window is a window.
+	//
+	// ★ ⇒ THE LINE ONE ABOVE IS NOT A COUNTER-CASE, AND THAT IS NOW
+	// ★ ⇒ A RULE OF ITS OWN: docs/DEV-KPI.md:825 is the D3 row, and a
+	// ★ ⇒ pointer that lands on ANOTHER CELL'S ROW names that cell.
+	// ★ ⇒ ⇒ The cell-row rule (anchor_cellrow.go) refuses it, and it
+	// ★ ⇒ ⇒ should: the drift it catches is the one that actually
+	// ★ ⇒ ⇒ happened to this very row.
+	near := mutateEvidence(t, base, "F8", "docs/DEV-KPI.md:826", "docs/DEV-KPI.md:827")
 	if msgs := violationsOf(t, near); len(msgs) > 0 {
 		t.Fatalf("a pointer one line away from the matching line was refused; "+
 			"the window has to be a window:\n%s", strings.Join(msgs, "\n"))
