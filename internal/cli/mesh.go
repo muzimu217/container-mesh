@@ -168,11 +168,42 @@ func runAccountAuthorize(args []string) error {
 
 	cert, err := acc.IssueCertForPub(ed25519.PublicKey(raw), *ttl)
 	if err != nil {
-		return ExitError{Code: 1, Err: err}
+		return ExitError{Code: 1, Err: fmt.Errorf("%w", err)}
 	}
 	path := *out
+	inAnchorCerts := false
 	if path == "" {
-		path = identity.IdentityPath(dir, string(cert.DeviceID)+identity.CertSuffix)
+		// ★ ★ WHERE THE CERTIFICATE GOES MATTERS MORE THAN IT LOOKS. ★ ★
+		//
+		// The anchor adopts certificates that appear in <state>/certs/
+		// (internal/cli/discovery.go, watchApprovals). A certificate
+		// written to the state ROOT is never adopted — the operator has
+		// to copy it by hand.
+		//
+		// ★ ⇒ That is right when the account holder is a DIFFERENT
+		// ★ ⇒ machine from the anchor: the certificate has to be
+		// ★ ⇒ carried over, and "drop it into that host's certs
+		// ★ ⇒ directory" is the honest instruction.
+		//
+		// ★ ⇒ It is WRONG when the account holder IS the anchor — which
+		// ★ ⇒ is the single-machine shape that `serve-discovery` on the
+		// ★ ⇒ same box is. Measured by two independent testers on
+		// ★ ⇒ rc3: the certificate landed in the state root, the
+		// ★ ⇒ anchor did not adopt it, and the join sat waiting for
+		// ★ ⇒ approval until someone copied the file by hand. Both
+		// ★ ⇒ reported it the same way, from different machines.
+		//
+		// ★ ⇒ So: if this state directory has an anchor's certs
+		// ★ ⇒ directory, write the certificate INTO it, and say so.
+		// ★ ⇒ Otherwise keep the current behaviour and the current
+		// ★ ⇒ instruction.
+		certsDir := filepath.Join(dir, "certs")
+		if st, err := os.Stat(certsDir); err == nil && st.IsDir() {
+			path = filepath.Join(certsDir, string(cert.DeviceID)+identity.CertSuffix)
+			inAnchorCerts = true
+		} else {
+			path = identity.IdentityPath(dir, string(cert.DeviceID)+identity.CertSuffix)
+		}
 	}
 	if err := identity.SaveCert(cert, path); err != nil {
 		return ExitError{Code: 1, Err: err}
@@ -182,8 +213,13 @@ func runAccountAuthorize(args []string) error {
 	fmt.Fprintf(os.Stderr, "  device   %s\n", cert.DeviceID)
 	fmt.Fprintf(os.Stderr, "  expires  %s\n", cert.ExpiresAt.Format("2006-01-02"))
 	fmt.Fprintf(os.Stderr, "  cert     %s\n", path)
-	fmt.Fprintf(os.Stderr, "\nHand %s to the discovery host: drop it into that host's certs directory\n", filepath.Base(path))
-	fmt.Fprintf(os.Stderr, "(cmesh serve-discovery adopts it and pushes the new membership within seconds).\n")
+	if inAnchorCerts {
+		fmt.Fprintf(os.Stderr, "\nThis state directory is an anchor's: the certificate is in its certs directory,\n")
+		fmt.Fprintf(os.Stderr, "so the anchor adopts it and pushes the new membership within seconds.\n")
+	} else {
+		fmt.Fprintf(os.Stderr, "\nHand %s to the discovery host: drop it into that host's certs directory\n", filepath.Base(path))
+		fmt.Fprintf(os.Stderr, "(cmesh serve-discovery adopts it and pushes the new membership within seconds).\n")
+	}
 	return nil
 }
 
