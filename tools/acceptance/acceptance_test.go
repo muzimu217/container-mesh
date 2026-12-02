@@ -756,7 +756,24 @@ func TestALinePointerMustPointAtSomethingAboutTheCell(t *testing.T) {
 	// The row that carries a line pointer at the round log. The pointer
 	// is moved to the very first line of that file — the title — which is
 	// about none of the cells.
-	mutated := mutateEvidence(t, base, "F10", "docs/ROUND-LOG.md:1381", "docs/ROUND-LOG.md:1")
+	//
+	// ★ THE MUTATION MUST NOT DEPEND ON THE ROW'S CURRENT POINTER. ★
+	//
+	// This test used to move the row's pointer FROM
+	// "docs/ROUND-LOG.md:1381" — a hard-coded line the F10 row happened
+	// to carry. The row is alive: when the round log grew, F10's real
+	// pointer moved, the hard-coded "from" stopped being in the row, and
+	// the mutation aborted with "row F10 does not carry the pointer" —
+	// the guard died of its own fixture, in CI, on a ledger that is
+	// correct.
+	//
+	// ★ ⇒ So the mutation now SETS the pointer unconditionally: whatever
+	// ★ ⇒ the row carries today, the mutated copy carries
+	// ★ ⇒ "docs/ROUND-LOG.md:1" — the title, which is about none of the
+	// ★ ⇒ cells. The property under test ("a line pointer at a line that
+	// ★ ⇒ is about something else is refused") does not care what the
+	// ★ ⇒ row pointed at before.
+	mutated := replaceAnyPointer(t, base, "F10", "docs/ROUND-LOG.md:1")
 	msgs := violationsOf(t, mutated)
 	if len(msgs) == 0 {
 		t.Fatal("a line pointer at a line that is about something else was accepted: " +
@@ -802,6 +819,40 @@ func TestALinePointerMustPointAtSomethingAboutTheCell(t *testing.T) {
 	if !strings.Contains(stderr.String(), "does not point at anything about cell") {
 		t.Fatalf("the command does not report the bad pointer:\n%s", stderr.String())
 	}
+}
+
+// replaceAnyPointer sets the FIRST pointer of a row to `to`, replacing
+// whatever is there.
+//
+// ★ WHY THIS EXISTS BESIDE mutateEvidence. ★
+//
+// mutateEvidence matches the pointer it replaces — right for mutations
+// that test a specific pointer's behaviour, wrong for a row whose
+// pointer is alive: the round log grows, the real pointer moves, the
+// hard-coded "from" stops matching, and the guard dies of its own
+// fixture (measured in CI on a correct ledger).
+//
+// The cells are rebuilt from scratch: cell 4 (证据) becomes just `to`,
+// dropping any remark — enough for the content rule, which only reads
+// the pointer.
+func replaceAnyPointer(t *testing.T, text, id, to string) string {
+	t.Helper()
+	rows := ledgerRowLines(t, text)
+	found := false
+	for i, line := range rows {
+		cells := splitRow(line)
+		if len(cells) == 0 || cells[0] != id {
+			continue
+		}
+		cells[3] = to
+		rows[i] = renderRow(cells)
+		found = true
+		break
+	}
+	if !found {
+		t.Fatalf("the ledger has no row for %s", id)
+	}
+	return setLedgerRows(t, text, rows)
 }
 
 // mutateEvidence replaces one evidence pointer of a row, by cell id.
