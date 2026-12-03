@@ -13,7 +13,8 @@ cd "$(dirname "$0")/.."
 
 VERSION=${1:?usage: build-release.sh <version> <outdir>}
 OUT=${2:?usage: build-release.sh <version> <outdir>}
-BIN="$OUT/bin"
+# ★ BIN is derived from OUT_ABS below, once OUT has been resolved. ★
+BIN=""
 
 # The version is interpolated into the ldflags, so it is validated before it
 # is used: a version is a tag name, nothing else.
@@ -31,7 +32,66 @@ case "$VERSION" in
         ;;
 esac
 
-rm -rf "$OUT"
+# ★ ★ ★ THE OUTPUT DIRECTORY IS DELETED, ★ ★ ★ SO IT MUST BE A SCRATCH DIRECTORY. ★ ★ ★
+#
+# ★ THE FIRST VERSION OF THIS GUARD WAS A BLACKLIST, AND IT FAILED IN ★
+# ★ PRACTICE. ★ It listed the directories that must not be deleted — ★
+# ★ the system directories, the home directory, the current directory ★
+# ★ — and `/Users` was not on the list. The blacklist was checked, ★
+# ★ `rm -rf` ran, and it took entries out of a live home directory ★
+# ★ before anything stopped it. ★
+#
+# ★ ⇒ SO THE RULE IS NOW A WHITELIST: the output directory MUST be ★
+# ★ ⇒ under a temporary directory. ★ Everything else is refused, ★
+# ★ ⇒ whatever it is. ★ A release build has no business writing ★
+# ★ ⇒ anywhere else, so there is nothing to balance.
+#
+# ★ Resolve the path PHYSICALLY (`pwd -P`), so the check below sees ★
+# ★ what `rm -rf` would actually delete — symlinks followed. ★
+OUT_ABS="$(cd "$OUT" 2>/dev/null && pwd -P || true)"
+if [ -z "$OUT_ABS" ]; then
+    # The directory does not exist yet: resolve its parent instead.
+    OUT_PARENT="$(cd "$(dirname "$OUT")" 2>/dev/null && pwd -P || true)"
+    if [ -z "$OUT_PARENT" ]; then
+        echo "refusing to build: the output directory '$OUT' does not exist and its parent cannot be resolved" >&2
+        exit 2
+    fi
+    OUT_ABS="$OUT_PARENT/$(basename "$OUT")"
+fi
+
+# ★ ★ THE PATH IS RESOLVED PHYSICALLY, and so are the temporary ★
+# ★ ★ directories it is compared against. On macOS /tmp is a symlink ★
+# ★ ★ to /private/tmp — so a string comparison against "/tmp" would ★
+# ★ ★ MISS the directory it names, and the check would refuse every ★
+# ★ ★ legitimate build. ★ ★
+TMPDIR_ABS="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P || true)"
+if [ -z "$TMPDIR_ABS" ]; then
+    TMPDIR_ABS="/private/tmp"
+fi
+
+case "$OUT_ABS" in
+    "$TMPDIR_ABS")
+        # ★ The temporary directory ITSELF: `rm -rf` here would take ★
+        # ★ every scratch file on the machine, including this build's ★
+        # ★ own staging. ★
+        echo "refusing to build: '$OUT_ABS' is the temporary directory itself; use a subdirectory of it" >&2
+        exit 2
+        ;;
+    "$TMPDIR_ABS"/*)
+        # ★ Under a temporary directory: the one shape this script ★
+        # ★ accepts. ★
+        ;;
+    *)
+        echo "refusing to build: the output directory must be under a temporary directory" >&2
+        echo "  ('$OUT_ABS' is not; the next line of this script is \`rm -rf\` on it)" >&2
+        echo "  use a directory under $TMPDIR_ABS" >&2
+        exit 2
+        ;;
+esac
+
+rm -rf "$OUT_ABS"
+OUT="$OUT_ABS"
+BIN="$OUT/bin"
 mkdir -p "$BIN"
 
 build() {
