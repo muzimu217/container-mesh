@@ -16,6 +16,21 @@
 # ============================================================
 set -u
 
+# ★ THE HARNESS TALKS ONLY TO 127.0.0.1, SO IT MUST NOT USE A PROXY. ★
+#
+# On 2026-12-04 the whole e2e route failed at its first health check:
+# the operator's local proxy (127.0.0.1:7897) had come up since the
+# previous green run, and every curl in this script was sent THROUGH
+# it — the proxy answered 502 for 127.0.0.1:<port> because it does not
+# connect back to the loopback port a local relay is listening on.
+# The relay itself was up the whole time ("relay listening on ...").
+#
+# ⇒ The harness unsets every proxy variable and pins NO_PROXY, so the
+# ⇒ route passes whether or not the operator is running a proxy.
+unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+export NO_PROXY=127.0.0.1,localhost
+export no_proxy=127.0.0.1,localhost
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERBOSE="no"
 QUICK="no"
@@ -173,8 +188,17 @@ PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print
 "$BIN" relay --addr "127.0.0.1:$PORT" > "$TMP/relay.log" 2>&1 &
 RELAY_PID=$!
 
+# ★ THE HEALTH-CHECK BUDGET IS 20 s, NOT 5 s. ★ It was 50 x 0.1 s,
+# and on 2026-12-04, with the machine's load at 15 (the operator's own
+# apps, nothing of this suite's), the relay came up AFTER the budget:
+# its own log said "relay listening on ..." while the check had already
+# given up. A health-check budget is a wall-clock number, not a
+# correctness property; the property is "the relay answers /healthz
+# when it is up" — and a relay that never answers still fails the
+# case, only twenty seconds later. The product's own dial budgets are
+# 15-20 s; the harness now waits as long as the product does.
 ready="no"
-for _ in $(seq 1 50); do
+for _ in $(seq 1 200); do
     if curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then ready="yes"; break; fi
     sleep 0.1
 done
@@ -426,7 +450,7 @@ wait "$RELAY_PID" 2>/dev/null
 "$BIN" relay --addr "127.0.0.1:$PORT" > "$TMP/relay8.log" 2>&1 &
 RELAY_PID=$!
 ready="no"
-for _ in $(seq 1 50); do
+for _ in $(seq 1 200); do
     if curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then ready="yes"; break; fi
     sleep 0.1
 done
@@ -452,7 +476,7 @@ PORT2=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));prin
 "$BIN" relay --addr "127.0.0.1:$PORT2" > "$TMP/relay9.log" 2>&1 &
 RELAY9_PID=$!
 ready="no"
-for _ in $(seq 1 50); do
+for _ in $(seq 1 200); do
     if curl -sf "http://127.0.0.1:$PORT2/healthz" >/dev/null 2>&1; then ready="yes"; break; fi
     sleep 0.1
 done
@@ -543,7 +567,7 @@ if [ -n "$ACCT_PUB" ]; then
         --device-passphrase "$CPASS" > "$TMP/cred-anchor.log" 2>&1 &
     ANCHOR_PID=$!
     ready="no"
-    for _ in $(seq 1 50); do
+    for _ in $(seq 1 200); do
         if curl -sf "http://127.0.0.1:$CPORT/healthz" >/dev/null 2>&1; then ready="yes"; break; fi
         sleep 0.1
     done
