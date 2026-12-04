@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (C) 2026 muzimu217
 
-package packaging_test
+package packaging
 
 import (
 	"os/exec"
