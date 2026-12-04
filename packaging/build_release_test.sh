@@ -38,6 +38,31 @@ trap 'rm -rf "$TMP" 2>/dev/null || true' EXIT INT TERM
 # ★ deleted along with the directory it sits in.
 printf 'do not delete me\n' > "$TMP/sentinel"
 
+# ★ ★ ★ THE SELF-CHECK THAT RUNS BEFORE ANY LIVE INVOCATION. ★ ★ ★
+#
+# ★ The refusal cases below hand the builder REAL system paths — ★
+# ★ /Users, /etc, /usr. They are safe exactly as long as the ★
+# ★ builder's whitelist is present, because the whitelist refuses ★
+# ★ them before its `rm -rf` line. ★
+# ★
+# ★ ★ ON 2026-12-03 THE GUARD WAS MUTATED AWAY (a red-check) WHILE ★ ★
+# ★ ★ THESE CASES STILL RAN, AND `rm -rf /Users` EXECUTED A SECOND ★ ★
+# ★ ★ TIME. ★ ★ A red-check that removes the guard turns every ★
+# ★ ★ refusal case below into a live deletion. ★
+# ★
+# ★ ⇒ SO THE TEST ITSELF REFUSES TO RUN THE LIVE CASES UNLESS THE ★
+# ★ ⇒ GUARD TEXT IS PRESENT IN THE BUILDER. Machine enforcement, ★
+# ★ ⇒ not human memory: a red-check may still verify that the test ★
+# ★ ★ goes red without the guard — it just does so through THIS ★
+# ★ ★ self-check firing, before a single `rm` runs. ★
+if ! grep -q "must be under a temporary directory" "$BUILDER"; then
+    printf 'REFUSING TO RUN: the builder (%s) no longer carries its output-directory whitelist.\n' "$BUILDER" >&2
+    printf 'The refusal cases below hand it real system paths, and without the whitelist\n' >&2
+    printf 'they would execute rm -rf on them. This is the red-check firing safely:\n' >&2
+    printf 'the test fails HERE, before any deletion, instead of after one.\n' >&2
+    exit 1
+fi
+
 refuse_expects() {
     what=$1
     target=$2
