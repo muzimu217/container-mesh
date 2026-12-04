@@ -935,19 +935,42 @@ func checkMutationEvidence(ev *resolver, c cell, id string) mutationFinding {
 	pointers := mutationPointers(c.evidence)
 
 	// ★ ROUTE (a): THE MUTATION POINTERS.
+	//
+	// ★ ★ EVERY POINTER IS CHECKED, NOT JUST THE FIRST THAT HOLDS. ★ ★
+	// ★ The loop used to return on the first pointer whose record ★
+	// ★ held — which meant the row's second and third pointers were ★
+	// ★ never examined at all. A probe proved what that hid: F2's ★
+	// ★ second pointer and C3's second pointer were both broken, and ★
+	// ★ had been since they were written, because each row's FIRST ★
+	// ★ pointer carried the record and the loop stopped there. ★
+	// ★
+	// ★ ⇒ Each pointer in the evidence column is a written claim: ★
+	// ★ "this names a record of one of this row's guards". A claim ★
+	// ★ that has drifted is false whether or not a neighbour still ★
+	// ★ holds, so every one of them has to hold. ★
 	for _, mp := range pointers {
 		outcome, why := ev.checkMutationRecord(mp, guards)
-		if outcome == mutationOK {
-			// The row has its mutation evidence. Nothing else to check.
-			return f
+		if outcome != mutationOK {
+			f.violations = append(f.violations, fmt.Sprintf(
+				"the mutation evidence %q does not hold: %s", mutationPrefix+mp.path+":"+itoa(mp.line), why))
 		}
-		f.violations = append(f.violations, fmt.Sprintf(
-			"the mutation evidence %q does not hold: %s", mutationPrefix+mp.path+":"+itoa(mp.line), why))
 	}
 	if len(f.violations) > 0 {
 		// The row TRIED the mutation route and got it wrong. That is
 		// reported as it is — the manual route is not a fallback for a
 		// broken pointer.
+		return f
+	}
+	if len(pointers) > 0 {
+		// ★ EVERY POINTER HELD: the row has its mutation evidence, ★
+		// ★ and the route is done. ★ This return is what the first ★
+		// ★ version of this loop did implicitly — it returned the ★
+		// ★ moment one pointer held — and when the loop was changed ★
+		// ★ to check every pointer, the success return was lost: the ★
+		// ★ function fell through to the manual-re-test route, found ★
+		// ★ no declaration, and reported forty-seven proven rows as ★
+		// ★ unproven. ★ A guard change is not done until the passing ★
+		// ★ case still passes. ★
 		return f
 	}
 

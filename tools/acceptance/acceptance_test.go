@@ -794,23 +794,37 @@ func TestALinePointerMustPointAtSomethingAboutTheCell(t *testing.T) {
 		t.Fatalf("the real ledger is refused by the content rule:\n%s", strings.Join(msgs, "\n"))
 	}
 
-	// ★ A POINTER ONE LINE OFF IS STILL ACCEPTED. The real ledger's own
-	// F8 row points at docs/DEV-KPI.md:826, and the line that says
-	// "reboot" is that very line — one line further down (827) is
-	// still inside the window. A rule that demanded the pointed line
-	// itself carry the term would refuse the ledger's own pointer, so
-	// the window is a window.
+	// ★ A POINTER ONE LINE OFF IS STILL ACCEPTED. The real ledger's
+	// own F8 row points into docs/DEV-KPI.md, and a line one away is
+	// still inside the ±25-line window. A rule that demanded the
+	// pointed line itself carry the term would refuse the ledger's own
+	// pointer, so the window is a window.
 	//
-	// ★ ⇒ THE LINE ONE ABOVE IS NOT A COUNTER-CASE, AND THAT IS NOW
-	// ★ ⇒ A RULE OF ITS OWN: docs/DEV-KPI.md:825 is the D3 row, and a
-	// ★ ⇒ pointer that lands on ANOTHER CELL'S ROW names that cell.
-	// ★ ⇒ ⇒ The cell-row rule (anchor_cellrow.go) refuses it, and it
-	// ★ ⇒ ⇒ should: the drift it catches is the one that actually
-	// ★ ⇒ ⇒ happened to this very row.
-	near := mutateEvidence(t, base, "F8", "docs/DEV-KPI.md:826", "docs/DEV-KPI.md:827")
+	// ★ WHICH LINE "ONE AWAY" NAMES IS READ, NOT HARDCODED — and that ★
+	// ★ is the whole lesson of this row: the KPI board is rewritten ★
+	// ★ every round, so F8's row has been at 319, 826, 855 and 859 ★
+	// ★ over four rounds, and a test that pinned any one of those ★
+	// ★ numbers went red on a CORRECT ledger the next time the board ★
+	// ★ was edited. ★
+	//
+	// ★ ⇒ The counter-case is derived from the row's CURRENT pointer: ★
+	// ★ the first nearby line that is NOT another cell's table row. ★
+	// ★ (A line that IS another cell's row is refused by the cell-row ★
+	// ★ rule, and it should be — that drift is the thing the rule ★
+	// ★ exists for, and it happened to this very row.) ★
+	f8Pointer := f8DevKPIPointer(t, base)
+	if f8Pointer == 0 {
+		t.Fatal("the F8 row carries no docs/DEV-KPI.md line pointer; " +
+			"this counter-case is derived from it and cannot run")
+	}
+	offLine := oneLineOffThatIsNotACellRow(t, f8Pointer)
+	near := mutateEvidence(t, base, "F8",
+		"docs/DEV-KPI.md:"+itoa(f8Pointer),
+		"docs/DEV-KPI.md:"+itoa(offLine))
 	if msgs := violationsOf(t, near); len(msgs) > 0 {
-		t.Fatalf("a pointer one line away from the matching line was refused; "+
-			"the window has to be a window:\n%s", strings.Join(msgs, "\n"))
+		t.Fatalf("a pointer one line away from the matching line (F8 at %d, aimed at %d) "+
+			"was refused; the window has to be a window:\n%s",
+			f8Pointer, offLine, strings.Join(msgs, "\n"))
 	}
 
 	// ★ THE CLI MUST SEE IT TOO.

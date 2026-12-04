@@ -369,12 +369,31 @@ func (r *resolver) resolve(p string) (evidenceKind, error) {
 		if err := r.checkTracked(mp.path); err != nil {
 			return evidenceNone, err
 		}
-		n, err := countLines(filepath.Join(r.root, mp.path))
+		path := filepath.Join(r.root, mp.path)
+		n, err := countLines(path)
 		if err != nil {
 			return evidenceNone, err
 		}
 		if mp.line > n {
 			return evidenceNone, fmt.Errorf("%s has %d lines, so line %d does not exist", mp.path, n, mp.line)
+		}
+		// ★ ★ ★ A MUTATION POINTER OBEYS THE SAME ROW RULE. ★ ★ ★
+		//
+		// ★ The rule a pointer may not land on ANOTHER CELL'S ROW ★
+		// ★ used to be applied to plain pointers only, because this ★
+		// ★ branch returned before resolveLines was ever reached. ★
+		// ★ A probe proved what that meant: a mutation pointer aimed ★
+		// ★ at another cell's table row was ACCEPTED — C1's pointer ★
+		// ★ sat on B6's row and C8's on E2's, both from the day they ★
+		// ★ were written, and the tool passed them for weeks. ★
+		//
+		// ★ ⇒ The same rule, the same line, the same refusal. ★
+		lines, err := cachedLines(path)
+		if err != nil {
+			return evidenceNone, err
+		}
+		if err := checkPointerDoesNotNameAnotherCell(lines, mp.line, r.cellID); err != nil {
+			return evidenceNone, fmt.Errorf("%s:%d: %v", mp.path, mp.line, err)
 		}
 		return evidenceMutation, nil
 	}
