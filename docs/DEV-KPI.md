@@ -926,7 +926,7 @@ systemd unit）· CI 里跑它的三个步骤 · `.team/hub-certify-loop.sh` 整
 | **F6** | 三个出货 unit 都是 `RestartSec=5s` ⇒ **字面「≤5s」不可达**（实测 5.04–5.16s；对照 1s/2s/5s ⇒ 1.03/2.05/5.04s ⇒ **恢复 = RestartSec + 调度**）。**★ 「60s 窗口第 5 次崩溃 ⇒ 永久 failed」这条机制出货 unit 注释里本就写着**，`packaging/unit_invariants_test.go` 两条守卫实测 PASS | **三选一（后果已全部查明）**：(a) 只改判据口径 · (b) 改 `RestartSec`（**实测守卫不会挡** —— 60 s 窗口仍长于 1×4 = 4 s；**真正的代价是崩溃预算消耗更快**）· (c) 拆成两格（**「崩溃预算耗尽后不永久躺平」目前谁都没写进判据**）+ 裸机数字（第 2 次催办已发，alpha id=62） |
 | **E4** | **层级已坐实**：E2E 封印在 relay frame 里（`relaytrunk.go:669`），relay frame 跑在 QUIC/TLS 之上（`direct.go:490` `deviceTLS()` · `:672` `quic.Listen`）⇒ **网线上永远是 TLS 密文，「关掉 E2E 就抓到明文」架构上不可达** | **判据要改写**：「正向对照」的真实含义只能是「**这套抓包装置有能力在明文确实在线上时看到它**」—— **不写清楚，这一格谁都证明不了** |
 | **D3** | 规范页 8 个示意名 · 判据「命中 0 个」字面未达成 | 网主在「改前端重建产物」与「正式豁免写进判据」之间拍板 |
-| **F8** | reboot 恢复 | **需网主授权重启** 175.24.139.148，或给一台可重启的 disposable VM |
+| **F8** | reboot 恢复 | **已结 ✔（2026-12-06）**：网主指派可重启一次性 VM 8.155.143.49——reboot ×2 锚点自动恢复（NRestarts=0）、Mac 常驻成员自动回归（面板双方 online:True）；systemd 239 兼容问题另记裁定项 |
 
 **★ 本地门禁全绿**（Round 132）：gofmt · vet · build · `go test ./... -race -count=1` 全绿 ·
 `bash tests/run-tests.sh --verbose --large` **49 通过 / 0 失败** · `packaging/install_test.sh` ok ·
