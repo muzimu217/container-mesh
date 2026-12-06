@@ -407,18 +407,17 @@ const (
 	// relayMaxReceiveWindow is the ceiling the window grows towards.
 	relayMaxReceiveWindow = 64 << 20
 
-	// quicHandshakeTimeout is how long a handshake may take before the
-	// attempt is abandoned.
+	// quicHandshakeTimeout is the base every dial budget is derived from.
 	//
-	// quic-go's own default is five seconds, which is too short on a
-	// loaded machine; this project raised it to twenty. But a dialer
-	// whose CONTEXT is shorter than the handshake it waits for cancels
-	// the handshake before it can finish — the peer is ready and the
-	// dialer has already given up. That showed up as
+	// quic-go's own default handshake timeout is five seconds, which is
+	// too short on a loaded machine; this project raised its own number
+	// to twenty. But a dialer whose CONTEXT is shorter than the handshake
+	// it waits for cancels the handshake before it can finish — the peer
+	// is ready and the dialer has already given up. That showed up as
 	// "quic dial relay …: context deadline exceeded" on a busy machine,
 	// with nothing wrong at either end.
 	//
-	// So: every dial budget is derived from this constant — and the
+	// So: every dial budget is this constant plus a margin — and the
 	// TRANSPORT's own ceiling is a separate, SHORTER number
 	// (quicTransportHandshakeTimeout), because quic-go abandons the
 	// handshake at HandshakeIdleTimeout whatever the caller's context
@@ -438,7 +437,7 @@ const (
 // peer rather than a slow one.
 //
 // The gap between the two is the room a slow machine needs: the
-// transport gives up at 20 s, and the dialer's own budget (20 s + 10 s)
+// transport gives up at 15 s, and the dialer's own budget (20 s + 10 s)
 // is the last word.
 const quicTransportHandshakeTimeout = 15 * time.Second
 
@@ -1463,7 +1462,7 @@ type DialConfig struct {
 	Target identity.DeviceID
 	// Endpoints are the target's candidates, tried in order.
 	Endpoints []string
-	// HandshakeTimeout bounds each endpoint attempt (0 = 10 s).
+	// HandshakeTimeout bounds each endpoint attempt (0 = 30 s).
 	HandshakeTimeout time.Duration
 	// Kind is the session kind: "ping" or "dial" (empty = "dial").
 	Kind string
@@ -1501,8 +1500,8 @@ func DialDirect(ctx context.Context, cfg DialConfig) (*Link, error) {
 	}
 	if cfg.HandshakeTimeout <= 0 {
 		// The budget must outlast the handshake quicConfig allows
-		// (quicHandshakeTimeout). A shorter one cancels the handshake
-		// before it can finish.
+		// (quicTransportHandshakeTimeout). A shorter one cancels the
+		// handshake before it can finish.
 		cfg.HandshakeTimeout = quicHandshakeTimeout + 10*time.Second
 	}
 	// Defense in depth for D-1: a wildcard endpoint in the member view can
@@ -2144,15 +2143,16 @@ func dialRelayOne(ctx context.Context, addr *net.UDPAddr, dev *identity.Device, 
 	}
 	// The dial's budget must OUTLAST the handshake it is waiting for.
 	//
-	// quicConfig sets HandshakeIdleTimeout to 20 s (the handshake needs
-	// that long on a slow or loaded machine), and a dial context
-	// shorter than the handshake cancels the handshake before it can
-	// finish — the peer is ready and the dialer has already given up.
+	// quicConfig sets HandshakeIdleTimeout to quicTransportHandshakeTimeout
+	// (15 s), and a dial context shorter than the handshake cancels the
+	// handshake before it can finish — the peer is ready and the dialer
+	// has already given up.
 	// That produced "quic dial relay …: context deadline exceeded" on
 	// a loaded machine, with nothing wrong with either end.
 	//
-	// So the budget is the handshake timeout PLUS a margin for the
-	// stream opening that follows it.
+	// So the budget is the handshake base PLUS a margin for the stream
+	// opening that follows it: it is the last word, after the transport's
+	// own ceiling.
 	dialBudget := quicHandshakeTimeout + 10*time.Second
 	cctx, cancel := context.WithTimeout(ctx, dialBudget)
 	defer cancel()

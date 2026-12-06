@@ -1786,32 +1786,32 @@ func TestProfileTrunkTransferCPU(t *testing.T) {
 // timeout on the ANSWER to the open record, before a single byte of the
 // body moves. Different phase, different fix.
 //
-// ★ ★ ★ AND NOW IT ASSERTS. ★ ★ ★
+// AND NOW IT ASSERTS.
 //
-// ★ ★ ★ The cell used to be GATED and REPORT-only: it walked the rounds ★ ★ ★
-// ★ ★ ★ and printed where the join connection stopped taking new ★ ★ ★
-// ★ ★ ★ streams, and it never failed on anything. ★ ★ ★ ★ ★
-// ★ ★ ★ ★ ★ ⇒ That is why the defect lived for a month: ★ ★ ★ ★ ★
-// ★ ★ ★ ★ ★ ★ the measurement ran only on demand, ★ ★ ★ ★ ★
-// ★ ★ ★ ★ ★ ★ ★ and even when it ran, ★ ★ ★ ★ ★
-// ★ ★ ★ ★ ★ ★ ★ ★ its result was a LOG LINE and not a VERDICT. ★ ★ ★ ★ ★
-// ★ ★ ★ ★ ★
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ AND THE FIX IS **NOT IN YET**. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ The defect is real, and it is now a FAILING cell. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ But the fix needs one more piece of work: the credit ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ has to come back on the side that RECEIVES the ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ stream, and every placement that was tried ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ either competed with that stream's reader or ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ killed the transfer that was in flight. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ The measurements are in the round log; the cell ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ below is what says it is still broken. ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒
-// ★ ★ ★ ★ ★ ★ ⇒ The cell is STILL gated — it walks 120 rounds over a ★ ★ ★
-// ★ ★ ★ ★ ★ ★ ★ relay, and that is a real cost. ★ ★ ★ ★ ★
-// ★ ★ ★ ★ ★ ★ ★ But it is now a FAILING cell rather than a REPORT, ★ ★ ★
-// ★ ★ ★ ★ ★ ★ ★ ★ and the cheap guard beside it runs every time. ★ ★ ★
-// ★ ★ ★ ★ ★
+// The cell used to be gated and report-only: it walked the rounds and
+// printed where the join connection stopped taking new streams, and it
+// never failed on anything. That is why the defect lived for a month: the
+// measurement ran only on demand, and even when it ran, its result was a
+// log line and not a verdict.
+//
+// AND THE FIX IS NOT IN YET.
+//
+// The defect is real, and this is now a failing cell. The fix needs one
+// more piece of work: the credit has to come back on the side that
+// RECEIVES the stream, and every placement that was tried either competed
+// with that stream's reader or killed the transfer that was in flight.
+// The measurements are in the round log; the cell below is what says it
+// is still broken.
+//
+// The cell is STILL gated: it walks 120 rounds over a relay, and that is a
+// real cost. It is a failing cell rather than a report.
+//
+// There is NO cheap guard beside it that runs every time. This comment
+// used to say there was one, and there never was: an every-run guard for
+// this defect would be red for as long as the defect is unfixed, and a red
+// test in the default suite is a red gate. Until the fix lands, the gated
+// cell is the only verdict, and the defect is registered in the candidate
+// pool (docs/PLAN.md section 8).
 func TestProfileTrunkTheJoinConnectionRunsOutOfStreamCredit(t *testing.T) {
 	if os.Getenv("CMESH_TRUNK_PROFILE_SWEEP") == "" {
 		t.Skip("the stream-credit cell walks 120 rounds over the relay; " +

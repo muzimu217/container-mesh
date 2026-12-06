@@ -27,8 +27,9 @@ import (
 // is worth retrying. The fixtures here used to dial ONCE and throw the
 // error away (`_ = JoinRelayTrunk(...)`). That is a caller failing
 // silently, and under a -race run on a loaded machine one starved
-// handshake — the dial budget is twenty seconds (quicHandshakeTimeout,
-// direct.go) — was enough: the dial died, nothing said so, and the poll
+// handshake — the dial budget is thirty seconds (quicHandshakeTimeout
+// plus a ten-second margin, direct.go) — was enough: the dial died,
+// nothing said so, and the poll
 // below waited out its whole 45-60 second budget for a join that was
 // never coming. Three gate runs were lost to exactly that shape
 // (rounds 108, 110, 111), also because the fixtures logged nothing:
@@ -57,11 +58,13 @@ func dialJoinUntilJoined(t *testing.T, wait time.Duration, joined func() bool, c
 				return
 			default:
 			}
-			// A nil return means the served session ended (a drop); a
-			// non-nil one is the dial or the serve failing.
-			why := fmt.Sprintf("the join session ended (returned %v)", err)
-			if err != nil {
-				why = fmt.Sprintf("the join dial failed: %v", err)
+			// JoinRelayTrunk never returns nil. An established
+			// connection that ended comes back in the ErrRelayJoinEnded
+			// class, with its cause one Unwrap in; anything else is the
+			// dial, or the join itself, failing.
+			why := fmt.Sprintf("the join dial failed: %v", err)
+			if errors.Is(err, ErrRelayJoinEnded) {
+				why = fmt.Sprintf("the join connection ended (%v)", errors.Unwrap(err))
 			}
 			select {
 			case dials <- fmt.Sprintf("%s — redialing in %s", why, backoff):
