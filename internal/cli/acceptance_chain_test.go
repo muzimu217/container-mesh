@@ -260,6 +260,13 @@ func chainDigestOf(b []byte) string {
 // builder passes --relay-trunk as well.
 func chainNewAnchorWithTrunk(t *testing.T) *m4Anchor {
 	t.Helper()
+	return chainNewAnchorWithTrunkLine(t, "pubkey.hex ")
+}
+
+// chainNewAnchorWithTrunkLine is chainNewAnchorWithTrunk with the caller
+// choosing which key line of `account show` the anchor is started with.
+func chainNewAnchorWithTrunkLine(t *testing.T, keyLine string) *m4Anchor {
+	t.Helper()
 	dir := t.TempDir()
 	env := m4PrivateEnv()
 
@@ -272,12 +279,12 @@ func chainNewAnchorWithTrunk(t *testing.T) *m4Anchor {
 		"--account-passphrase", m4Pass)
 	accountPub := ""
 	for _, line := range strings.Split(shown.Stdout, "\n") {
-		if strings.HasPrefix(line, "pubkey.hex ") {
-			accountPub = strings.TrimSpace(strings.TrimPrefix(line, "pubkey.hex "))
+		if strings.HasPrefix(line, keyLine) {
+			accountPub = strings.TrimSpace(strings.TrimPrefix(line, keyLine))
 		}
 	}
 	if accountPub == "" {
-		t.Fatalf("the anchor's account show printed no pubkey.hex line:\n%s", shown.Stdout)
+		t.Fatalf("the anchor's account show printed no %q line:\n%s", keyLine, shown.Stdout)
 	}
 
 	addr := m4FreePort(t)
@@ -323,6 +330,26 @@ func chainNewAnchorWithTrunk(t *testing.T) *m4Anchor {
 	}
 	a.dev = m4LoadDevice(t, dir, m4Pass)
 	return a
+}
+
+// TestTheAnchorTakesTheBase64LineOfAccountShow pins the other half of a
+// promise the flag makes in its own help: --account-pub takes the account
+// key "base64 or hex", and `cmesh account show` prints both lines.
+//
+// Every test in this package that starts a real anchor handed it the hex
+// line, so the base64 line had no test that read it. An external tester
+// reported that the base64 line left enrollment disabled and the join got
+// an HTTP 404. It did not reproduce here: an anchor started with the
+// pubkey.b64 line installs enrollment, and a member joins through a
+// credential exactly as it does against the hex line.
+func TestTheAnchorTakesTheBase64LineOfAccountShow(t *testing.T) {
+	a := chainNewAnchorWithTrunkLine(t, "pubkey.b64 ")
+	if strings.Contains(a.stderr.String(), "credential enrollment disabled") {
+		t.Fatalf("an anchor started with the pubkey.b64 line says enrollment is disabled:\n%s",
+			a.stderr.String())
+	}
+	cred, _ := chainMakeCredential(t, a, 1, time.Hour)
+	chainCredJoin(t, false, cred)
 }
 
 // chainNewRelayFixtureWithRate is newM4CLIRelayFixtureWithQuota with the
