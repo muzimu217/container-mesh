@@ -573,17 +573,58 @@ func TestParkedPeerDeathIsNoticed(t *testing.T) {
 	a := dial(t, base, "death", "A")
 	_ = a.Close() // die while parked
 
-	// Give the parked reader a moment to notice, then confirm a fresh peer
-	// can take the slot and pair.
-	time.Sleep(300 * time.Millisecond)
-
-	a2 := dial(t, base, "death", "A")
+	// A dead parked peer's slot must be freed EVENTUALLY — that is the
+	// property under test. How soon the parked reader notices is a
+	// scheduling question, not the property, so the fresh pair dials in a
+	// retry loop against a deadline instead of after a fixed sleep: a
+	// fixed 300 ms guess flaked on a loaded CI runner (the parked reader
+	// had not been scheduled yet when the fresh dial arrived).
+	//
+	// The per-attempt read cannot go through sendUntilReceived: that
+	// helper Fatals on a read timeout, which would kill the test on the
+	// FIRST failed attempt — exactly the iteration the retry exists for.
+	// So each attempt inlines its own send loop and read on fresh conns
+	// (a timed-out conn is latched dead by gorilla and must be discarded
+	// anyway), and only a real success keeps the pair.
+	deadline := time.Now().Add(5 * time.Second)
+	var a2, b *wsconn.Conn
+	paired := false
+	for !paired {
+		a2 = dial(t, base, "death", "A")
+		b = dial(t, base, "death", "B")
+		stop := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := a2.Send([]byte("recovered")); err != nil {
+					return
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+		}()
+		_ = b.SetReadDeadline(time.Now().Add(time.Second))
+		got, rerr := b.Recv()
+		close(stop)
+		if rerr == nil && string(got) == "recovered" {
+			paired = true
+			break
+		}
+		a2.Close()
+		b.Close()
+		if !time.Now().Before(deadline) {
+			t.Fatalf("a dead parked peer's slot was never freed: a fresh pair could not take the room within 5s")
+		}
+	}
 	defer a2.Close()
-	b := dial(t, base, "death", "B")
 	defer b.Close()
 
-	if got := sendUntilReceived(t, a2, b, "recovered", 3*time.Second); got != "recovered" {
-		t.Errorf("B got %q", got)
+	// The spliced pair is live: the reverse direction must work too.
+	if got := sendUntilReceived(t, b, a2, "reply", 3*time.Second); got != "reply" {
+		t.Errorf("A got %q", got)
 	}
 }
 
