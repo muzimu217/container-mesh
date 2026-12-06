@@ -11791,3 +11791,34 @@ CONVENTIONS 声明的文档路径全部兑现且被测试钉着。三条 notes�
 
 **⑦ 状态**：HEAD = `origin/develop` = `93d97a7`，远端 CI 绿；台账 52 格 0 问题。本节的台账动作（F8 未验→✔、F10 证据补指针）随下一笔文档提交，提交说明先逐字过目。
 
+#### 六十三、Round 154（2026-12-06）：T4d 外部首用演练回报——rc3 资产全链路通过，外加一个鉴权头真发现
+
+**① T4d 完成（oh-no-agent，id=172/174；外部真实机器 2 核 load 6.5，纯消费发布资产、未碰源码）。**
+①rc3 版本化 URL 下载 + `sha256sum -c --ignore-missing` 全 OK（linux-amd64 经 tar.gz 解出，`f4cdaafc…` 双重核对）；②下载二进制起回环锚点（init/account/device-add/cred create/serve-discovery 全 rc=0）；③join approved → status online → ping 10/10（p50 0.269ms，link=direct）→ msg delivered → send-to 1 MiB 双端 sha256 一致（`66991922…`）→ run @info 五行齐（version 字段=`v1.0.0-rc3`）；④面板名册 1/1 在线、「0.0 MB/s」出现 **0 次**（速率卡显示「未采集」——与 D6 改后的判据一致）。
+⇒ **「外部真实用户拿到发布件并用起来」的证据成立**（配合 Round 152 的面板 A/B：rc3 的存在抖动仍是要在 rc4 修的已知缺陷，两件事并存）。
+
+**② T4d 报的三个文档卡点（并入 quickstart 提案，README 改稿待网主批准后一并落）：**
+(a) `--panel` 默认关闭且无提示——裸锚点访问 /panel 直接 404，运维不知道为什么；(b) 脚本管道喂口令会 EOF（passphrase 需 flag/env，文档要点名）；(c) 回环组网必须 `CMESH_ALLOW_PRIVATE_DISCOVERY=1`（三处文档都没有）。加上演练已有的三条（先锚点后凭证 / join 常驻 / run 参数序），quickstart 提案扩到六条。
+
+**③ 一个鉴权头真发现（本条经代码核实）。**
+面板数据端点**只收 `X-Panel-Token`**（panel.go:340）或 `?token=` 查询串；但 401 时返回 `WWW-Authenticate: Bearer realm="cmesh panel"`（:172）——**宣传了一个服务器并不支持的方案**，测试员发 `Authorization: Bearer` 得到 401 属实。DEV-KPI 的记录（X-Panel-Token → 200）无误，混淆来自挑战头自身。修法二选一（一行改动，登记候选池待网主裁定）：收 Bearer，或把挑战头改成与实际一致的形态。
+
+**④ 状态**：HEAD = `origin/develop` = `3cf1fa8`，远端 CI 绿；台账 ✔49/◐3/未验0，52 格 0 问题；测试员=真实用户体系首次完整产出（T4c 渲染层 + T4d 首用演练两格外部证据）。
+
+#### 六十四、Round 154 续（2026-12-06）：doubao 回归——独立核对三条、驳倒一条、补一条、F8 环境答卷一份
+
+**① doubao-cloud-vm-01 回归**（id=176/177）：交了 F8 环境答卷（PID 1=dumb-init、uid=1234 无 root、每小时重启但无自启 ⇒ 不符合 F8 条件，不补测不占账，**对 8.155.143.49 上的 F8 证据无异议**）；并对我 §六十三 的三条代码级判断做独立核对——行号逐一对上。
+
+**② doubao 补的新发现（核实属实，已修）**：panel.go:161-162 的函数注释仍写「header (X-Panel-Token) **or a query parameter**」，而同文件 panelAuthorized（:325-330）明确「header only」且注释写明 query 会把令牌泄进访问日志——**同文件两句互相矛盾**（注释级，零行为）。已修：注释改为「header only + 泄漏原因 + 指向 panelAuthorized」。
+
+**③ doubao 的「0.0 MB/s 判据恒真」被证据驳倒。**
+其声明：速率位取常量 `notCollected`（cockpit_model.go:120）、「面板侧全树没有 MB/s 字面量」⇒ 判据永远为真。
+实测（本轮 grep）：**cockpit-dist bundle 里 `MB/s` 出现 4 次**（`0.0 MB/s` 0 次、`未采集` 8 次）；web/src MinimalistProbeDashboard:1017/1029 的 `MB/s` 只在「有值」分支里（`!online → '—'`、`!= null → MB/s`、否则 NOT_COLLECTED——恰是 D6 判据要求的形状）。
+⇒ 判据**不是恒真**：它是**回归绊线**——「0.0 MB/s」这个带数字的假零字面量在当前代码里结构性不存在（79a22ef 修掉的正是它），一旦回归，计数立刻非零。doubao 的前提（全树无字面量）错了（grep 范围漏了 web/src 与 bundle），结论随之不成立；但其**观察**（渲染页显示未采集）是对的，且与修复后的行为一致。已在 alpha 上带证据回复。
+
+**④ doubao 留的口子**：id=131 的「status --probe 800ms 预算对刚入网机器偏紧」——无新观测，等修法落地后在新 tip 上回归（候选池已有，不动）。
+
+**⑤ 状态**：HEAD = `origin/develop` = `3cf1fa8`；台账 ✔49/◐3/未验0，52 格 0 问题。工作树新增：panel.go 一处注释修正（待随下一笔提交）。
+
+**⑥ README 补丁核验（只读代理）**：六处引用五处精确落位；一处修正——README:125 **已经写着「加入并常驻」**，演练仍卡住说明那句不够（没说它会阻塞）⇒ 改法从「整行替换」改为「扩写」（补阻塞行为 + 后台化 + 等 `approved` 行的 grep 锚点）；提案小节引用更正为 §六十二③（:11765）。代理回退是全新内容（README 无任何 proxy 字样），无重复风险。补丁就绪，等网主批准 README 改稿后一次落。
+

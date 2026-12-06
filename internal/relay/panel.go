@@ -158,9 +158,10 @@ func (s *Server) serveEmbedded(w http.ResponseWriter, r *http.Request, body []by
 
 // handleAPIMesh serves the live roster.
 //
-// Authentication: the panel token, as a header (X-Panel-Token) or a query
-// parameter for the browser's first request. The comparison is constant
-// time so a wrong token cannot be probed byte by byte.
+// Authentication: the panel token, in the X-Panel-Token header only —
+// a query parameter would leak the token into access logs and Referers
+// (see panelAuthorized below). The comparison is constant time so a
+// wrong token cannot be probed byte by byte.
 func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
