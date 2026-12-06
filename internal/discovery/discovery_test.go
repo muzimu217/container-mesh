@@ -488,29 +488,45 @@ func TestRegisterCopiesEndpoints(t *testing.T) {
 	}
 }
 
-// TestSubscribeSecondClosesFirst ensures a re-Subscribe does not orphan the
-// first subscriber on a channel nobody will ever signal.
-func TestSubscribeSecondClosesFirst(t *testing.T) {
+// TestSubscribeGivesEveryStreamOfADeviceItsOwnChannel pins the fix for the
+// presence flap.
+//
+// There used to be one channel per device, and a second Subscribe closed the
+// first. That was right for a client that reconnected (its old stream belongs
+// to a dead connection) and wrong for a one-shot command run under a
+// member's identity while the member's join process is up: the join
+// process's stream was the one orphaned, and when the one-shot's own stream
+// closed the device had no stream left. It went offline in every other
+// member's view until the join process reconnected.
+func TestSubscribeGivesEveryStreamOfADeviceItsOwnChannel(t *testing.T) {
 	f := newFixture(t, 1)
 	n := NewNode(f.members)
 
 	ch1, unsub1 := n.Subscribe(f.devices[0].ID())
 	defer unsub1()
-	ch2, _ := n.Subscribe(f.devices[0].ID())
+	ch2, unsub2 := n.Subscribe(f.devices[0].ID())
 
+	// A change reaches both streams, and the older one is not closed.
+	n.Register(announceFor(f.devices[0], []string{"1.1.1.1:1"}), testNow)
+	expectSignalOn(t, ch1, "the first stream")
+	expectSignalOn(t, ch2, "the second stream")
+
+	// One stream ending does not end the other's subscription.
+	unsub2()
+	n.Register(announceFor(f.devices[0], []string{"2.2.2.2:2"}), testNow)
+	expectSignalOn(t, ch1, "the first stream, after the second one left")
+}
+
+// expectSignalOn is expectSignal for one stream's own channel.
+func expectSignalOn(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
 	select {
-	case _, ok := <-ch1:
-		if ok {
-			t.Fatal("first channel received a value; want close")
+	case _, ok := <-ch:
+		if !ok {
+			t.Fatalf("the channel of %s was closed; a stream is never closed by another stream", what)
 		}
 	default:
-		t.Fatal("first channel not closed after second Subscribe")
-	}
-	// The second channel must still be live.
-	select {
-	case <-ch2:
-		t.Fatal("second channel signalled before any change")
-	default:
+		t.Fatalf("expected a notification on %s", what)
 	}
 }
 

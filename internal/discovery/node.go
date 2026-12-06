@@ -53,8 +53,11 @@ type Node struct {
 	// must not take its new connection offline (the reconnect race).
 	sessionTS map[identity.DeviceID]time.Time
 
-	// subs are the connected members receiving pushes.
-	subs map[identity.DeviceID]chan struct{}
+	// subs are the connected members receiving pushes. A device can hold
+	// more than one members stream at a time — its long-running join
+	// process and a one-shot command run under the same identity — so every
+	// stream has a channel of its own.
+	subs map[identity.DeviceID]map[chan struct{}]struct{}
 
 	// streams counts live members-stream connections per device. It is the
 	// fast liveness path (R-2.2's "transport-level break detection"): when a
@@ -79,7 +82,7 @@ func NewNode(members *identity.MemberList) *Node {
 		sessionTS:   make(map[identity.DeviceID]time.Time),
 		endpts:      make(map[identity.DeviceID][]string),
 		relayEndpts: make(map[identity.DeviceID][]string),
-		subs:        make(map[identity.DeviceID]chan struct{}),
+		subs:        make(map[identity.DeviceID]map[chan struct{}]struct{}),
 		streams:     make(map[identity.DeviceID]int),
 		now:         time.Now,
 	}
@@ -327,41 +330,53 @@ func (n *Node) LastSeen(id identity.DeviceID) (time.Time, bool) {
 	return t, ok
 }
 
-// Subscribe registers a member for change notifications. The returned
-// channel is closed on every membership or endpoint change; the subscriber
-// re-reads the state it needs. One channel per change keeps the protocol
-// trivial and drops nothing.
+// Subscribe registers one members stream for change notifications. The
+// returned channel receives a value on every membership or endpoint change;
+// the subscriber re-reads the state it needs. One channel per change keeps
+// the protocol trivial and drops nothing.
+//
+// EVERY STREAM OF A DEVICE GETS ITS OWN CHANNEL, AND A LATER SUBSCRIBE
+// CLOSES NOTHING. There used to be one channel per device, and a second
+// Subscribe closed the first: right for a client that reconnected (its old
+// stream belongs to a dead connection), wrong for a one-shot command run
+// under a member's identity while its join process is up. The join
+// process's stream was the one orphaned, its handler returned, and when
+// the one-shot's own stream closed the device had no stream left — it went
+// offline in every other member's view until the join process reconnected.
+// Measured on one machine, loopback: ten one-shot commands under a
+// member's identity, ten offline spells in another member's view, while
+// the member's listener was up the whole time.
 func (n *Node) Subscribe(id identity.DeviceID) (<-chan struct{}, func()) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	// A second Subscribe for the same device closes the first channel rather
-	// than silently orphaning it: the old subscriber's select would otherwise
-	// block forever on a channel nobody signals (external review finding).
-	if old, ok := n.subs[id]; ok {
-		close(old)
-		delete(n.subs, id)
+	ch := make(chan struct{}, 1)
+	if n.subs[id] == nil {
+		n.subs[id] = make(map[chan struct{}]struct{})
 	}
+	n.subs[id][ch] = struct{}{}
 	// Buffered so notifyAll never blocks on a slow subscriber; a dropped
 	// signal is fine because the next one re-triggers the read.
-	ch := make(chan struct{}, 1)
-	n.subs[id] = ch
 	unsub := func() {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		if n.subs[id] == ch {
-			delete(n.subs, id)
+		if set := n.subs[id]; set != nil {
+			delete(set, ch)
+			if len(set) == 0 {
+				delete(n.subs, id)
+			}
 		}
 	}
 	return ch, unsub
 }
 
 func (n *Node) notifyAll() {
-	for id, ch := range n.subs {
-		select {
-		case ch <- struct{}{}:
-		default:
+	for _, set := range n.subs {
+		for ch := range set {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
 		}
-		_ = id
 	}
 }
 

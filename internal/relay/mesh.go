@@ -571,15 +571,19 @@ func (s *Server) streamMeshMembers(ctx context.Context, conn *wsconn.Conn, id id
 	for {
 		select {
 		case _, ok := <-ch:
-			// A closed subscription means this stream was orphaned: the
-			// device opened a newer members stream and Subscribe closed the
-			// old channel. A closed channel is always ready to receive, so
-			// without checking ok the receive branch would be taken
-			// immediately and forever, and this loop would push a full
-			// snapshot as fast as the socket could write one. Measured on a
-			// real anchor: one one-shot command under a member's identity
-			// turned that member's push rate from 158 B/15 s into
-			// 15.8 MB/15 s (1.05 MB/s), with no upper bound.
+			// A closed subscription would mean this stream was orphaned.
+			// Subscribe no longer closes anybody's channel — every stream
+			// of a device has its own — so this cannot happen today; the
+			// check stays because of what it guards against. When a second
+			// stream under a device DID close the first one's channel, a
+			// closed channel was always ready to receive, and this loop
+			// pushed a full snapshot as fast as the socket could write one:
+			// measured on a real anchor, 15.8 MB in 15 s, with no upper
+			// bound. Returning here stopped the storm and left a quieter
+			// defect: the stream that got orphaned was the member's
+			// long-lived one, and the member went offline in every other
+			// member's view each time a one-shot command ran under its
+			// identity (TestAOneShotStreamUnderAMemberDoesNotTakeItOffline).
 			if !ok {
 				return
 			}
