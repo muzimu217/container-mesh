@@ -2244,95 +2244,114 @@ func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identi
 // the caller's job: it has the log line, and it can decide whether a
 // failure is worth retrying.
 func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string) {
-	// relayTrunkRetryInitial is how long the member waits before
-	// dialling the trunk again, both after a failure and after a
-	// connection that ended on its own.
-	//
-	// It is a named constant because the two uses must agree: the
-	// backoff after a FAILURE grows from here, and the wait after a
-	// connection that ended by itself starts from here too (the
-	// accumulated backoff is for failures, and a trunk that restarted
-	// is not a failure — it is the one node this member can always
-	// reach).
-	const relayTrunkRetryInitial = 2 * time.Second
-	backoff := relayTrunkRetryInitial
+	joinRelayTrunkLoop(ctx, relayTrunkRetryInitial,
+		func() error {
+			return mesh.JoinRelayTrunk(ctx, mesh.RelayJoinConfig{
+				Device:    dev,
+				Resolver:  resolver,
+				Trunk:     trunkID,
+				Endpoints: []string{endpoint},
+				OnSession: func(sess mesh.Session, requester identity.DeviceID, kind string) error {
+					// The relayed session is served with the SAME session
+					// dispatch the direct link uses, so a member-to-member
+					// message that arrives through a trunk is handled
+					// exactly like one that arrives directly.
+					//
+					// The KIND comes from the relay's open record: it is the
+					// kind the requester asked for, so the target serves the
+					// handler that kind always runs.
+					if kind == "" {
+						kind = mesh.KindMsg
+					}
+					return mesh.ServeRelayedSession(kind, requester, sess, mesh.ListenerConfig{
+						OnMessage: func(from identity.DeviceID, text string) {
+							fmt.Fprintf(os.Stderr, "📩 from %s: %s\n", from, text)
+						},
+						InboxDir: inboxDir,
+						OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
+							fmt.Fprintf(os.Stderr, "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
+								from, h.Name, savedPath, h.SHA256[:12], h.Size)
+						},
+					})
+				},
+			})
+		},
+		func(format string, args ...any) { fmt.Fprintf(os.Stderr, format, args...) })
+}
+
+// relayTrunkRetryInitial is how long the member waits before dialling the
+// trunk again after a connection that ended, and where the backoff after a
+// failed dial starts.
+const relayTrunkRetryInitial = 2 * time.Second
+
+// relayTrunkRetryCap bounds the backoff after failed dials: the anchor is
+// the one node this member can always reach, so giving up on it is not an
+// option, and the operator just does not want the log line every two
+// seconds forever.
+const relayTrunkRetryCap = 30 * time.Second
+
+// joinRelayTrunkLoop dials the trunk until the context ends, waiting between
+// dials as relayTrunkRetry says.
+//
+// THE TWO ENDINGS ARE TOLD APART HERE, AND THEY DID NOT USED TO BE.
+// mesh.JoinRelayTrunk never returns nil: an ended connection comes back as
+// an error like every other ending. This loop used to look for nil before
+// it reset anything, so that reset was unreachable and every ending of the
+// connection was counted as one more failed dial. The wait doubled at each
+// anchor restart (2, 4, 8, 16, 32 s) and nothing ever reset it. An external
+// tester measured what that meant on a real deployment: the anchor
+// restarted, and the pure-outbound member was unreachable for 15-18 seconds
+// while it waited out a backoff it had accumulated long before. The class
+// read here is mesh.ErrRelayJoinEnded.
+//
+// join and logf are parameters so that the loop's arithmetic can be read
+// against a scripted sequence of endings.
+func joinRelayTrunkLoop(ctx context.Context, initial time.Duration, join func() error, logf func(string, ...any)) {
+	backoff := initial
 	for {
-		err := mesh.JoinRelayTrunk(ctx, mesh.RelayJoinConfig{
-			Device:    dev,
-			Resolver:  resolver,
-			Trunk:     trunkID,
-			Endpoints: []string{endpoint},
-			OnSession: func(sess mesh.Session, requester identity.DeviceID, kind string) error {
-				// The relayed session is served with the SAME session
-				// dispatch the direct link uses, so a member-to-member
-				// message that arrives through a trunk is handled
-				// exactly like one that arrives directly.
-				//
-				// The KIND comes from the relay's open record: it is the
-				// kind the requester asked for, so the target serves the
-				// handler that kind always runs.
-				if kind == "" {
-					kind = mesh.KindMsg
-				}
-				return mesh.ServeRelayedSession(kind, requester, sess, mesh.ListenerConfig{
-					OnMessage: func(from identity.DeviceID, text string) {
-						fmt.Fprintf(os.Stderr, "📩 from %s: %s\n", from, text)
-					},
-					InboxDir: inboxDir,
-					OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
-						fmt.Fprintf(os.Stderr, "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
-							from, h.Name, savedPath, h.SHA256[:12], h.Size)
-					},
-				})
-			},
-		})
+		err := join()
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "relay trunk join failed (%v); retrying in %s\n", err, backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			// The backoff grows, but it is capped: the anchor is the one
-			// node this member can always reach, so giving up on it is
-			// not an option — the operator just does not want the log
-			// line every two seconds forever.
-			if backoff < 30*time.Second {
-				backoff *= 2
-			}
-			continue
+		wait, next, ended := relayTrunkRetry(err, backoff, initial)
+		backoff = next
+		if ended {
+			logf("relay trunk connection ended (%v); reconnecting in %s\n", relayJoinEndedCause(err), wait)
+		} else {
+			logf("relay trunk join failed (%v); retrying in %s\n", err, wait)
 		}
-		// The connection worked, so the failure counter starts over.
-		backoff = relayTrunkRetryInitial
-
-		// The connection ended on its own (the trunk restarted). Wait a
-		// beat before dialling again, so a restarting anchor is not
-		// hammered.
-		//
-		// The wait is the INITIAL interval, not the accumulated backoff.
-		//
-		// The backoff only ever GREW (it was declared outside the loop
-		// and reset nowhere), so after a few failed attempts it sat at
-		// its 30-second cap — and a member whose trunk had been up for
-		// a while reconnected after the anchor restarted with THAT wait.
-		// Measured by an external tester: the anchor restarted, and the
-		// pure-outbound member was unreachable for 15-18 seconds while
-		// it waited out a backoff it had accumulated from failures long
-		// ago.
-		//
-		// A successful connection RESETS the backoff (it is the failure
-		// counter, after all), and a connection that ends on its own gets
-		// the initial interval: the anchor is the one node this member
-		// can always reach, so reconnecting promptly matters more than
-		// not hammering it.
-		backoff = relayTrunkRetryInitial
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(relayTrunkRetryInitial):
+		case <-time.After(wait):
 		}
 	}
+}
+
+// relayTrunkRetry says how long to wait after one dial of the trunk returned
+// err, what the next FAILED dial costs, and whether err was a connection
+// that worked and then ended.
+//
+// A connection that worked and then ended is not a failure: the dial that
+// landed a moment ago is the one to make again, promptly, and the backoff
+// accumulated from earlier failures does not apply to it.
+func relayTrunkRetry(err error, backoff, initial time.Duration) (wait, next time.Duration, ended bool) {
+	if errors.Is(err, mesh.ErrRelayJoinEnded) {
+		return initial, initial, true
+	}
+	wait = backoff
+	next = backoff
+	if next < relayTrunkRetryCap {
+		next *= 2
+	}
+	return wait, next, false
+}
+
+// relayJoinEndedCause strips the class off an ended connection's error, so
+// that the log line carries the reason and not the classification.
+func relayJoinEndedCause(err error) error {
+	for errors.Is(err, mesh.ErrRelayJoinEnded) && errors.Unwrap(err) != nil {
+		err = errors.Unwrap(err)
+	}
+	return err
 }

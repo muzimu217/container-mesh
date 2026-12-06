@@ -31,13 +31,15 @@ import (
 //
 // The trunk is a different animal. It is a MEMBER of the mesh that
 // forwards between two OTHER members, so it knows both identities and it
-// has to decide whether it will. That decision is the whole of this slice:
-// the control frames (relay open / relay answer) and the authorization
-// state machine that answers them.
+// has to decide whether it will. That decision is the control frames
+// (relay open / relay answer) and the authorization state machine that
+// answers them.
 //
-// There is NO data plane here. No bytes are forwarded, no session is
-// opened, no quota is counted. A granted answer means "this node is
-// willing to carry this relay"; the carrying itself is the next slice.
+// The file also carries what a granted answer starts: the flow is opened
+// (openFlow), its bytes are spliced and its records forwarded between the
+// two legs (splice, forwardRecords), and the quota is charged
+// (chargeBytes). A granted answer means "this node is willing to carry
+// this relay"; those functions are the carrying.
 //
 // The rules this state machine follows come from the trunk audit
 // (/tmp/trunk-r59.md, sections 2.2 and 3.1) and the owner's ruling
@@ -4416,7 +4418,37 @@ func relaySessionFailureLine(requester, kind string, err error) string {
 		requester, kind, err)
 }
 
+// ErrRelayJoinEnded is the class of a join connection that was ESTABLISHED
+// and then ended. JoinRelayTrunk returns an error that matches it with
+// errors.Is whenever the connection worked and later broke; a join that
+// never connected returns some other error.
+//
+// The two are different events for the caller's retry, and they must not
+// share a counter. JoinRelayTrunk never returns nil — an ended connection
+// comes back as an error like every other ending — so without a class the
+// caller cannot tell them apart, and the member's retry loop did not: it
+// treated an anchor restart as one more failed dial, its backoff only ever
+// grew, and it was never reset. See joinRelayTrunkLoop in
+// internal/cli/discovery.go.
+var ErrRelayJoinEnded = errors.New("mesh: the relay join connection ended")
+
+// relayJoinEndedError carries the cause of an ended join connection behind
+// the class above. Unwrap returns the cause, so errors.Is still sees it.
+type relayJoinEndedError struct{ cause error }
+
+func (e *relayJoinEndedError) Error() string {
+	return ErrRelayJoinEnded.Error() + ": " + e.cause.Error()
+}
+
+func (e *relayJoinEndedError) Unwrap() error { return e.cause }
+
+func (e *relayJoinEndedError) Is(target error) bool { return target == ErrRelayJoinEnded }
+
 // JoinRelayTrunk connects a member to a relay trunk and stays connected.
+//
+// It never returns nil: the call ends when the connection ends, and that
+// comes back as an error of the ErrRelayJoinEnded class. A join that never
+// connected returns some other error.
 //
 // The connection is re-established if it drops: the anchor is the one
 // node in the network this member can always reach, so it is the natural
@@ -4525,7 +4557,15 @@ func joinRelayTrunkOnce(ctx context.Context, cfg RelayJoinConfig) error {
 
 	select {
 	case err := <-readDone:
-		return err
+		// The connection was established (the join record went out on
+		// it) and has now ended. That is a different event from a dial
+		// that never connected, and the caller's retry waits
+		// differently after each, so the ending goes back in its own
+		// class with its cause behind it.
+		if err == nil {
+			err = io.EOF
+		}
+		return &relayJoinEndedError{cause: err}
 	case <-ctx.Done():
 		// ★ ★ UNBLOCK THE READ, ★ ★ ★ or the goroutine above would
 		// ★ ★ ★ ★ keep running and hold the socket. ★ ★ ★ ★ ★
