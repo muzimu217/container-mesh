@@ -94,6 +94,18 @@ func TestPanelDataRequiresToken(t *testing.T) {
 		t.Fatalf("the 401 body leaked roster data: %s", body)
 	}
 
+	// ★ THE CHALLENGE MUST NAME THE SCHEME THE SERVER ACTUALLY ACCEPTS.
+	// The endpoint reads the X-Panel-Token header; an external tester sent
+	// Authorization: Bearer because the challenge advertised Bearer — and
+	// got a 401 the hint itself invited. The challenge says X-Panel-Token
+	// and the body names the header, so the hint and the lock agree.
+	if ch := resp.Header.Get("WWW-Authenticate"); !strings.Contains(ch, "X-Panel-Token") || strings.Contains(ch, "Bearer") {
+		t.Fatalf("the 401 challenge does not match the accepted scheme: %q (want X-Panel-Token, no Bearer)", ch)
+	}
+	if !strings.Contains(string(body), "X-Panel-Token") {
+		t.Fatalf("the 401 body does not name the X-Panel-Token header: %s", body)
+	}
+
 	// The LIGHT page is a shell: it may be served, but it holds no state.
 	// (The full cockpit at /panel is a built application and references its
 	// own local asset files; that is checked separately.)

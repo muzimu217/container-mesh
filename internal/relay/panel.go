@@ -170,8 +170,16 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 	if !s.panelAuthorized(r) {
 		// 401 with a hint: the operator needs to know a token is missing,
 		// not that the endpoint is forbidden.
-		w.Header().Set("WWW-Authenticate", `Bearer realm="cmesh panel"`)
-		http.Error(w, "panel token required", http.StatusUnauthorized)
+		//
+		// ★ THE CHALLENGE NAMES THE SCHEME THE ENDPOINT ACTUALLY ACCEPTS.
+		// It used to advertise `Bearer` — a scheme this endpoint does not
+		// read (it takes the custom X-Panel-Token header) — so a client
+		// that followed the hint got a second 401. An external tester
+		// walked exactly that path (Round 154). RFC 9110 allows any
+		// auth-scheme token in the challenge; this one names the header
+		// the endpoint wants, and the body says the same thing.
+		w.Header().Set("WWW-Authenticate", `X-Panel-Token realm="cmesh panel"`)
+		http.Error(w, "panel token required: send the X-Panel-Token header", http.StatusUnauthorized)
 		return
 	}
 	s.mu.Lock()
