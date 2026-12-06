@@ -11463,3 +11463,242 @@ sudo mount_apfs -s com.apple.TimeMachine.2026-12-03-043557.local / /tmp/snap-mou
 **★ ⇒ ★ ★★ **★ ★ CI 口径也如实答了：★ **★ CI 只有单机回环；★ 跨机/NAT/防火墙**没有常驻回归门**，★★ ★★ ★ ★
 **★ ⇒ ★ ★★ **★ ★ ★ ⇒ ★ **★ ★ ★ ★ 真 WAN 证据只有 F10 那一次采样与早年两台真机的安装闭环 —— ★ **★ ★ ★ ★
 **★ ⇒ ★ ★★ **★ ★ ★ ⇒ ★ **★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ **★ ★ ★ ★ 「跨机组网证据目前为 0」**成立**。★★**
+
+#### 五十七、Round 149（2026-12-05）：两个 CLI 真缺陷、一次门禁红的鉴别、审计清单的重推导、T4c 四形态回报
+
+本轮在 `50f6cb1`（`origin/develop` = `513b68c`，领先 19 笔）的工作区里做，全部未提交；提交说明待网主过目。
+
+**① 缺陷一：成员重连退避的复位是死代码（`internal/cli/discovery.go`）。**
+`mesh.JoinRelayTrunk` 从 `e00dae7`（2026-11-22）起不再返回 nil —— 连接建立后断开也以 error 返回。
+而 CLI 的 join 循环把「复位退避」写在 `err != nil` 为假的分支里：那个分支再也进不去，
+复位永远不执行，锚点每重启一次就被记成一次拨号失败，退避 2→4→8→16→32 s 封顶，
+永不归零。外部测试员在真实部署量过后果：锚点重启，纯出站成员干等 15–18 s。
+修法：mesh 侧新增 `ErrRelayJoinEnded` 错误类（`relaytrunk.go`，cause 走 `Unwrap`），
+CLI 侧 `relayTrunkRetry` 把两类事件分开——失败拨号等累积退避并翻倍（封顶 30 s），
+断开的连接等初始 2 s 且退避归零。两条测试：决策表 6 例（`relaytrunk_retry_test.go`）、
+脚本化序列回放（同文件）。变异与红字原文（复原后指纹 `519def765fbd` 核对一致）：
+- 变异 1（`if false && errors.Is(...)`：类别被无视）→ `TestTheTrunkRetryTellsAFailedDialFromAnEndedConnection` 红：
+  `after mesh: the relay join connection ended: EOF with backoff 32s: wait 32s, next 32s, ended false; want wait 2s, next 2s, ended true`
+- 变异 2（断开后 `backoff = wait * 2`：继续翻倍）→ `TestTheJoinLoopDropsTheBackoffAfterAConnectionThatWorked` 红，
+  got 里三连 restart 之后是 `retrying in 2ms / 4ms`（want 1ms）。
+
+**② 缺陷二：一次性命令把成员在别人眼里搞掉线（`internal/discovery/node.go`）。**
+`Subscribe` 一设备只留一个通道，第二条订阅把第一条 close。
+close 过的通道对 select 永远就绪 ⇒ 旧流的推送循环空转（F-1 风暴的根）；
+而成员的 join 进程持有一条长连 members 流，一次性命令（status / mesh ping / msg）在同一身份下开第二条流，
+join 的流被孤立、handler 返回；命令自己的流一关，该设备「没有流了」⇒ 节点快路径判离线、全员收到 offline 推送，
+直到 join 重连。黑盒（本机回环，一次性网络，锚点 + A + B）：从 A 跑 10×status、10×ping、10×msg，
+B 看 A 离线 **10/10/10** 次；修后同脚本 **0/0/0**（基线 15 s 静默段也是 0）。
+修法：`subs` 改为「设备 → 通道集合」，每条流自己的通道，后到的订阅不 close 先到的，`unsub` 只删自己。
+测试：`TestSubscribeGivesEveryStreamOfADeviceItsOwnChannel`（单元）、
+`TestAOneShotStreamUnderAMemberDoesNotTakeItOffline`（relay 端到端）、
+`TestMeshMembersReconnectDoesNotHotPush` 保留 F-1 边界（旧流一次推送后安静）。
+变异 4（还原「一设备一通道、后者 close 前者」）三条全红，红字原文：
+- `discovery_test.go:511: the channel of the first stream was closed; a stream is never closed by another stream`
+- `mesh_reconnect_test.go:120: a one-shot command under a member's identity took the member offline in another member's view: {Cert:{DeviceID:uwqnc2clklrxxo57 …`
+- `mesh_reconnect_test.go:56: snapshot recv: read tcp 127.0.0.1:57002->127.0.0.1:57000: i/o timeout`
+（第三条是 F-1 测试在旧形状下的死法：旧流被孤立，推送再也到不了。）复原后指纹 `0dea761c2a9f` 一致。
+
+**③ `--account-pub` 的 base64 那条（alpha id=152 → 154 → 155）。**
+oh-no 报「传 `pubkey.b64` 那一行时 enrollment disabled、join 404」。本机核验不复现：
+两种形式都装上同一个 handler（disabled 0 次，POST `/mesh/enroll` 403 + 明确拒绝原因）；
+解析段（`parsePubKeyString`、`installEnrollHandler`）自 `513b68c` 起一行未动。
+空值路径复现症状：`--account-pub ""` 不报错、锚点照常起、disabled 1 次、enroll 404 —— 与其所报逐字一致。
+id=155 对方受控 A/B 后撤回并确认根因是取 key 取到空值。
+补了两条测试（此前所有端到端都只喂 hex 行）：`TestTheAnchorTakesTheBase64LineOfAccountShow`（b64 行起真锚点 → cred → join 到 approved）、
+`TestTheAccountKeyFlagReadsBothLinesOfAccountShow`（解析函数，含空白容差与 31 字节拒绝）。
+变异（删 base64 分支）→ 两条红：`accountkey_test.go:33: the pubkey.b64 form is refused: must be base64 or hex of a 32-byte public key`、
+`acceptance_chain_test.go:346: the anchor never came up: Get "http://127.0.0.1:64316/healthz": dial tcp …: connect: connection refused`。
+
+**④ 干道审计清单的重推导（只读代理逐条带指针，我抽查 16 处全部对上；四张全文表在本节末尾）。**
+初报的口径有两处混了：①「16 个超时常量」实际是把无名内联字面量混进具名常量的口径——具名只有 **9 个**；
+②「16 处丢错误」——`_ =` 共 100 处，其中 45 处是良性清理（Close 后的收尾），真问题 **22 处**。
+重推导后的口径已改进 `PLAN.md` §8。初报里「重连退避不复位」一条经读代码复核属实，本轮已修（见 ①）。
+**Round 150 抽验（13 条：表一取 3、表二取 6、表三取 4，见 ⑫）**：4 条 VERIFIED、9 条 CORRECTED——8 条是行号漂移（本轮自己的注释改动所致，表内已按抽验重瞄），1 条是**实质更正：原表二第 4 行（:3175 拒绝答复写入）撤下**——答复记录本就携带 `ans.Class`，请求方看得到类别，只剩写入错误状态被丢，归入良性 ⇒ 表二 22 → **21**，§8 同步。
+
+**⑤ 门禁首轮 RED 与它的鉴别（固定顺序：进程表 → 容器表 → 它在等什么 → 对照 base）。**
+08:59–09:13 整条门禁 12 步：11 步过，`-race` 红在
+`internal/mesh TestTheRelayJoinConnectionSurvivesManyTransfers`：
+`transfer 1 failed (took 15.008541875s): … quic dial relay 127.0.0.1:54321: timeout: no recent network activity`
+—— 第 1 次传输对测试自己 hub 监听器的 QUIC 拨号撞上 `quicTransportHandshakeTimeout`（15 s），
+本项目已记录的负载敏感家族（Round 147 同款签名）。单测隔离 `-race` 跑 5/5 绿（各 ~0.3 s）。
+门禁原句（`go test ./... -race -count=1 -p 4`）在两棵冻结 worktree 上交错 6 轮：
+我的树（50f6cb1+改动，diff 指纹与工作区逐字节同）3/3 绿、base（50f6cb1）3/3 绿，09:22–09:58。
+采样器全程 15 s 一记：load 2.6–7.8/10 核，无一次红。
+**环境事实**：门禁开跑时 swap 已用 12.1/13.3 GiB、数据卷 95% 满（剩 22 GiB）、load ≈3
+——「低 load + 高换页」与「15 s 拨号超时」的形状一致；交错跑窗口内换页仍在走但无红。
+结论：红与本轮改动无关联证据成立；「整条门禁满载」这个复现条件没有被单独钉住，
+复跑（17:45–17:59，load 4.9 起、整树含全部改动）：**12 步全绿**（-race 7 分钟过；e2e 49-0；install/deploy/台账/三架构交叉编译 rc=0）。同一个树、同一句命令：上午的红、交错的 6 绿、傍晚的整条绿，三条证据合起来读——红的条件是那一次满载换页的环境，不是树的内容。6/6 与这一次全绿不等于下一轮不会红，写在这里的是证据不是保证。
+
+**⑥ T4c：渲染层四形态回报（alpha id=152/153，被测 `513b68c`，面板代码与本地 HEAD 逐字节相同）。**
+S0 只有锚点 / S1 锚点+两成员 / S2 kill 一成员 / S3 加一名纯出站成员。
+(a) 设备数 == members 长度：1/1、3/3、3/3、4/4，aria-label 同数；
+(b) 字形 ↔ 图例：四行图例（◈ 锚点 / ● 在线直连 / ◆ 在线但无端点 / ○ 当前离线）与三处逐成员字形
+（3D 标签、顶栏定位、侧栏列表）在四个形态下两两一致；◆ 在 S3 才首次出现，四态凑齐，无多余字形；
+(c) S3 纯出站成员 transport=relay、endpoints=0 —— payload 没有说「带端点的 relay」（D4 的 Go 侧契约同向）；
+(d) D6 侧：四个形态聚合卡都是「未采集」，"0.0 MB/s" 0 次、"MB/s" 0 次。
+**值守判读**：D4 判据的浏览器三件事（数量相等 / 字形与图例互为闭包 / 按字形计数和 == members 长度）全部达成；
+D6 的「成员在线但无人上报」形态四个形态都覆盖。「空名册」形态 T4c 没有跑——锚点自己永远是名册一员，
+真机面板出不来空名册；该形态由仓库侧 payload + bundle 守卫覆盖。
+**建议**：D4 升 ✔；D6 升 ✔（备注里写明空名册那半的覆盖位置）。两格都等你裁定。
+测试员另报两条环境观察：面板令牌存在 localStorage（同浏览器其他页面可读）——已登记候选池；
+`serve-discovery` 必须显式 `CMESH_ALLOW_PRIVATE_DISCOVERY=1` 才收回环发现——本机调试的已知口径。
+
+**⑦ 打包守卫测试进沙箱（`packaging/build_release_test.sh`）。**
+15 个真实路径的拒用例不再真跑 builder：先静态读（四条规则：真删命令必须存在、必须被白名单 case 包住、
+TMPDIR 分支必须存在、脚本必须先于一切真路径拒绝），再在 `env -i PATH=桩目录` 的屏障里跑——
+桩 `rm` 只记日志必退 127，无害探针先自证屏障生效，变异打在副本上（删白名单 case ×6、删 TMPDIR 分支）。
+结构上删不到任何真东西；<1 s 跑完。Go 守卫测试经 `CMESH_BUILD_TEST_SCRATCH` 接进 CI。
+
+**⑧ 性能数字（全回环，n≥5 中位，不代表真机/公网）。**
+一次性 CLI 全程 86–98 ms：真传输 2–6 ms；50 ms 快照轮询 tick（`internal/cli/meshcmd.go:158`）≈52 ms；
+argon2id 设备钥匙加载（time=1/64 MiB）≈37 ms、RSS 66–70 MiB。
+32 MiB 回环传输 10 次中位 0.329 s ≈ 97.5 MiB/s（同一 join 复用下的干道路径）。
+
+**⑨ F8 与文档。**
+alpha id=150 征集可随意重启的 Linux 环境；id=151 oh-no 答无 root（uid 1002），其余三人未回 ⇒ F8 保持未验。
+台账 D4/D6/F8 三行备注已更新为现状；F8/F10 指向 `docs/DEV-KPI.md` 的两条指针随本轮 DEV-KPI 插入重瞄；
+`PLAN.md` §8 两条（流额度那条 12-04 的「已登记」更正 + 本审计清单）在树上。
+
+**⑩ 审计四张全文表**（与 §8 口径一一对应；行号于 Round 150 抽验后重瞄，以 2026-12-05 傍晚工作树为准；未抽验的行按本轮自身注释改动的位移推算——relaytrunk.go +2、direct.go 前 1500 行 −1）。
+
+表一：超时常量（具名 9 个）。
+
+| # | file:line | 常量 | 值 | 钉它的测试 |
+|---|---|---|---|---|
+| 1 | internal/mesh/direct.go:425 | quicHandshakeTimeout | 20s | 只钉顺序（dial_budget_test.go:65，`>=`） |
+| 2 | internal/mesh/direct.go:442 | quicTransportHandshakeTimeout | 15s | 值钉（flake_probe_test.go:99，`2×15s == 30s`） |
+| 3 | internal/mesh/direct.go:1505 | 直连拨号预算 = 20s+10s | 30s | 只钉顺序，且测试拿自己重推的公式作期望（dial_budget_test.go:75-77）⇒ 改常量不红 |
+| 4 | internal/mesh/direct.go:2156 | relay 拨号预算 = 20s+10s | 30s | 同上（dial_budget_test.go:84-85） |
+| 5 | internal/mesh/relaytrunk.go:987 | relayTeardownGrace | 10s | 预算用法（idle/teardown 测试拿常量自己加余量） |
+| 6 | internal/mesh/relaytrunk.go:695 | relayHandshakeTimeout | 30s | 无 |
+| 7 | internal/mesh/relaytrunk.go:990 | relayTeardownPoll | 250ms | 无 |
+| 8 | internal/mesh/direct.go:58 | helloTimeout | 10s | 无 |
+| 9 | internal/mesh/direct.go:1938 | pingReplyTimeout | 1s | 无 |
+
+另有内联字面量 9 处（MaxIdleTimeout 10s / KeepAlivePeriod 3s（direct.go:446-447）、
+SetReadDeadline/SetWriteDeadline 七处 10–60 s（direct.go:1264、:1425、:1674、:1745、:1814、:1834、:1867））、
+两处近义常量（execKillGrace 10s（direct.go:123）、identity.Skew 5s（direct.go:215））不计入具名口径。
+
+表二：把错误丢掉或不落日志的真问题（22 处；`_ =` 全文件 100 处，其余为良性清理，不列）。
+
+| # | file:line | 丢了什么 |
+|---|---|---|
+| 1 | relaytrunk.go:1247 | joiners.Open 的 err 丢弃（有 joiner 但打开失败不落日志）【抽验 ✓】 |
+| 2 | relaytrunk.go:1252 | 直拨 fallback 的 err 同上 |
+| 3 | relaytrunk.go:2647 | SetReadDeadline 失败 ⇒ 握手无界且无声【抽验 ✓】 |
+| 4 | relaytrunk.go:3204 | 流配额答复写失败（同行的拒绝有日志） |
+| 5 | relaytrunk.go:3212-3224 | 速率配额拒绝既不落锚点日志、答复写入也丢【抽验 ✓】 |
+| 6 | relaytrunk.go:3234 | 锚点自己够不着目标这件事从不落本地日志 |
+| 7 | relaytrunk.go:3246/3274/3312 | 「unavailable」三处答复写失败 |
+| 8 | relaytrunk.go:1992/2028 | closeFlowForced 的 err 丢弃（原因类别不上日志） |
+| 9 | relaytrunk.go:3951-3953 | join 连接 AcceptStream 失败，无日志 |
+| 10 | relaytrunk.go:3987 | 未知 ALPN，静默关流 |
+| 11 | relaytrunk.go:3995 | 首记录不可读，静默关流 |
+| 12 | relaytrunk.go:4004-4006 | open 记录 From 与证书 CN 不符（安全相关），静默关流【抽验 ✓】 |
+| 13 | relaytrunk.go:4013 | 未知首记录类型，静默关流 |
+| 14 | relaytrunk.go:4083 | open 记录不可读，静默关会话 |
+| 15 | relaytrunk.go:4088-4089、:4107 | join 身份 pin 拒绝的答复写失败且不落日志（:3172-3174 同类拒绝反而有日志）【抽验 ✓】 |
+| 16 | relaytrunk.go:4110 | ServeRequesterWithFirstFormat 的整个结果丢弃（:3355 的分类错误就死在这里，到不了请求方）【抽验 ✓】 |
+| 17 | relaytrunk.go:4517 | joiner 的 accept 循环退出无日志 |
+| 18 | direct.go:2156 起 dialRelayOne 函数体 | udp.Close/CloseWithError 属良性，但 OpenStreamSync 失败的原因链无日志 |
+| 19 | relaytrunk.go:2687-2690 | 「读 trunk 答复」失败不区分「锚点死了」与「锚点挂着不答」【抽验 ✓】 |
+| 20 | relaytrunk.go:4559-4568 | join 读循环的 err 分类只对建立后的断言成立，建立前失败原因依赖各 dial 自身文本 |
+| 21 | relaytrunk.go:1595-1600 | 拆除路径的 abort/Close 全部 `_ =`（设计如此，但 :1558 附近注释声称的「同类都落日志」与实际不符） |
+| — | （撤下）原第 4 行 :3175 | **更正**：拒绝答复记录本就携带 `ans.Class`（:3175-3179），请求方看得到类别，拒绝本身也有日志（:3172-3174）；只剩写入错误状态被 `_ =` 丢掉，归入良性【Round 150 抽验更正】 |
+
+表三：锚点死/目标离线时请求方只拿裸传输错的缺口（10 行 11 处；已分类且端到端钉住的只有 auth（acceptance_more_test.go:577）与 revoked（:649）两族）。
+
+| # | file:line | 情形 |
+|---|---|---|
+| 1 | relaytrunk.go:2639 | 拨锚点不通：无 sentinel（isTimeoutError 命中才有类） |
+| 2 | relaytrunk.go:2687-2690 | 锚点收了连接但死在答复前（与 #3 同文本）【抽验 ✓】 |
+| 3 | relaytrunk.go:2646-2647 | 锚点挂着不答，30 s 后同 #2 的裸错【抽验 ✓】 |
+| 4 | relaytrunk.go:3355-3361 | trunk 停机中：不写答复 ⇒ 请求方读 EOF，分类错误死在 #16【抽验 ✓】 |
+| 5 | relaytrunk.go:2805-2806 | 未知/空拒绝类别被判成 verdict ⇒ tryPaths（route.go:159-162）在 ErrRefused/ErrAuth 上停，不再试别的 relay【抽验 ✓】 |
+| 6 | relaytrunk.go:2767 | 批准后目标离线：「read the target's hello」裸错 |
+| 7 | relaytrunk.go:2501 | 会话中途目标死（abort code 0，与 #8 不可区分） |
+| 8 | relaytrunk.go:2501 | 会话中途锚点进程死（同上） |
+| 9 | relaytrunk.go:1259（文案 :1232；joiner 侧 :2881/:2884） | joiner 在册但连接已关/已满被报成「has not joined this trunk」【抽验 ✓】 |
+| 10 | relaytrunk.go:3425 | trunk context 结束的强制拆除（伴随 :3234/:3421 无期限） |
+| 11 | relaytrunk.go:4110 | trunk→目标开流无期限（`context.Background()`），配额耗尽时占死一个中转槽位——**额度数字 2026-12-05 已实跑（见 §8 与五十八）**【抽验 ✓】 |
+
+表四：注释/名字与代码相反（10 处；本轮已改 5 处，见 ⑪）。
+
+| # | file:line | 写的 | 实际 |
+|---|---|---|---|
+| 1 | direct.go:1465 | `(0 = 10 s)` | 30 s（:1505）——**已改**（现为 `(0 = 30 s)`） |
+| 2 | direct.go:2147 起 | `HandshakeIdleTimeout to 20 s` | 15 s（quicTransportHandshakeTimeout）——**已改** |
+| 3 | direct.go:440 | `transport gives up at 20 s` | 15 s——**已改**（现为 15 s） |
+| 4 | direct.go:1502-1504 | budget outlast `quicHandshakeTimeout` | 应为 quicTransportHandshakeTimeout——**已改** |
+| 5 | relaytrunk.go:38-41 | 「这里没有数据面」 | 同文件 openFlow / splice / forwardRecords（:1902）/ chargeBytes——**已改**（文件头重写） |
+| 6 | relaytrunk.go:1710 | `ENDS WHEN EITHER SIDE ENDS` | :1721 与实现（:1813-1866）等的是两边都完 |
+| 7 | relaytrunk_joinfixture_test.go:30 | `the dial budget is twenty seconds` | 30 s——**已改**（Round 151，现为 thirty seconds + 说明 10 s 余量） |
+| 8 | flake_probe_test.go:78-79 | `(direct.go:425)` `(direct.go:442)` | 常量现位于 425 / 442——本轮位移恰好把它修正，引用与现实一致（未动） |
+| 9 | acceptance_more_test.go:649 | 测试名「…WithoutTellingTheRequesterWhy」 | :713 断言请求方**会**看到 revoked（Round 148 已记） |
+| 10 | relaytrunk.go:1558 附近 | 「本文件同一条规矩：报类别不报文本」 | :2088/:3068/:4048/:4550 打的是 `%v` 文本 |
+
+**⑪ 表四的处置**：**已改 = 1–5 + 7**（direct.go 四处注释 + relaytrunk.go 文件头重写随「docs(mesh)」那笔提交；7 由 Round 151 补改）。**8 的引用被本轮位移巧合修正**（常量现就在 425/442），未动。**未改 = 6、9、10**：6/10 是行为议题不是注释笔误；9 的名字是历史记录的一部分，Round 148 的台账已写明，改名会让旧指针失配——留 M5/候选池。
+
+#### 五十八、Round 150 续（2026-12-05 傍晚）：流额度从推算变实测、审计抽验更正一条、rc3 原来已经在那里
+
+**① 性能线（本轮）：流额度门控格实跑。**
+`CMESH_TRUNK_PROFILE_SWEEP=1 go test ./internal/mesh -run TestProfileTrunkTheJoinConnectionRunsOutOfStreamCredit -count=1 -v`（10 核，load ≈2.1，30.5 s）：
+**round 101/120 失败**，`the trunk had 1 live flows; the join connection had carried 100 relayed sessions`，
+请求方错误链 `mesh: peer unreachable: mesh: relay: read the trunk's answer: mesh: read the frame header: deadline exceeded`。
+⇒ §8 那行的「第 101 个会话起不再接新流」从读代码推算升级为**实测**（quic-go 默认 `MaxIncomingStreams=100`，与推算一致）；
+「trunk→目标开流无期限占槽位」那一半仍是推算，行内已注明。缺陷本身未修，仍待网主裁定（收口期修 / 带已知问题发布）。
+
+**② 审计抽验线（只读代理，13 条样本，我逐条收了它的引文）。**
+表一取 3、表二取 6、表三取 4：**4 VERIFIED / 9 CORRECTED / 0 不可验**。
+9 条 CORRECTED 里 8 条是行号漂移（本轮自己的注释改动把行推了 ±1–3 —— 表内已全部按实读重瞄），
+**1 条是实质更正**：原表二第 4 行（拒绝答复写入 :3175）**撤下**——
+答复记录本就携带 `ans.Class`（:3175-3179），请求方看得到类别，拒绝本身有日志（:3172-3174），
+只剩写入错误状态被 `_ =` 丢掉，归入良性 ⇒ 表二 **22 → 21**，§8 与 DEV-KPI 同步改口。
+**顺带核死了一件事**：dial_budget_test.go 两条「只钉顺序」的断言，期望值是测试自己重推的公式
+（:75/:84 的 `quicHandshakeTimeout + 10*time.Second`），**把 direct.go:1505 的默认预算改成 +20s 它们照样绿**——
+「改常量不红」从判断变成实读结论。
+另：我上一节 ⑪ 把 joinfixture 那条错记成「已改」，实际没改——已在 ⑪ 当场更正（它仍在树上，随下一笔注释清理）。
+
+**③ rc3 就绪线（只读代理，gh 只读 + git 只读）。**
+**`v1.0.0-rc3` 已经存在**：2026-12-02 发布、prerelease、**20 个资产**（6 版本化二进制 + 6 tar.gz + 6 latest 别名 + install.sh + SHA256SUMS，与 mkrelease 矩阵一致）、构建自 `979d69d`（PLAN.md:140），**落后当前 tip 21 笔**。
+⇒ M4-8 真正没结的只剩 **README**：README.md:26-52、:81 全部仍指 rc1，其中 :29「darwin/amd64 与 windows 资产尚未上传」一句**已与 rc3 现状相反**。
+另抓到一处过期数字：PLAN §1 写「rc2 落后 develop 127 笔」，实测 `git rev-list --count 337a364..HEAD` = **222**（§1 已改）。
+等网主三选一：改 README 指 rc3 ／ 从封口 SHA 重出 rc4 ／ 维持现状并改判据口径。
+
+**④ 第一屏与渲染自查。**
+dashboard 三张门禁卡（Go 全量 / Race / e2e）的日期从 11-28 刷到 12-05、M4 卡从「0/10 完成·锚点落后 39 笔」改成
+「1/10（M4-1）· 等网主裁定 4 件 · 台账 ✔48/◐3/未验1 · 锚点 bf0472b」；
+浏览器实开截图核对第一屏渲染正常；`TestTheBoardHTMLNests` 绿；`board --write` 报 5 regions up to date。
+
+**⑤ 状态**：HEAD `50f6cb1` 不变（工作树只多了本节的文档行）；`origin/develop` = `513b68c`；领先 19。
+六笔提交说明与 D4/D6 升 ✔ 建议上一条消息已逐字给出，仍等网主。台账 52 格 0 问题。
+
+#### 五十九、Round 151（2026-12-05 夜）：额度内的会话延迟曲线、表二全表验完（21/21）、README 的 rc3 改法已成稿
+
+**① 性能线：会话延迟曲线（一次性测量文件，跑完即删，断言为零所以不留）。**
+同一条 join 连接、100 个成功会话（各 64 KiB，与流额度格同夹具，10 核 load ≈2.6）：
+**min 1.96ms · p50 2.14ms · p90 2.51ms · p95 3.18ms · max 5.30ms · 均值 2.27ms**；
+首 10 均值 3.38ms vs 末 10 均值 2.13ms（0.63×，曲线平甚至降——额度耗尽前没有逐会话状态堆积的形状）。
+第 101 个会话照例失败（复现 §五十八①）。数字已并进 §8 那一行。
+
+**② 表二全表验完（第二轮抽验，剩余 15 行）：14 VERIFIED / 1 CORRECTED / 0 DISPUTED。**
+唯一 CORRECTED 是行 18 的锚点：`dialRelayOne` 函数起点实为 direct.go:2139（非 2156），`OpenStreamSync` 在 :2164——
+「失败链不落日志」的发现本身成立。两条口径上的细化（与行文一致，不算翻案）：
+行 8 的拆除原因串其实有日志（丢的只是底层 error 文本）；行 6 的原因会经应答文本到达请求方（只是锚点本地不落日志）。
+⇒ **表二 21/21 全部经实读核过**（第一轮 6 + 第二轮 15），0 条存疑。
+
+**③ joinfixture 的注释随本轮改掉（表四行 7）**：`twenty seconds` → `thirty seconds`（plus a ten-second margin）——
+至此表四的注释笔误族（1–5、7）全部修完，行 8 的行号引用被本轮位移巧合修正（常量现就在 425/442），未动；
+剩余 6、9、10 是行为议题/历史记录名，按 ⑪ 留 M5/候选池。
+
+**④ README 的 rc3 改法已成稿（只读代理，未动仓库，等网主裁定）。**
+逐行替换稿已备（README.md:26-30、:35/:37/:39/:40/:46、:49-52 的理由句、:72 的 .exe 文件名），
+七个 rc3 URL 全部 `curl -sIL` 实测 **200**；`releases/latest/download/...` 对 prerelease 实测 **404**（README.md:76-81 的说法属实）；
+rc3 资产 = 恰好 20 个（6 版本化二进制 + 6 tar.gz + 6 latest 别名 + install.sh + SHA256SUMS），SHA256SUMS 19 行、latest 别名与版本化文件逐字节同摘要——与 F9 判据口径一致，无出入。
+若选 rc4：同一批 README 行换 rc4 标签 + `mkrelease --version v1.0.0-rc4`，且必须 checkout 在封口 SHA `979d69d`（本地 tip 已是 `50f6cb1`）。
+**动手仍等网主三选一。**
+
+**⑤ 状态**：HEAD `50f6cb1`；`origin/develop` = `513b68c`；领先 19。台账 52 格 0 问题。
+本轮工作树新增的代码改动只有 joinfixture 一处注释；测量文件已删。
+

@@ -1,6 +1,6 @@
 # container-mesh 开发与平台 KPI 看板
 
-更新时间：2026-12-02 07:58（本地）。分支：`develop`。远端 develop tip：**`513b68c`**（**已推送 · CI 绿**）；**本地领先远端**（领先数：`git rev-list --count origin/develop..HEAD`）；远端 `origin/main` @ `34fb7de`（领先数：`git rev-list --count origin/main..HEAD`）。**本轮（M4 收口）：台账 ✔48/◐3/✘0/未验1，剩余 4 格：D4/D6（渲染层，网主裁定缓一缓换人做）、E4（本机抓包无 root 没做成，如实记录）；F8（网主裁定不做）与 F10（已完成 ✔）已结；M5 一个都不动。**　**★ 取现值只认这三条命令**（`go run ./tools/acceptance counts` · `git rev-parse origin/develop` · `git rev-list --count origin/develop..HEAD`），**上面那行的数是写下来时的快照，不是现值。**
+更新时间：2026-12-05 17:40（本地）。分支：`develop`。远端 develop tip：**`513b68c`**（**已推送 · CI 绿**）；**本地领先远端**（领先数：`git rev-list --count origin/develop..HEAD`）；远端 `origin/main` @ `34fb7de`（领先数：`git rev-list --count origin/main..HEAD`）。**本轮（M4 收口）：台账 ✔48/◐3/✘0/未验1，剩余 4 格：D4/D6（渲染层，T4c 四形态外部证据 2026-12-05 已回、值守判读达成，升 ✔ 待网主裁定）、E4（本机抓包无 root 没做成，如实记录）；F8（网主裁定不做，等可重启环境）与 F10（已完成 ✔）已结；M5 一个都不动。**　**★ 取现值只认这三条命令**（`go run ./tools/acceptance counts` · `git rev-parse origin/develop` · `git rev-list --count origin/develop..HEAD`），**上面那行的数是写下来时的快照，不是现值。**
 
 **⓿⓿⓿ 门禁（2026-11-23 05:22Z）：整条 CI 路线 exit 0、零 FAIL** —— gofmt / vet / build / **`go test ./... -race`（19 包全过）** / **e2e 49-0（含 `--large` 的 1 GiB 传输）** / 安装回归 ok / linux amd64+arm64 交叉编译 ok。
 
@@ -452,7 +452,38 @@ Linux headless 安装代理在**两台真实机器**（175 OpenCloudOS 9.4 + 35 
 
 ## 当前门禁证据
 
-**★ Round 148（2026-12-04）· ★ 这一节的表是最新的，★ ★ 而下面那些是历史（★ ★ 含已退役的 Hub 模块）**
+**★ Round 150（2026-12-05 傍晚）· 本块最新**
+
+**① 流额度缺陷从「推算」变「实测」**：门控格实跑（`CMESH_TRUNK_PROFILE_SWEEP=1`，本树）——**round 101/120 失败，join 连接恰已承载 100 条中转会话**（quic-go 默认 `MaxIncomingStreams=100`），请求方错误链「read the trunk's answer: … deadline exceeded」。§8 那行的额度数字已改实测。
+**② 审计清单抽验**（只读代理，13 条）：4 VERIFIED / 9 CORRECTED（8 条行号漂移已重瞄、1 条实质更正：表二撤下 :3175，22→21）；§五十七四张表已按抽验重瞄。
+**③ rc3 就绪**（只读代理）：**v1.0.0-rc3 已存在**（12-02 发布，20 资产，构建自 `979d69d`，落后 tip 21 笔）；M4-8 未结的只剩 **README 仍指 rc1**（README.md:26-52、:81，且「darwin/windows 资产尚未上传」一句已假）；文档里「rc2 落后 127 笔」过期（实为 222）。等网主：改 README 或从封口 SHA 重出 rc4。
+**④ dashboard 第一屏三张门禁卡与 M4 卡已按 12-05 数字刷新；HTML 嵌套守卫绿。**
+
+**★ Round 149（2026-12-05）· 历史（最新见上）**
+
+**一、两个 CLI 真缺陷已修（红→绿 + 变异各就各位）**
+`fix(cli)` 重连退避复位是死代码：`JoinRelayTrunk` 自 `e00dae7` 不返回 nil，复位写在不可达分支 ⇒ 锚点一次重启 = 一次失败，退避 2→32 s 封顶不归零，纯出站成员干等 15–18 s（外部测试员实测）。修：`ErrRelayJoinEnded` 错误类 + `relayTrunkRetry` 分流（失败翻倍封顶 30 s；断开等 2 s 归零）。变异 2 条红字原文在 ROUND-LOG §五十七①。
+`fix(discovery)` 一次性命令把成员在别人眼里搞掉线：`Subscribe` 一设备一通道，第二条关第一条 ⇒ join 长流被孤立、命令流一关全员收到 offline。黑盒 10×status/ping/msg ⇒ 离线 10/10/10；修后 0/0/0。变异（旧形状）三条测试全红，红字原文在 §五十七②。
+
+**二、`--account-pub` base64 之争（id=152→154→155）**
+外部报「b64 行 ⇒ enrollment disabled」；本机不复现（两形式同 handler，disabled 0 次、enroll 403 带原因）；空值路径（`--account-pub ""`）复现其所报症状；id=155 对方撤回并确认根因是取 key 取空。补两条测试（b64 端到端 + 解析函数），变异红字在 §五十七③。此前所有端到端只喂过 hex 行 —— 「一个形式没人测过」本身就是这次的教训。
+
+**三、门禁首轮 RED 与鉴别（固定顺序走完）**
+08:59–09:13 全门禁 11/12 步过，`-race` 红 1 条：`TestTheRelayJoinConnectionSurvivesManyTransfers` 第 1 次传输 15.008 s 拨号超时（`timeout: no recent network activity` = `quicTransportHandshakeTimeout`，Round 147 同族）。单测隔离 5/5 绿；门禁原句在冻结树上交错 6 轮（我的树 3 + base 3）全绿（09:22–09:58，load 2.6–7.8）。环境事实：开跑时 swap 已用 12.1/13.3 GiB、数据卷 95% 满、load ≈3 —— 低载高换页与 15 s 超时形状一致。结论与边界写在 §五十七⑤：与改动无关联证据成立。**复跑（17:45–17:59，load 4.9 起）：整条门禁 12 步全绿**（gofmt/vet/build/race/e2e 49-0/install/deploy/台账 52 格 0 问题/三架构交叉编译）。
+
+**四、审计清单重推导（口径更正）**
+具名超时常量 9 个（非 16）：值钉 1 / 只钉顺序 3（其中 2 个测试拿自推公式作期望，改常量不红）/ 无钉 5；内联字面量另 9 处。丢错误真问题 **21 处**（重推导 22；Round 150 抽验撤下 1 条分类错——拒绝答复本就携带 `ans.Class`，见 ROUND-LOG §五十七⑫；`_ =` 共 100，79 处良性）。fallback 缺口 10 行 11 处（已分类且端到端钉住的只有 auth、revoked 两族）。注释/名字与代码相反 10 处（本轮改 5，其余留档）。四张全文表在 ROUND-LOG §五十七⑩；§8 已按新口径更新。
+
+**五、T4c（渲染层 D4/D6 外部证据，id=152/153，被测 `513b68c`）**
+四形态（只有锚点 / +两成员 / 一成员离线 / 一纯出站）：设备数==members 长度（1/1、3/3、3/3、4/4）；四行图例与三处逐成员字形互为闭包（◆ 在 S3 首现，四态凑齐）；纯出站成员 transport=relay、endpoints=0；聚合卡四形态全部「未采集」，"0.0 MB/s" 0 次。值守判读：D4 达成；D6 达成（空名册形态真机出不来——锚点永远是名册一员——由仓库侧 payload+bundle 守卫覆盖）。**升 ✔ 待网主裁定。**
+
+**六、性能（全回环，n≥5 中位）**
+一次性 CLI 86–98 ms：传输 2–6 ms；50 ms 快照 tick（meshcmd.go:158）≈52 ms；argon2id 钥匙加载 ≈37 ms / RSS 66–70 MiB。32 MiB 回环 10 次中位 0.329 s ≈ 97.5 MiB/s。
+
+**七、打包守卫测试进沙箱**
+15 个真实路径拒用例改在 `env -i PATH=桩目录` 屏障里跑（假 rm 只记日志必退 127），先静态读 + 探针自证 + 变异打副本；结构上删不到真东西，<1 s。
+
+**★ Round 148（2026-12-04）· 历史（最新见上）**
 
 **★ 一、事故（alpha id=140）：我两次对真实路径跑 `rm -rf /Users`。**
 第一次测守卫（黑名单漏了 `/Users`），第二次变异红检（明知守卫有洞仍删守卫再跑）。
