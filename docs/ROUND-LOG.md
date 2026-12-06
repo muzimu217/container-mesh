@@ -11702,3 +11702,71 @@ rc3 资产 = 恰好 20 个（6 版本化二进制 + 6 tar.gz + 6 latest 别名 +
 **⑤ 状态**：HEAD `50f6cb1`；`origin/develop` = `513b68c`；领先 19。台账 52 格 0 问题。
 本轮工作树新增的代码改动只有 joinfixture 一处注释；测量文件已删。
 
+#### 六十、Round 152（2026-12-06 凌晨）：首用演练 0→1 跑通、面板 A/B 钉死 rc3 带着存在抖动
+
+**① T4d 已派（外部，等认领）**：以「第一次拿到 cmesh 的人」的视角从 GitHub rc3 资产走完整首用路径
+（版本化 URL 下载 → sha256 校验 → 一次性回环锚点 → 凭证入网 → status/ping/msg/send-to/run → 面板），
+每步记耗时与卡点。rc3 资产从未被外部按此路径走过。
+
+**② 本地同路径演练（rc3 darwin-arm64 资产，6.5 秒跑通全链路）**：
+校验 OK、版本戳 `cmesh v1.0.0-rc3`、锚点 0.7 s 起、凭证入网 0.1 s 批准、status 2/2、
+ping 10/10（p50 0.53 ms，link=direct）、msg 送达且锚点 📩、send-to 1 MiB 收端 verified、面板令牌 200。
+脚本自身先后踩了三个首用坑（产品报错都准确可行动，记在这里给文档线）：
+**(a) 凭证的 `--disc` 在签发时烧进凭证**——先签凭证后起锚点，成员拿着指向无人监听端口的凭证去 enroll
+被拒（`could not enroll at 127.0.0.1:47777: connection refused`）；正确顺序是先定端口起锚点再签。
+**(b) `join` 审批通过后常驻不退**（产品正确行为）——脚本前台等它退出就卡死；应后台化等 `approved` 行。
+**(c) `run` 的参数序是 `run <目标> <verb>`**——`run @info <目标>` 会被当作目标解析。
+**网络侧**：本机直连 GitHub 已死（HTTP2 framing/超时），走操作者代理 127.0.0.1:7897 正常——
+新用户文档若写「直接 curl GitHub」在本机这类出口上会失败，值得在 README 加一句代理提示。
+
+**③ 面板 A/B：rc3 带着存在抖动（这是发布级发现）。**
+同构脚本（常驻锚点 + 常驻成员 join + 三次从成员 state 目录跑一次性 `status` + 全程 0.3 s 轮询 `/api/mesh`）：
+**rc3 二进制：12 次读数 9 次 `online 1/2`**（成员在面板上掉线，正是 Round 149 C 那笔修掉的一次性命令抖动——
+rc3 构建于 2026-12-02，**不含**该修复）；
+**tip 二进制（93d97a7）：13 次读数全程 `online 2/2`**，零抖动。
+⇒ **rc3 是带着「面板上成员会闪断」的已知缺陷在发布的**；修复在 tip。这直接加重 README 三选一里「从封口 SHA 重出 rc4」一侧的权重——等你裁定。
+
+**④ 竞态修复的教训进了记忆**（capture-at-startup-breaks-late-swaps）：
+修「常驻 goroutine 打印 vs 测试换 stderr」时，启动时快照会把晚期安装的交换变瞎
+（relay 测试的接收侧捕获先起成员后装管道，第一版修法当场把它打红）——
+正确修法是打印时原子 Load + 换侧 Store 两头都要。
+
+**⑤ 目录规范审（只读代理）结论：conform-with-notes。**
+结构轴全部符合标准 Go 布局（单模块、cmd/、internal/、tools/、docs/、tests/），
+CONVENTIONS 声明的文档路径全部兑现且被测试钉着。三条 notes：
+(a) 三层内容纪律有泄漏——`REQUIREMENTS.md:186-231` 里嵌着实测历史与 Round 编号（T-0.6 说进度不进这两层），设计层也有零星 Round 引用；
+(b) `marketing/`（1.68 MB 海报产物，PNG 是生成物，仓库无任何文档承诺它）与 `.zcode/`（会话残留）待处置——建议各加一行 .gitignore（可选只入库 poster.html + README）；
+(c) 卫生死角：根目录一枚 11-21 的 `mesh.test`（14.9 MB，已 ignore，可删）、`design-prototypes/aistudio-v1-source.zip`（458 KB 二进制在库）。
+处置都等你点头，本轮不动。
+
+**⑥ 审计表三/四收尾验证（只读代理）：全部实读核过，零出入。**
+表三剩余 4 行（6/7/8/10）全 VERIFIED——
+行 6「read the target's hello」裸错在 :2767（无 sentinel）；
+行 7/8 的不可区分性坐实：目标死、trunk 停机、trunk ctx 死**全部 abort code 0**（`forcedAbortCode` 只有 revoked 给类，:1609-1615 其余 `return 0`），理由只进锚点日志不上网线；
+行 10 最硬：**relaytrunk.go 全文件 grep `WithTimeout|WithDeadline` = 0**——三处无期限（:3234 拨目标、:3421 final select、:3425 ctx 结束强拆）是全文件性质的。
+表四六处「已改」全部在盘上核实（含 joinfixture :30 的 thirty seconds）；行 9 那个名字与断言相反的测试原样健在（:649 名、:713 断言看到 revoked）。
+⇒ 四张表至此：表二 21/21、表三 11/11、表四 10/10，表一具名常量 9 个（值钉/顺序钉行为已实读核死）——**审计清单全量经实读，零存疑**。
+
+**⑦ 状态**：HEAD = `origin/develop` = `93d97a7`，领先 0；远端 CI 绿；
+台账 52 格 0 问题。演练产物在 /tmp/hub151/drill 与 /tmp/hub151/flapab（states 保留待查，进程全部停止）。
+
+#### 六十一、Round 152 续（2026-12-06）：网主给了可重启测试机——F8 两半拿齐、F10 第二次真 WAN 采样、E4 网线演示
+
+**① 环境**：网主指派可随意重启的阿里云机 `8.155.143.49`（2C/1.9G/OpenAnolis 3，systemd **239**，tcpdump 预装，100 Mbps 按量，每日北京 07:00 开机 04:00 关机），SSH 公钥直连 root。
+
+**② 安装（封口 tip `93d97a7`，sha256 `711c57ca…`）**：按出货单元装成 systemd 服务（低权 `cmesh` 用户、`/var/lib/cmesh` 状态、面板令牌走 LoadCredential 0640），`active`、healthz OK、UDP 4500 + TCP 18090 都在听；on-box 不变量：Restart=on-failure、StartLimit 1min×5、User/Group=cmesh、enabled。
+
+**③ 一个兼容性发现（产品裁定项）**：出货单元 `--panel-token-file ${CREDENTIALS_DIRECTORY}/panel-token` 依赖 systemd ≥247 的 `$CREDENTIALS_DIRECTORY`；239 上变量为空 ⇒ 展开成 `/panel-token` ⇒ 首启 exit 2。本机用 drop-in 改指本地文件（偏离已记录）；175 的 255 未暴露。修法方向：单元内回退路径或文档写明最低 systemd 247。
+
+**④ SG 三连排障（tcpdump 定位）**：入方向规则先被填成 **IPv6 来源**（对 IPv4 链路无效）→ 改对后仍不通 → **tcpdump 在服务器上抓 18090：Mac 的 SYN 一个都没落地** ⇒ 云层丢弃、主机无责 ⇒ 最终发现规则没作用到实例实际绑定的安全组，网主重加后即通。教训：网络问题的定位顺序「进程表 → 容器表 → 抓包看包到没到」同样适用于云层（包没到 = 云层，包到了 = 主机）。
+
+**⑤ 验收数字（全部 Mac ↔ 8.155.143.49 真实公网）**：
+- **F8 两半**：reboot → 机器 <1 min 回来 → `cmesh-discovery` 自动 active（`ExecMainStartTimestamp`=开机时刻、`NRestarts=0`）；**第二遍 reboot 后 27 s 回来，Mac 常驻成员自动回归，面板双方 online:True**，全程无人工。
+- **F10 判据第二次采样**：`mesh ping --count 100` ⇒ **100/100、丢 0、p50 74.783ms、p95 201.642ms、link=direct**（纯出站成员拨锚点公网 UDP）。
+- **P-3 真 WAN**：send-to 8 MiB ⇒ **6.14 s ≈ 10.9 Mbps（≈1.37 MiB/s）**，双端 sha256 一致（`3edd6538…`）；测量条件如实记：瓶颈是 Mac 家宽上行，对端是 100 Mbps 阿里云入向。
+- **E4 网线演示**：特征串文件传输期间在服务器抓包（281 包 / 334 KB）⇒ **网线字节里特征串命中 0 次**（E2E 封印 + TLS），收端 sha256 验证过。
+
+**⑥ 网主两项输入已记录**：①「测试员就是真实用户」——采信：四位测试员各自真实机器/容器 + 发布资产 = 验收语义下的真实用户体系；②「其他服务器/容器没放开端口也要能诊断/可用」——确认为需求信号，归入干道审计的「裸传输错误无类别」族，优先级上调。
+
+**⑦ 状态**：HEAD = `origin/develop` = `93d97a7`，远端 CI 绿；台账 52 格 0 问题。本节的台账动作（F8 未验→✔、F10 证据补指针）随下一笔文档提交，提交说明先逐字过目。
+

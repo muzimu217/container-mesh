@@ -452,7 +452,15 @@ Linux headless 安装代理在**两台真实机器**（175 OpenCloudOS 9.4 + 35 
 
 ## 当前门禁证据
 
-**★ Round 150（2026-12-05 傍晚）· 本块最新**
+**★ Round 152（2026-12-06 凌晨–上午）· 本块最新**
+
+**① 新测试服务器上线（网主指派阿里云 8.155.143.49，2C/1.9G/100 Mbps 按量，每日 07:00–04:00）**：封口 tip `93d97a7` 锚点装成 systemd 服务（低权 cmesh 用户）；**F8 两半拿齐，升 ✔**——reboot ×2 机器 <1 min 回来、锚点自动 active（NRestarts=0）、Mac 常驻成员第二遍 reboot 后自动回归（面板双方 online:True，无人工）；on-box 不变量 Restart=on-failure/StartLimit 1min×5/User=cmesh。
+**② 真 WAN 数字**：Mac 成员跨公网纯出站入网 ⇒ **F10 判据第二次采样：ping 100/100、丢 0、p50 74.783ms、p95 201.642ms、link=direct**；P-3 真 WAN：8 MiB / 6.14s ≈ **10.9 Mbps**，双端 sha256 一致（瓶颈=家宽上行，如实记）。E4 网线演示：传输期间服务器抓包 281 包，特征串命中 **0**（E2E 封印 + TLS），收端 verified。
+**③ 兼容性发现（产品裁定项）**：出货 systemd 单元依赖 ≥247 的 `$CREDENTIALS_DIRECTORY`，239 上首启失败；本机 drop-in 偏离已记录。
+**④ 首用演练**（rc3 资产 0→1，6.5s 全链路）：三个首用坑入 ROUND-LOG §六十；**面板 A/B：rc3 带存在抖动（9/12 掉线）vs tip 零抖动**——rc4 重切权重↑，等 README 三选一。
+**⑤ 目录规范审：conform-with-notes**；干道审计四张表全量实读（表二 21/21、表三 11/11、表四 10/10）零存疑；网主确认「测试员=真实用户」与「端口没放开要可诊断」两项输入已记录。
+
+**★ Round 150（2026-12-05 傍晚）· 历史（最新见上）**
 
 **① 流额度缺陷从「推算」变「实测」**：门控格实跑（`CMESH_TRUNK_PROFILE_SWEEP=1`，本树）——**round 101/120 失败，join 连接恰已承载 100 条中转会话**（quic-go 默认 `MaxIncomingStreams=100`），请求方错误链「read the trunk's answer: … deadline exceeded」。§8 那行的额度数字已改实测。
 **② 审计清单抽验**（只读代理，13 条）：4 VERIFIED / 9 CORRECTED（8 条行号漂移已重瞄、1 条实质更正：表二撤下 :3175，22→21）；§五十七四张表已按抽验重瞄。
