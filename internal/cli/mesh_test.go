@@ -26,9 +26,11 @@ func runCLI(t *testing.T, dir, passphrase string, fn func(args []string) error, 
 	old := os.Stderr
 	r, w, _ := os.Pipe()
 	os.Stderr = w
+	stderrSource.Store(w)
 	err := fn(args)
 	_ = w.Close()
 	os.Stderr = old
+	stderrSource.Store(old)
 	buf := make([]byte, 8192)
 	n, _ := r.Read(buf)
 	sb.Write(buf[:n])

@@ -1323,6 +1323,7 @@ func newLiveStderr(t *testing.T) *liveStderr {
 	}
 	l := &liveStderr{t: t, old: old, w: w, done: make(chan struct{})}
 	os.Stderr = w
+	stderrSource.Store(w)
 	go func() {
 		defer close(l.done)
 		buf := make([]byte, 4096)
@@ -1340,6 +1341,7 @@ func newLiveStderr(t *testing.T) *liveStderr {
 	}()
 	t.Cleanup(func() {
 		os.Stderr = l.old
+		stderrSource.Store(l.old)
 		_ = l.w.Close()
 		<-l.done
 		_ = r.Close()

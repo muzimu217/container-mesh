@@ -920,12 +920,12 @@ func runJoin(args []string) error {
 			Addrs:   []string(listen),
 			// R-4.1: member-to-member messages print live.
 			OnMessage: func(from identity.DeviceID, text string) {
-				fmt.Fprintf(os.Stderr, "📩 from %s: %s\n", from, text)
+				fmt.Fprintf(stderrSink(), "📩 from %s: %s\n", from, text)
 			},
 			// R-4.2: inbound files land in the state dir's inbox/.
 			InboxDir: inboxDir,
 			OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
-				fmt.Fprintf(os.Stderr, "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
+				fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 					from, h.Name, savedPath, h.SHA256[:12], h.Size)
 			},
 		})
@@ -1758,6 +1758,12 @@ func runServeDiscovery(args []string) error {
 				fmt.Fprintf(os.Stderr, "  note: %s is a NAT-mapped address, not a local interface; binding UDP 0.0.0.0:%s for the direct link\n", host, port)
 			}
 		}
+		// The closures below run on serving goroutines that outlive the
+		// call, so they print through stderrSink() — see the comment on
+		// stderrSource: a plain os.Stderr read at print time raced with a
+		// test that swaps the global, and the race detector caught exactly
+		// that pair on CI. The atomic keeps the late swaps visible, which
+		// the relay tests' receiver-side capture relies on.
 		if ml, lerr := mesh.NewListener(context.Background(), mesh.ListenerConfig{
 			Device:  dev,
 			Members: relayMembersResolver{srv: srv},
@@ -1784,11 +1790,11 @@ func runServeDiscovery(args []string) error {
 				if inboundMessageHook != nil {
 					inboundMessageHook(from, text)
 				}
-				fmt.Fprintf(os.Stderr, "📩 from %s: %s\n", from, text)
+				fmt.Fprintf(stderrSink(), "📩 from %s: %s\n", from, text)
 			},
 			InboxDir: filepath.Join(dir, "inbox"),
 			OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
-				fmt.Fprintf(os.Stderr, "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
+				fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 					from, h.Name, savedPath, h.SHA256[:12], h.Size)
 			},
 		}); lerr != nil {
@@ -2265,19 +2271,39 @@ func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveVie
 					}
 					return mesh.ServeRelayedSession(kind, requester, sess, mesh.ListenerConfig{
 						OnMessage: func(from identity.DeviceID, text string) {
-							fmt.Fprintf(os.Stderr, "📩 from %s: %s\n", from, text)
+							fmt.Fprintf(stderrSink(), "📩 from %s: %s\n", from, text)
 						},
 						InboxDir: inboxDir,
 						OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
-							fmt.Fprintf(os.Stderr, "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
+							fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 								from, h.Name, savedPath, h.SHA256[:12], h.Size)
 						},
 					})
 				},
 			})
 		},
-		func(format string, args ...any) { fmt.Fprintf(os.Stderr, format, args...) })
+		func(format string, args ...any) { fmt.Fprintf(stderrSink(), format, args...) })
 }
+
+// stderrSource is where the goroutines that OUTLIVE a command — the
+// anchor's and the member's serving goroutines, the trunk retry loop —
+// read their stderr from.
+//
+// A plain os.Stderr read at print time races with a test that swaps the
+// global (captureStderrFor, newLiveStderr, runCLI; see stderr_swap_test.go),
+// and a writer captured at startup cannot see a swap installed later — the
+// relay tests rely on exactly that late capture, because the receiver
+// prints its "📩 from" line after the sender's command has returned. The
+// atomic gives both: the print-time Load sees every swap, and the swap's
+// Store pairs with it, so the race detector is satisfied.
+var stderrSource atomic.Pointer[os.File]
+
+func init() { stderrSource.Store(os.Stderr) }
+
+// stderrSink is what a long-lived goroutine prints through: resolved at
+// print time, so a swap installed after this goroutine started still
+// captures its output.
+func stderrSink() *os.File { return stderrSource.Load() }
 
 // relayTrunkRetryInitial is how long the member waits before dialling the
 // trunk again after a connection that ended, and where the backoff after a

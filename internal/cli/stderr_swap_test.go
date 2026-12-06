@@ -42,9 +42,13 @@ var stderrSwapMu sync.Mutex
 // swapStderr installs w as os.Stderr and returns the previous one.
 //
 // The caller holds stderrSwapMu for as long as the swap is in effect.
+// The atomic follows the swap so the goroutines that print through
+// stderrSink() (discovery.go) land in this pipe too — and their loads
+// pair with this store, which is what keeps the race detector quiet.
 func swapStderr(w *os.File) *os.File {
 	old := os.Stderr
 	os.Stderr = w
+	stderrSource.Store(w)
 	return old
 }
 

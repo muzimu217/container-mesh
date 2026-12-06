@@ -95,8 +95,10 @@ func captureStderrFor(t *testing.T, fn func()) string {
 		t.Fatal(err)
 	}
 	os.Stderr = w
+	stderrSource.Store(w)
 	fn()
 	os.Stderr = old
+	stderrSource.Store(old)
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
