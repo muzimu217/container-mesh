@@ -11750,6 +11750,27 @@ CONVENTIONS 声明的文档路径全部兑现且被测试钉着。三条 notes�
 **⑦ 状态**：HEAD = `origin/develop` = `93d97a7`，领先 0；远端 CI 绿；
 台账 52 格 0 问题。演练产物在 /tmp/hub151/drill 与 /tmp/hub151/flapab（states 保留待查，进程全部停止）。
 
+#### 六十二、Round 153（2026-12-06）：真 WAN 吞吐曲线、E4 判据改写稿、首用 quickstart 提案、表一收尾——四线并行
+
+**① 性能线：真 WAN 吞吐/延迟曲线（Mac → 8.155.143.49 直连 QUIC，18 次传输全 sha256 验证、18 次 ping 探针零丢）。**
+1/8/32 MiB × 3×2 轮交错：**吞吐与尺寸无关**（1 MiB 付 ~1 s 建连爬坡后平台期；pass-2 中位 0.97/2.47/2.58 MiB/s）；
+路径带宽在 **2.7–30.6 Mbps** 间波动；**对照组**：同路径裸 ssh 拷贝 13.9–27.5 Mbps，**cmesh 最好一次 30.6 Mbps = 路径容量** ⇒ 瓶颈是 Mac 家宽上行波动，不是代码、不是锚点；先前 10.9 Mbps 是慢窗口快照而非上限。
+锚点 CPU：传输期间仅 **3.9% 单核**；RTT 扰动 ±8 ms。结论：真 WAN 数字永远受链路约束，入档时必须带链路条件（本轮链路条件已完整入档）。
+
+**② E4 判据改写稿（只读代理起草，待网主裁定后落台账）。**
+主证 = 三臂抓包装置（真 tcpdump/pcap/TCP 重组）：臂 A 出厂路径 0 标记（TLS 外层，不归因 E2E）· **臂 B 明文载体+真封印 0 标记（封印是载荷与网线间唯一的东西 ⇒ 此 0 归 E2E）**· 臂 C 中性化必须命中（正向对照）· 变异摘 Seal/Open ⇒ 臂 B 明文、守卫红（承重；臂 A 变异后仍 0 = 单臂证不了 E2E 的现场演示）。
+明示局限：抓包只证「明文不可见」，不能单独区分 TLS 还是 E2E ⇒ 两臂载体对照是承重结构。
+证据指针：`internal/mesh/e2e_wire_capture_test.go`（TestWireCaptureFindsNoPlaintextOnTheRelayDataPath，三臂；wireNeutralizeSeal :414；头注释 :85-92 即变异记录）、`e2e_test.go:TestE2ECiphertextHidesThePlaintext`、`relaytrunk_test.go:TestRelaySessionTheTrunkCannotReadThePayload`，提交 `5931111` 携带；真 WAN 演示（六十一⑤）降为旁证。翻转前提：网主裁定。
+
+**③ 首用 quickstart 提案（只读代理起草，待网主批准后改 README）。**
+逐行补丁：README:30 加代理回退一句；:96-97 与 :103-105 加「先锚点后凭证」硬约束（--disc 签发即烧死）；:102 join 后台化 + 等 `approved` 行的 grep 锚点；:125 改为常驻说明 + 新增 `cmesh run <目标> @info` 示例段；附「首次组网检查单」七条。行号级映射齐备，网主点头即改。
+
+**④ 表一收尾验证（只读代理）：五个「无钉」声明全部 CONFIRMED。**
+四个常量（relayHandshakeTimeout/relayTeardownPoll/helloTimeout/pingReplyTimeout）全仓测试**零引用**；relayTeardownGrace 仅作预算用（+3s/+30s 余量），其注释明确声明不钉值。⇒ **表一 9/9 实读核过**。四张表全量闭环：21/21、11/11、10/10、9/9。
+
+**⑤ 状态**：HEAD = `origin/develop` = `3cf1fa8`，远端 CI 绿；台账 **✔49/◐3/未验0**，52 格 0 问题。'
+
+
 #### 六十一、Round 152 续（2026-12-06）：网主给了可重启测试机——F8 两半拿齐、F10 第二次真 WAN 采样、E4 网线演示
 
 **① 环境**：网主指派可随意重启的阿里云机 `8.155.143.49`（2C/1.9G/OpenAnolis 3，systemd **239**，tcpdump 预装，100 Mbps 按量，每日北京 07:00 开机 04:00 关机），SSH 公钥直连 root。
