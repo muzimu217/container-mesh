@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the container-mesh anchor self-heal early at boot and every 10 minutes
+
+[Timer]
+# Early at boot: the public IP is known before the anchor's own start in most
+# cases, and when it is not, the first 10-minute tick fixes the announce.
+OnBootSec=45s
+OnUnitActiveSec=10min
+Unit=cmesh-anchor-selfheal.service
+
+[Install]
+WantedBy=timers.target

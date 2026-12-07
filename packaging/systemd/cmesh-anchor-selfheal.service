@@ -1,0 +1,9 @@
+[Unit]
+Description=container-mesh anchor self-heal (announce and credentials follow the current public IP)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/anchor-selfheal
+# The script restarts the anchor itself; this unit must not fight it for the
+# same reference point.
+User=root
