@@ -465,6 +465,19 @@ if [ "${1:-}" = "--rollback" ]; then
             die "unsafe version string: $ROLLBACK_VERSION"
             ;;
     esac
+    # ★ A VERSION OF ONLY DOTS IS REFUSED, the same rule the Go installer
+    # applies (tools/cmesh-install safeVersion: "hasNonDot"). "." resolves
+    # to the versions directory itself and ".." to the install root, so
+    # "current" would end up pointing outside versions/ — and with ".." the
+    # link becomes a self-loop (current -> versions/.. -> ./cmesh, which is
+    # current/cmesh). Refusing here keeps the two installers' whitelists
+    # equal: a version that names a directory by accident is not a version.
+    case "$ROLLBACK_VERSION" in
+        *[!.]*) ;;
+        *)
+            die "unsafe version string: $ROLLBACK_VERSION"
+            ;;
+    esac
     rollback_bin="$INSTALL_DIR/versions/$ROLLBACK_VERSION/cmesh"
     [ -f "$rollback_bin" ] || die "version $ROLLBACK_VERSION is not installed under $INSTALL_DIR"
     # ★ THE FLOOR CHECK COMES FIRST. A rollback that half-succeeds

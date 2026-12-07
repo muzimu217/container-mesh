@@ -158,6 +158,39 @@ func TestTheRollbackRefusesAVersionTheUnitsCannotDrive(t *testing.T) {
 	}
 }
 
+// ★ THE ROLLBACK MUST REFUSE A VERSION THAT IS ONLY DOTS.
+//
+// The whitelist allows "." because real versions carry it (v1.2.3), but a
+// string of ONLY dots is not a version: "." resolves to the versions
+// directory and ".." to the install root, so `current` would be rotated
+// OUTSIDE versions/. With ".." it is worse than wrong: current ->
+// versions/.. makes current/cmesh resolve through current itself, a
+// symlink loop that no later `stat` can read (ELOOP).
+//
+// The Go installer already refuses this (tools/cmesh-install safeVersion
+// requires a non-dot character); this test keeps the shell installer's
+// whitelist equal to it. Found by a security scan's path-traversal finding
+// on the Go side, which the Go side had already fixed — the shell copy had
+// not.
+func TestTheRollbackRefusesAVersionThatIsOnlyDots(t *testing.T) {
+	f := newFixture(t, "#!/bin/sh\nexit 0\n")
+	root := f.installRoot()
+	f.installVersion(t, "v1", "#!/bin/sh\nexit 0\n")
+	before := readLink(t, filepath.Join(root, "current"))
+
+	for _, version := range []string{".", "..", "...", "...."} {
+		out, code := f.run(t, 0o022, "--rollback", version)
+		if code == 0 {
+			t.Fatalf("the rollback accepted the dot-only version %q:\n%s", version, out)
+		}
+		mustContain(t, "the rollback output for "+version, out, "unsafe version string")
+		if got := readLink(t, filepath.Join(root, "current")); got != before {
+			t.Fatalf("rolling back to %q changed `current` from %q to %q; the "+
+				"refusal has to happen before anything is touched", version, before, got)
+		}
+	}
+}
+
 // ★ THE ROLLBACK MUST REFUSE A VERSION THAT IS NOT INSTALLED.
 func TestTheRollbackRefusesAVersionThatIsNotInstalled(t *testing.T) {
 	f := newFixture(t, "#!/bin/sh\nexit 0\n")
