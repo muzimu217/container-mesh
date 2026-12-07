@@ -911,6 +911,15 @@ func (l *Listener) handle(conn *quic.Conn) {
 			_ = st.Close()
 			continue
 		}
+		// ★ THE SUCCESS PATH CLOSES THE STREAM TOO. A session that served
+		// cleanly leaves its stream open on this side — send side never
+		// FIN'd — so quic-go never recycles the stream ID and never sends
+		// MAX_STREAMS replenishment. After a hundred sessions the peer's
+		// OpenStreamSync blocked forever (measured: an external tester's
+		// release-assets drill and the stream-recycle test below). The
+		// handler has returned, so nothing is reading or writing the
+		// stream any more; closing it sends our FIN and frees the slot.
+		_ = st.Close()
 	}
 }
 

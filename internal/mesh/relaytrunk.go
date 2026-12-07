@@ -1989,6 +1989,9 @@ func (t *RelayTrunk) forwardOneVerbatim(flow *relayFlow, br *bufio.Reader, to Se
 		// Nothing can be salvaged, so the flow is torn down — and
 		// tearing it down releases the other direction, which would
 		// otherwise wait for a peer that will never answer.
+		fmt.Fprintf(relayLogWriter(),
+			"mesh: relay trunk: the relay %d was torn down (forced): relay peer failed: "+
+				"the %s leg read failed: %v\n", flow.id, flow.from, err)
 		t.closeFlowForced(flow.id, "relay peer failed")
 		return true
 	}
