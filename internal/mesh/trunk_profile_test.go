@@ -1794,25 +1794,22 @@ func TestProfileTrunkTransferCPU(t *testing.T) {
 // measurement ran only on demand, and even when it ran, its result was a
 // log line and not a verdict.
 //
-// AND THE FIX IS NOT IN YET.
-//
-// The defect is real, and this is now a failing cell. The fix needs one
-// more piece of work: the credit has to come back on the side that
-// RECEIVES the stream, and every placement that was tried either competed
-// with that stream's reader or killed the transfer that was in flight.
-// The measurements are in the round log; the cell below is what says it
-// is still broken.
-//
-// The cell is STILL gated: it walks 120 rounds over a relay, and that is a
-// real cost. It is a failing cell rather than a report.
-//
-// There is NO cheap guard beside it that runs every time. This comment
-// used to say there was one, and there never was: an every-run guard for
-// this defect would be red for as long as the defect is unfixed, and a red
-// test in the default suite is a red gate. Until the fix lands, the gated
-// cell is the only verdict, and the defect is registered in the candidate
-// pool (docs/PLAN.md section 8).
+// AND THE FIX WAS TRIED, TWICE, AND REVERTED. (Rounds 155-156.) The
+// member-side close+drain made this cell GREEN (120/120) but regressed the
+// relayquota/relaysize tests; the CancelRead variant passed this cell under
+// -race but made the target cancel the stream at flow start. Both are out
+// of the tree (see the round log, section 66, and the note inside the test
+// below). The defect is open, the cell is a FAILING cell again, so it
+// stays gated: an every-run red gate is useless.
 func TestProfileTrunkTheJoinConnectionRunsOutOfStreamCredit(t *testing.T) {
+	// ★ GATED AGAIN (Round 156). Two fix attempts landed and were
+	// reverted in Rounds 155-156: the member-side close+drain made this
+	// cell GREEN (120/120) but regressed the relayquota/relaysize tests;
+	// the CancelRead variant passed this cell under -race but made the
+	// target cancel the stream at flow start. Both reverted (see the
+	// round log, section 66). The cell is a FAILING cell again while the
+	// defect is unfixed, so it stays gated: an every-run red gate is
+	// useless.
 	if os.Getenv("CMESH_TRUNK_PROFILE_SWEEP") == "" {
 		t.Skip("the stream-credit cell walks 120 rounds over the relay; " +
 			"run it with CMESH_TRUNK_PROFILE_SWEEP=1")
