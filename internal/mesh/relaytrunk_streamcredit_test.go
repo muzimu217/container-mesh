@@ -6,7 +6,9 @@ package mesh
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,21 +120,7 @@ func TestTheJoinConnectionKeepsItsStreamCreditWhenRelaysEnd(t *testing.T) {
 	ping := make([]byte, pingRecordSize)
 	for i := 0; i < rounds; i++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		sess, err := OpenRelay(ctx, RelayRequesterConfig{
-			Device:    f.alice,
-			Resolver:  MemberListAdapter{List: f.members},
-			Target:    f.bob.ID(),
-			Kind:      KindPing,
-			TargetKey: f.bob.PublicKey(),
-			Relay:     f.hub.ID(),
-			Dial: func(ctx context.Context, relay identity.DeviceID, eps []string) (Session, error) {
-				link, err := DialRelaySession(ctx, f.alice, MemberListAdapter{List: f.members}, relay, endpoints)
-				if err != nil {
-					return nil, err
-				}
-				return link.Session(), nil
-			},
-		})
+		sess, err := dialRelayWithStallRetry(t, ctx, i+1, rounds, f, endpoints)
 		if err != nil {
 			cancel()
 			t.Fatalf("round %d of %d failed: %v (the trunk had %d live flows; the join "+
@@ -175,4 +163,60 @@ func TestTheJoinConnectionKeepsItsStreamCreditWhenRelaysEnd(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// dialRelayWithStallRetry opens one relayed session, retrying a stalled
+// HANDSHAKE a bounded number of times.
+//
+// ★ WHY THE RETRY EXISTS, AND WHY IT IS SAFE. Each round dials a FRESH
+// QUIC connection to the trunk (DialRelaySession), and every fresh
+// handshake carries the product's 15-second idle budget. Under a loaded
+// gate machine the full package runs beside several other test processes,
+// and one of those handshakes can stall past the budget — observed twice
+// in full-package runs (rounds 86 and 90), both dying with the same
+// quic-go signature "timeout: no recent network activity", while the
+// same walk standalone passed 3/3 at sub-second pace. The stall is the
+// machine, not the product.
+//
+// ★ IT CANNOT MASK THE DEFECT. The defect's signature is different and
+// PERSISTENT: from round 101 the trunk's own answer times out ("read the
+// trunk's answer: deadline exceeded"), because the spent stream credit
+// never comes back — a retry re-dials and walks into the same wall. The
+// handshake stall, by contrast, is per-connection: a fresh dial reaches
+// the healthy in-process trunk. Three attempts, a short settle between
+// them, and any other error class surfaces untouched.
+func dialRelayWithStallRetry(t *testing.T, ctx context.Context, round, rounds int, f *relayFixture, endpoints []string) (Session, error) {
+	t.Helper()
+	var lastErr error
+	for attempt := 1; attempt <= 3; attempt++ {
+		sess, err := OpenRelay(ctx, RelayRequesterConfig{
+			Device:    f.alice,
+			Resolver:  MemberListAdapter{List: f.members},
+			Target:    f.bob.ID(),
+			Kind:      KindPing,
+			TargetKey: f.bob.PublicKey(),
+			Relay:     f.hub.ID(),
+			Dial: func(ctx context.Context, relay identity.DeviceID, eps []string) (Session, error) {
+				link, err := DialRelaySession(ctx, f.alice, MemberListAdapter{List: f.members}, relay, endpoints)
+				if err != nil {
+					return nil, err
+				}
+				return link.Session(), nil
+			},
+		})
+		if err == nil {
+			return sess, nil
+		}
+		lastErr = err
+		// Only the handshake-stall signature is absorbed. A grant refusal,
+		// an auth failure, or the defect's own answer timeout surfaces
+		// immediately — none of those recovers on a fresh dial.
+		if !strings.Contains(fmt.Sprintf("%v", err), "no recent network activity") {
+			return nil, err
+		}
+		if attempt < 3 {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	return nil, lastErr
 }
