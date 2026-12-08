@@ -158,6 +158,10 @@ var docExampleSkipDirs = map[string]bool{
 func TestTheDocumentedCommandLinesParse(t *testing.T) {
 	bin := buildCLIBinary(t)
 	root := repoRoot(t)
+	// One scratch directory for every documented command's CWD: a
+	// transcript that carries a relative state directory (M4-ACCEPTANCE's
+	// `--state m`) must not drop debris into the package directory.
+	scratch := t.TempDir()
 
 	var checked int
 	sweepStart := time.Now()
@@ -215,7 +219,7 @@ func TestTheDocumentedCommandLinesParse(t *testing.T) {
 						continue
 					}
 					checked++
-					if err := runDocExample(bin, cmd); err != nil {
+					if err := runDocExample(bin, cmd, scratch); err != nil {
 						t.Errorf("%s:%d: the documented command does not parse:\n  %s\n  %v",
 							relPath, lineNo+1, cmd, err)
 					}
@@ -315,8 +319,11 @@ func isRunnableDocExample(cmd string) bool {
 // with a PARSE error.
 //
 // The parse failures are: a usage message, an unknown flag, an unknown
-// command, and "flag needs an argument".
-func runDocExample(bin, cmd string) error {
+// command, and "flag needs an argument". workDir is the command's working
+// directory — a scratch directory, so a transcript line with a RELATIVE
+// state directory (the M4 ledger's `--state m`) writes nothing into the
+// package directory.
+func runDocExample(bin, cmd, workDir string) error {
 	fields := splitDocCommand(cmd)
 	if len(fields) == 0 {
 		return nil
@@ -432,6 +439,16 @@ func runDocExample(bin, cmd string) error {
 	defer cancel()
 	proc := exec.CommandContext(ctx, bin, args...)
 	proc.Stdin = strings.NewReader("")
+	// ★ THE EXAMPLES RUN IN A SCRATCH CWD. (M5-16 round.) Some documented
+	// lines are REAL TRANSCRIPTS that carry a relative state directory
+	// (M4-ACCEPTANCE §7.5 runs `cmesh join --state m …` as recorded
+	// evidence of a bad-invite rejection). The join now takes a per-state
+	// lock, so replaying that line in the package directory would leave an
+	// internal/cli/m/ join.lock behind on every suite run. The CWD is not
+	// part of what any assertion reads: the sweep judges the LINE (parse
+	// markers), and every path an example needs comes from a flag or a
+	// placeholder.
+	proc.Dir = workDir
 	out, _ := proc.CombinedOutput()
 	// A command that did not finish is not a parse failure; it is a
 	// command that WAITS (a network probe, a prompt). The parse question

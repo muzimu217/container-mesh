@@ -115,7 +115,9 @@ Usage:
         announced endpoints, last_seen and the roster version. Use
         --probe DEVICE_ID for one explicit authenticated direct QUIC probe;
         without it reachability remains unknown unless a future relay session
-        supplies evidence.
+        supplies evidence. A state directory that holds several networks
+        (one identity per network, see cmesh join --network) reports each
+        network separately; --network NAME restricts the report to one.
 
   cmesh doctor [--json] [--skip-network]
         Check local capability and outbound-network health. Exit codes match
@@ -204,6 +206,18 @@ Usage:
         cmesh dial / cmesh mesh ping this device.
         (The invite goes LAST: flag parsing stops at the first positional
         argument, so "join <invite-string> --listen ..." does not parse.)
+
+        One machine can hold SEVERAL networks at once in ONE process, each
+        with its own credential and its own device identity:
+          cmesh join --state DIR --network team-a=<credential> --network team-b=@/path/cred
+        Each named network's state lives in <state>/groups/<name>/ (device
+        identity, discovery configuration, inbox). A network whose
+        credential the machine already joined re-enters with a bare
+        --network <name>, and a join with no network and no credential
+        re-enters every network the state directory already holds. Stage
+        one is outbound-only: several networks in one process cannot bind
+        --listen — a network that needs inbound links runs as its own join
+        process until per-handshake certificate routing lands.
 
   cmesh mesh ping <deviceID>
         Measure direct-link RTT to a member (custom measurement, not ICMP).

@@ -37,7 +37,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -353,6 +352,55 @@ func portOf(addr string) string {
 		return p
 	}
 	return "8080"
+}
+
+// resolveWebRoot decides where the Web UI layer lives, in strict priority
+// order (TWO-LAYER-INSTALL §①.4): the --web-root flag, then the
+// CMESH_WEB_ROOT environment variable (so a systemd unit can keep it out of
+// the command line), then <executable-dir>/web — which in the managed
+// layout is versions/<v>/web through the current/ symlink and therefore
+// always matches the running binary's version.
+//
+// A path that does not exist (yet) is returned as-is: a missing Web layer
+// must NOT block startup — /panel answers an honest 404 JSON until
+// --with-web installs one, and the relay re-checks the disk per request, so
+// a late install takes effect without a restart.
+func resolveWebRoot(flagValue string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	if env := os.Getenv("CMESH_WEB_ROOT"); env != "" {
+		return env
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	candidate := filepath.Join(filepath.Dir(exe), "web")
+	// EvalSymlinks: the managed layout reaches the Web layer through a
+	// symlink; resolving it here means the banner prints the directory that
+	// actually holds the files. The relay itself re-opens the root per
+	// request either way, so a symlink flip is picked up regardless.
+	if resolved, err := filepath.EvalSymlinks(candidate); err == nil {
+		return resolved
+	}
+	return candidate
+}
+
+// webUIState reports the Web layer's on-disk state, as the startup banner
+// must print it: installed (index.html readable — the install marker), or
+// not, with the reason. A permission error comes back AS ITSELF so the
+// banner can print the real mistake instead of masquerading as "not
+// installed".
+func webUIState(root string) (installed bool, statErr error) {
+	if root == "" {
+		return false, nil
+	}
+	st, err := os.Stat(filepath.Join(root, "index.html"))
+	if err != nil {
+		return false, err
+	}
+	return !st.IsDir(), nil
 }
 
 // stringSlice is a repeatable string flag (--disc a --disc b).
@@ -762,6 +810,12 @@ func runJoin(args []string) error {
 	credFile := fs.String("cred-file", "", "read the team credential from this file (the credential is authority to join, so it is worth keeping out of the process list); a file that cannot be read or is empty is an error, never a fallback")
 	relayTrunk := fs.String("relay-trunk", "", "address of the relay trunk to join (host:port): this device stays connected to it so it can RECEIVE relayed sessions")
 	relayTrunkID := fs.String("relay-trunk-id", "", "device ID of the relay trunk (required with --relay-trunk: the join is pinned against it)")
+	// The named-network form (stage one of one machine, several networks —
+	// M5-16): each --network is one network THIS process joins, with its
+	// own credential and its own device identity, state under
+	// <state>/groups/<name>. The orchestration lives in joinnetwork.go.
+	var networkFlags multiNetworkFlagValue
+	fs.Var(&networkFlags, "network", "network this process joins, repeatable for several networks at once: <name> re-enters a network already joined from its saved configuration, <name>=<credential> or <name>=@<cred-file> joins with a credential; stage one is outbound-only (several networks in one process cannot bind --listen)")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
 	}
@@ -812,24 +866,141 @@ func runJoin(args []string) error {
 	// /proc/<pid>/environ — so it is the last source, and it never
 	// overrides what the operator asked for.
 	useEnv := !hasInvite && !explicitCred
-	cred, err := resolveCredentialFrom(*credStr, *credFile, useEnv)
-	if err != nil {
-		return ExitError{Code: 1, Err: err}
+
+	// The named-network form: each --network value is one network spec.
+	// The legacy flags (--cred, --cred-file, an invite positional) belong
+	// to the DEFAULT network and cannot be mixed with named ones — a
+	// command line that names networks carries every network's way in
+	// inside its --network values, so nothing is positionally ambiguous.
+	var networkSpecs []joinNetworkSpec
+	for _, v := range networkFlags {
+		spec, perr := parseJoinNetworkValue(v)
+		if perr != nil {
+			return ExitError{Code: 2, Err: perr}
+		}
+		networkSpecs = append(networkSpecs, spec)
 	}
-	*credStr = cred
-	if *credStr == "" && fs.NArg() != 1 {
+	if len(networkSpecs) > 0 && (hasInvite || explicitCred) {
 		return ExitError{Code: 2, Err: errors.New(
-			"usage: cmesh join [flags] <invite-string> | cmesh join --cred <credential> (the invite goes last: flag parsing stops at the first positional argument)")}
+			"--network carries each network's own credential (--network <name>=<credential> or --network <name>=@<cred-file>); " +
+				"--cred, --cred-file and an invite string join the default network and cannot be mixed with --network")}
+	}
+
+	if len(networkSpecs) == 0 {
+		cred, err := resolveCredentialFrom(*credStr, *credFile, useEnv)
+		if err != nil {
+			return ExitError{Code: 1, Err: err}
+		}
+		*credStr = cred
+		if *credStr == "" && fs.NArg() != 1 {
+			// Bare join: no invite, no credential. If this state root has
+			// ALREADY joined networks, re-enter them all — this is the
+			// member-process restart story (the process is the member;
+			// running it again brings every network back). Nothing saved:
+			// the usage error, exactly as before.
+			root, rerr := stateDir(*state)
+			if rerr != nil {
+				return ExitError{Code: 2, Err: rerr}
+			}
+			saved, serr := enumerateStateNetworks(root)
+			if serr != nil {
+				return ExitError{Code: 1, Err: serr}
+			}
+			if len(saved) > 0 {
+				if err := rejectMultiNetworkServingFlags(len(listen), len(eps),
+					*relayTrunk != "" || *relayTrunkID != "", *once); err != nil {
+					return ExitError{Code: 2, Err: err}
+				}
+				rejoinPass, perr := readPassphrase(*pass, "device passphrase")
+				if perr != nil {
+					return ExitError{Code: 1, Err: perr}
+				}
+				names := make([]string, 0, len(saved))
+				specs := make([]joinNetworkSpec, 0, len(saved))
+				for _, n := range saved {
+					names = append(names, n.Name)
+					specs = append(specs, joinNetworkSpec{Name: n.Name})
+				}
+				fmt.Fprintf(os.Stderr, "re-entering %d saved network(s): %s\n", len(names), strings.Join(names, ", "))
+				rejoinCtx, rejoinStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+				defer rejoinStop()
+				if joinLifetimeHook != nil {
+					testCtx, testCancel := joinLifetimeHook()
+					rejoinStop()
+					rejoinCtx, rejoinStop = testCtx, testCancel
+				}
+				defer rejoinStop()
+				return runJoinMultiNetwork(rejoinCtx, root, specs, rejoinPass)
+			}
+			return ExitError{Code: 2, Err: errors.New(
+				"usage: cmesh join [flags] <invite-string> | cmesh join --cred <credential> (the invite goes last: flag parsing stops at the first positional argument)")}
+		}
 	}
 
 	dir, err := stateDir(*state)
 	if err != nil {
 		return ExitError{Code: 2, Err: err}
 	}
+
+	// The dispatch point. Named networks run the multi-network
+	// orchestration — except ONE network WITH a credential, which keeps
+	// the full single-network join below (listener, trunk, timeout all
+	// work; only the state directory moves into groups/<name>). Bare
+	// re-entry of exactly the default network also keeps the full join
+	// when a listener was asked for — it is the same network the flags
+	// always applied to.
+	if len(networkSpecs) > 0 {
+		if len(networkSpecs) == 1 && networkSpecs[0].hasEntry() {
+			spec := networkSpecs[0]
+			credContent, cerr := resolveCredentialFrom(spec.Cred, spec.CredFile, false)
+			if cerr != nil {
+				return ExitError{Code: 1, Err: cerr}
+			}
+			if credContent == "" {
+				return ExitError{Code: 2, Err: errors.New(
+					"--network <name>= needs a credential: <name>=<credential> or <name>=@<cred-file>")}
+			}
+			*credStr = credContent
+			groupDir, gerr := stateNetworkDir(*state, spec.Name)
+			if gerr != nil {
+				return ExitError{Code: 2, Err: gerr}
+			}
+			dir = groupDir
+		} else {
+			if err := rejectMultiNetworkServingFlags(len(listen), len(eps),
+				*relayTrunk != "" || *relayTrunkID != "", *once); err != nil {
+				return ExitError{Code: 2, Err: err}
+			}
+			multiPass, perr := readPassphrase(*pass, "device passphrase")
+			if perr != nil {
+				return ExitError{Code: 1, Err: perr}
+			}
+			multiCtx, multiStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer multiStop()
+			if joinLifetimeHook != nil {
+				testCtx, testCancel := joinLifetimeHook()
+				multiStop()
+				multiCtx, multiStop = testCtx, testCancel
+			}
+			defer multiStop()
+			return runJoinMultiNetwork(multiCtx, dir, networkSpecs, multiPass)
+		}
+	}
+
 	phrase, err := readPassphrase(*pass, "device passphrase")
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}
+
+	// One network's state directory joins from ONE process (issue #8 D-7,
+	// one machine one announcer): a second join on the same directory would
+	// announce the same DeviceID from another process. The lock dies with
+	// the process, so a crashed join leaves nothing behind.
+	unlockJoin, lerr := lockNetworkDir(dir)
+	if lerr != nil {
+		return ExitError{Code: 1, Err: lerr}
+	}
+	defer unlockJoin()
 
 	// Two ways in. With a credential the device enrolls ITSELF: it mints a
 	// certificate under the credential's delegator key and asks the
@@ -856,7 +1027,7 @@ func runJoin(args []string) error {
 				"this device's ID equals the account ID; a credential introduces a device, it does not make one an account")}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), enrollTimeout)
-		err = enrollWithCredential(ctx, cred, dev)
+		err = enrollWithCredentialUsing(ctx, cred, dev, enrollTransport())
 		cancel()
 		if err != nil {
 			return ExitError{Code: 1, Err: err}
@@ -918,8 +1089,13 @@ func runJoin(args []string) error {
 			Device:  dev,
 			Members: resolver,
 			Addrs:   []string(listen),
-			// R-4.1: member-to-member messages print live.
+			// R-4.1: member-to-member messages print live. The hook runs
+			// FIRST (same shape as the discovery node's listener): a test
+			// observes the arrival even if the print below changes.
 			OnMessage: func(from identity.DeviceID, text string) {
+				if inboundMessageHook != nil {
+					inboundMessageHook(from, text)
+				}
 				fmt.Fprintf(stderrSink(), "📩 from %s: %s\n", from, text)
 			},
 			// R-4.2: inbound files land in the state dir's inbox/.
@@ -1131,7 +1307,7 @@ func runJoin(args []string) error {
 	// key and account — its comment even says "a re-issue after renewal"),
 	// so the missing half was the client: nobody ever asked for a fresh one.
 	if credJoined != nil {
-		go certRenewLoop(runCtx, credJoined, dev, nil)
+		go certRenewLoop(runCtx, credJoined, dev, enrollTransport())
 	}
 
 	// The relay trunk join: this device stays CONNECTED to the anchor so
@@ -1167,26 +1343,7 @@ func runJoin(args []string) error {
 	}
 
 	printSnapshot := func() {
-		snap := cl.Snapshot()
-		if snap == nil {
-			return
-		}
-		fmt.Fprintf(os.Stderr, "network view v%d: %d member(s)\n", snap.Version, len(snap.Members))
-		for id, mv := range snap.Members {
-			mark := ""
-			if id == dev.ID() {
-				mark = " (this device)"
-			}
-			state := "offline"
-			if mv.Online {
-				state = "online"
-			}
-			eps := ""
-			if len(mv.Endpoints) > 0 {
-				eps = "  " + strings.Join(mv.Endpoints, ",")
-			}
-			fmt.Fprintf(os.Stderr, "  %-16s %s%s%s\n", id, state, eps, mark)
-		}
+		printNetworkSnapshot(cl, dev, "")
 	}
 
 	approvedAt := time.Time{}
@@ -1196,28 +1353,16 @@ func runJoin(args []string) error {
 	// under a churning server (issue #8, report 1 §3.2). The signature guard
 	// keeps online/offline transitions visible while killing the spam; the
 	// D-3 server-side fix removes the churn itself.
+	//
+	// The signature covers membership version AND each member's endpoint
+	// set: endpoints arrive via same-version pushes (announce updates
+	// don't bump the member-list version), and a member gaining its
+	// first dialable endpoint is exactly when the user needs the
+	// reprint (issue #8: endpoint arrival used to wait for the next
+	// version bump to become visible). It lives in networkViewSig, shared
+	// with the multi-network join's per-group view loops.
 	viewSig := func() string {
-		snap := cl.Snapshot()
-		if snap == nil {
-			return ""
-		}
-		// Signature covers membership version AND each member's endpoint
-		// set: endpoints arrive via same-version pushes (announce updates
-		// don't bump the member-list version), and a member gaining its
-		// first dialable endpoint is exactly when the user needs the
-		// reprint (issue #8: endpoint arrival used to wait for the next
-		// version bump to become visible).
-		ids := make([]string, 0, len(snap.Members))
-		for id, mv := range snap.Members {
-			state := "0"
-			if mv.Online {
-				state = "1"
-			}
-			sort.Strings(mv.Endpoints)
-			ids = append(ids, fmt.Sprintf("%s:%s:%v", id, state, mv.Endpoints))
-		}
-		sort.Strings(ids)
-		return fmt.Sprintf("v%d|%s", snap.Version, strings.Join(ids, ","))
+		return networkViewSig(cl)
 	}
 	lastSig := ""
 	for {
@@ -1425,6 +1570,12 @@ func runServeDiscovery(args []string) error {
 	panel := fs.Bool("panel", false, "serve the visualization panel at /panel (its data endpoint /api/mesh needs the panel token)")
 	panelToken := fs.String("panel-token", "", "token for the panel's data endpoint; generated and printed when --panel is set and this is empty. CMESH_PANEL_TOKEN is the fallback, so a service can keep the token OUT of its command line")
 	panelTokenFile := fs.String("panel-token-file", "", "read the panel token from this file (the systemd credential way: the token is in neither the command line nor the process environment)")
+	// The Web layer (TWO-LAYER-INSTALL §①): the panel's built assets live
+	// on DISK, not in the binary — the core binary embeds no frontend
+	// (PM-1). A missing Web layer must NOT block startup: /panel answers an
+	// honest 404 JSON until the operator installs one with --with-web, and
+	// everything else (mesh, relay, /api/mesh) works unchanged.
+	webRootFlag := fs.String("web-root", "", "directory of the Web UI layer on disk (index.html + panel-lite.html + assets/); empty = CMESH_WEB_ROOT, then <executable-dir>/web. Missing does not block startup: /panel returns 404 until installed with --with-web")
 	// The relay trunk: this node carries relays between two OTHER members
 	// when somebody asks it to (D73). It is off unless it is asked for —
 	// an anchor that relays for the whole network without being told is a
@@ -1524,6 +1675,11 @@ func runServeDiscovery(args []string) error {
 		TLSKey:  *tlsKey,
 		Logger:  setupLogging(*verbose),
 	})
+	// The Web layer's directory: flag > CMESH_WEB_ROOT > <exe-dir>/web.
+	// Missing does not block startup (see resolveWebRoot) — the relay
+	// answers /panel with an honest 404 JSON until it is installed.
+	webRoot := resolveWebRoot(*webRootFlag)
+	srv.SetWebRoot(webRoot)
 	if *panel {
 		tok, generated, err := resolvePanelTokenFrom(*panelToken, *panelTokenFile)
 		if err != nil {
@@ -1549,7 +1705,25 @@ func runServeDiscovery(args []string) error {
 		if h, _, err := net.SplitHostPort(*addr); err == nil && h != "" && h != "0.0.0.0" && h != "::" {
 			panelHost = h
 		}
-		fmt.Fprintf(os.Stderr, "  panel: %s://%s/panel   (paste the token into the page)\n", httpScheme, net.JoinHostPort(panelHost, portOf(*addr)))
+		panelURL := fmt.Sprintf("%s://%s/panel", httpScheme, net.JoinHostPort(panelHost, portOf(*addr)))
+		apiURL := fmt.Sprintf("%s://%s/api/mesh", httpScheme, net.JoinHostPort(panelHost, portOf(*addr)))
+		// The banner is honest about the Web layer, in exactly two states
+		// (TWO-LAYER-INSTALL §①.4): installed — the panel URL and the root
+		// it is served from; not installed — what /panel will do and how to
+		// fix it. A root that exists but cannot be READ is neither: it
+		// prints the real permission error instead of masquerading as
+		// "not installed".
+		switch installed, statErr := webUIState(webRoot); {
+		case installed:
+			fmt.Fprintf(os.Stderr, "  panel: %s   (paste the token into the page)\n", panelURL)
+			fmt.Fprintf(os.Stderr, "  web root: %s\n", webRoot)
+		case statErr != nil && !errors.Is(statErr, os.ErrNotExist):
+			fmt.Fprintf(os.Stderr, "  web root %s is not readable: %v (real error, not reported as \"not installed\")\n", webRoot, statErr)
+			fmt.Fprintf(os.Stderr, "  api: %s   (the data surface works; /panel answers 500 until this is fixed)\n", apiURL)
+		default:
+			fmt.Fprintf(os.Stderr, "  web UI not installed: /panel returns 404 until installed with --with-web\n")
+			fmt.Fprintf(os.Stderr, "  api: %s\n", apiURL)
+		}
 		if !generated {
 			// A token that came from the operator (flag or environment)
 			// is NOT printed: it is already in the operator's hands, and

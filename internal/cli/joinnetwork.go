@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (C) 2026 muzimu217
+
+package cli
+
+// Stage-one multi-network join: ONE process joins SEVERAL networks at once,
+// each with its own credential, its own device identity, its own discovery
+// session and its own graceful leave (docs/design/M5-EXECUTION.md §4.5 W3,
+// docs/design/MULTI-HOMING.md §3/§5/§9 stage one).
+//
+// What this deliberately does NOT do (stage two and later):
+//   - no shared direct-link listener: several networks in one process are
+//     PURE OUTBOUND. Inbound links to a multi-network process need the
+//     per-handshake certificate routing (SNI), which is the core listener
+//     change stage one explicitly avoids.
+//   - no per-group relay trunk or endpoint overrides.
+//
+// The outbound side needs no mesh-package changes at all: every dial
+// carries its identity as a parameter (DialConfig.Device /
+// DialRelaySession's dev), so group A's commands present group A's
+// certificate and group A's view — internal/mesh/direct.go builds the TLS
+// config per call, and there is no process-wide identity to leak.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/muzimu217/container-mesh/internal/credential"
+	"github.com/muzimu217/container-mesh/internal/discovery"
+	"github.com/muzimu217/container-mesh/internal/identity"
+)
+
+// enrollTransport is the transport the enrollment request uses. Production
+// builds the outbound-policy transport; a test injects one through the same
+// hook the discovery client uses (nil in production — the policy stays).
+func enrollTransport() http.RoundTripper {
+	if discoveryClientTransportHook.httpClient != nil {
+		return discoveryClientTransportHook.httpClient.Transport
+	}
+	return nil
+}
+
+// networkViewPrefix renders the per-network log prefix. The single-network
+// join passes "" and prints exactly what it has always printed; a
+// multi-network join prefixes every line with its network name so N
+// interleaved view streams stay readable.
+func networkViewPrefix(label string) string {
+	if label == "" {
+		return ""
+	}
+	return "[" + label + "] "
+}
+
+// printNetworkSnapshot prints the member view the client holds. label ""
+// keeps the single-network join's historic format.
+func printNetworkSnapshot(cl *discovery.Client, dev *identity.Device, label string) {
+	snap := cl.Snapshot()
+	if snap == nil {
+		return
+	}
+	pre := networkViewPrefix(label)
+	fmt.Fprintf(os.Stderr, "%snetwork view v%d: %d member(s)\n", pre, snap.Version, len(snap.Members))
+	for id, mv := range snap.Members {
+		mark := ""
+		if dev != nil && id == dev.ID() {
+			mark = " (this device)"
+		}
+		state := "offline"
+		if mv.Online {
+			state = "online"
+		}
+		eps := ""
+		if len(mv.Endpoints) > 0 {
+			eps = "  " + strings.Join(mv.Endpoints, ",")
+		}
+		fmt.Fprintf(os.Stderr, "%s  %-16s %s%s%s\n", pre, id, state, eps, mark)
+	}
+}
+
+// networkViewSig covers membership version AND each member's endpoint set:
+// endpoints arrive via same-version pushes (announce updates do not bump
+// the member-list version), and a member gaining its first dialable
+// endpoint is exactly when the user needs the reprint.
+func networkViewSig(cl *discovery.Client) string {
+	snap := cl.Snapshot()
+	if snap == nil {
+		return ""
+	}
+	ids := make([]string, 0, len(snap.Members))
+	for id, mv := range snap.Members {
+		state := "0"
+		if mv.Online {
+			state = "1"
+		}
+		eps := append([]string(nil), mv.Endpoints...)
+		sort.Strings(eps)
+		ids = append(ids, fmt.Sprintf("%s:%s:%v", id, state, eps))
+	}
+	sort.Strings(ids)
+	return fmt.Sprintf("v%d|%s", snap.Version, strings.Join(ids, ","))
+}
+
+// refuseSharedIdentity refuses a join that would put the SAME device key
+// into two of this machine's networks. Two networks sharing one key breaks
+// the revocation blast radius this feature exists for: revoking the device
+// in one network would demand a rekey in the other, because the certificate
+// that authority revoked is the same one the other network pins. Separate
+// keys per network are the whole point — and the passphrase check is best
+// effort by design: a network whose device file answers to a DIFFERENT
+// passphrase simply cannot be compared here and is skipped.
+func refuseSharedIdentity(root, dir, network, pass string) error {
+	own, err := identity.LoadDevice(identity.IdentityPath(dir, identity.DeviceFileName), pass)
+	if err != nil {
+		// No usable identity in THIS directory yet (a fresh join creates
+		// one afterwards) — nothing to compare.
+		return nil
+	}
+	var others []string
+	if root != dir {
+		others = append(others, root)
+	}
+	groupsRoot := filepath.Join(root, networkLayoutDir)
+	if ents, err := os.ReadDir(groupsRoot); err == nil {
+		for _, e := range ents {
+			if !e.IsDir() {
+				continue
+			}
+			gdir := filepath.Join(groupsRoot, e.Name())
+			if gdir == dir {
+				continue
+			}
+			others = append(others, gdir)
+		}
+	}
+	for _, other := range others {
+		odev, err := identity.LoadDevice(identity.IdentityPath(other, identity.DeviceFileName), pass)
+		if err != nil {
+			continue
+		}
+		if own.ID() == odev.ID() {
+			oname := filepath.Base(other)
+			if other == root {
+				oname = defaultNetworkName
+			}
+			return fmt.Errorf(
+				"network %s would hold the same device identity (%s) as network %s: one key per network, "+
+					"or revoking the device in one network could not spare the other", network, own.ID(), oname)
+		}
+	}
+	return nil
+}
+
+// runJoinMultiNetwork joins every named network from THIS process, one
+// goroutine each. A network whose entry fails before it is a member cancels
+// the others (fail fast: half a multi-network join is worse than none — the
+// operator believes the machine is in networks it never reached). Networks
+// that ARE members leave gracefully when the process lifetime ends or when
+// a sibling's failure cancels the shared context.
+func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string) error {
+	if len(specs) == 0 {
+		return errors.New("no networks to join")
+	}
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+	errCh := make(chan error, len(specs))
+	var wg sync.WaitGroup
+	for _, spec := range specs {
+		wg.Add(1)
+		go func(spec joinNetworkSpec) {
+			defer wg.Done()
+			if err := runJoinNetworkGroup(runCtx, root, spec, pass); err != nil {
+				errCh <- err
+			}
+		}(spec)
+	}
+	allDone := make(chan struct{})
+	go func() { wg.Wait(); close(allDone) }()
+	var firstErr error
+	for {
+		select {
+		case err := <-errCh:
+			if firstErr == nil {
+				firstErr = err
+				// Fail fast: the sibling groups leave gracefully through
+				// their own context handling.
+				runCancel()
+			}
+		case <-allDone:
+			return firstErr
+		case <-ctx.Done():
+			// The process lifetime is over; the runners are in their
+			// bounded graceful leaves. Give them the leave budget plus
+			// margin, then report.
+			runCancel()
+			select {
+			case err := <-errCh:
+				if firstErr == nil {
+					firstErr = err
+				}
+			case <-allDone:
+			case <-time.After(gracefulLeaveTimeout + 5*time.Second):
+			}
+			return firstErr
+		}
+	}
+}
+
+// runJoinNetworkGroup is ONE network's member lifecycle inside the shared
+// process: entry (credential enrollment or saved-configuration re-entry),
+// discovery client, view reporting, and the graceful leave. It returns only
+// when the context ends — a member is resident — or with an entry failure.
+func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string) error {
+	label := spec.Name
+	if label == "" {
+		label = defaultNetworkName
+	}
+	dir, err := resolveNetworkDir(root, spec.Name)
+	if err != nil {
+		return err
+	}
+	unlock, err := lockNetworkDir(dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err := refuseSharedIdentity(root, dir, label, pass); err != nil {
+		return err
+	}
+
+	var inv discovery.Invite
+	var dev *identity.Device
+	var credJoined *credential.Credential
+	if spec.hasEntry() {
+		credStr, err := resolveCredentialFrom(spec.Cred, spec.CredFile, false)
+		if err != nil {
+			return fmt.Errorf("network %s: %w", label, err)
+		}
+		cred, err := credential.Decode(credStr)
+		if err != nil {
+			return fmt.Errorf("network %s: bad credential: %w", label, err)
+		}
+		// Self-check for a friendly error; the node's check is the real one.
+		if err := cred.Verify(cred.Public.AccountPub, time.Now().UTC()); err != nil {
+			return fmt.Errorf("network %s: credential rejected: %w", label, err)
+		}
+		dev, err = ensureDeviceIdentity(dir, pass)
+		if err != nil {
+			return fmt.Errorf("network %s: %w", label, err)
+		}
+		if dev.ID() == cred.Public.AccountID {
+			return fmt.Errorf("network %s: this device's ID equals the account ID; a credential introduces a device, it does not make one an account", label)
+		}
+		ectx, cancel := context.WithTimeout(ctx, enrollTimeout)
+		err = enrollWithCredentialUsing(ectx, cred, dev, enrollTransport())
+		cancel()
+		if err != nil {
+			return fmt.Errorf("network %s: %w", label, err)
+		}
+		fmt.Fprintf(os.Stderr, "[%s] enrolled as device %s\n", label, dev.ID())
+		inv = inviteFromCredential(cred)
+		credJoined = cred
+	} else {
+		// Re-enter from the saved configuration: the identity and the
+		// account/anchor record the FIRST join left behind.
+		devPath := identity.IdentityPath(dir, identity.DeviceFileName)
+		if _, err := os.Stat(devPath); err != nil {
+			return fmt.Errorf("network %s: %s not found; re-entering a network needs the device identity that joined it — join with --network %s=<credential> instead", label, devPath, label)
+		}
+		dev, err = identity.LoadDevice(devPath, pass)
+		if err != nil {
+			return fmt.Errorf("network %s: %w", label, err)
+		}
+		cfgPath := filepath.Join(dir, "discovery.json")
+		blob, err := os.ReadFile(cfgPath)
+		if err != nil {
+			return fmt.Errorf("network %s: %s not found; this network has no saved join configuration — join it with a credential first", label, cfgPath)
+		}
+		var cfg discoveryConfig
+		if err := json.Unmarshal(blob, &cfg); err != nil {
+			return fmt.Errorf("network %s: %s is not a valid discovery config: %w", label, cfgPath, err)
+		}
+		inv, err = cfg.invite()
+		if err != nil {
+			return fmt.Errorf("network %s: saved join configuration is unusable: %w", label, err)
+		}
+	}
+
+	// Stage one is PURE OUTBOUND: no listener, nothing announced. The
+	// device is visible and can reach others; it is reachable itself only
+	// through a trunk in ITS OWN network (run that network as its own join
+	// process with --relay-trunk until stage two).
+	resolver := &liveViewResolver{accountPub: []byte(inv.AccountPub)}
+	cl, err := discovery.NewClient(withDiscoveryClientTransport(discovery.ClientConfig{
+		Addrs:                 inv.DiscoveryAddrs,
+		Device:                dev,
+		AccountID:             inv.AccountID,
+		AccountPub:            []byte(inv.AccountPub),
+		Endpoints:             nil,
+		AllowLocalDiscovery:   discoveryAllowLocal(),
+		AllowPrivateDiscovery: discoveryAllowPrivate(),
+		Logger:                setupLogging(false),
+	}))
+	if err != nil {
+		return fmt.Errorf("network %s: %w", label, err)
+	}
+	// Pointed at the client UNCONDITIONALLY, for the same reason the
+	// single-network join does it: a pure-outbound member's resolver must
+	// still see the live view, or no membership lookup ever succeeds.
+	resolver.set(cl)
+
+	// Persisted only after every check passed (review F9): a failed join
+	// must not leave a config file that looks approved.
+	if _, err := saveDiscoveryConfig(dir, discoveryConfig{
+		AccountID:      string(inv.AccountID),
+		AccountPub:     inv.AccountPub,
+		DiscoveryAddrs: inv.DiscoveryAddrs,
+		Endpoints:      nil,
+		SavedAt:        time.Now(),
+	}); err != nil {
+		return fmt.Errorf("network %s: %w", label, err)
+	}
+
+	fmt.Fprintf(os.Stderr, "[%s] joining account %s via %s\n", label, inv.AccountID, strings.Join(inv.DiscoveryAddrs, ", "))
+	fmt.Fprintf(os.Stderr, "[%s]   device   %s\n", label, dev.ID())
+
+	// The client's lifetime is NOT the process context: the graceful
+	// departure must run BEFORE the run loop is torn down (same shape as
+	// the single-network join).
+	runCtx, stopRun := context.WithCancel(ctx)
+	defer stopRun()
+	go func() { _ = cl.Run(runCtx) }()
+	if credJoined != nil {
+		go certRenewLoop(runCtx, credJoined, dev, enrollTransport())
+	}
+
+	gracefulLeave := func() {
+		leaveCtx, cancelLeave := context.WithTimeout(context.Background(), gracefulLeaveTimeout)
+		err := cl.Leave(leaveCtx)
+		cancelLeave()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%sleave broadcast failed (%v); leaving through the connection close\n", networkViewPrefix(label), err)
+		} else {
+			fmt.Fprintf(os.Stderr, "%sleft the network (LEAVE broadcast sent)\n", networkViewPrefix(label))
+		}
+		stopRun()
+	}
+
+	// Stage-one joins are credential or re-entry joins: the roster decision
+	// already happened, so there is no approval deadline here. A membership
+	// that is LOST mid-run is reported honestly and the announce keeps
+	// retrying — if the operator re-adds the device, the view returns.
+	approvedAt := time.Time{}
+	lastSig := ""
+	for {
+		select {
+		case <-cl.Updates():
+			if cl.Joined() {
+				if approvedAt.IsZero() {
+					approvedAt = time.Now()
+					fmt.Fprintf(os.Stderr, "%sin the network: this device is a member\n", networkViewPrefix(label))
+					printNetworkSnapshot(cl, dev, label)
+					lastSig = networkViewSig(cl)
+					continue
+				}
+				if sig := networkViewSig(cl); sig != lastSig {
+					printNetworkSnapshot(cl, dev, label)
+					lastSig = sig
+				}
+			} else if !approvedAt.IsZero() {
+				fmt.Fprintf(os.Stderr, "%smembership lost: this device is no longer in the member list\n", networkViewPrefix(label))
+				approvedAt = time.Time{}
+			}
+		case <-ctx.Done():
+			if cl.Joined() {
+				gracefulLeave()
+			}
+			return nil
+		}
+	}
+}
+
+// rejectMultiNetworkServingFlags refuses the serving flags on a join that
+// runs the multi-network orchestration. Stage one is pure outbound: the
+// flags below all describe inbound reachability, and pretending to accept
+// them while serving nothing would be a lie the operator finds out about
+// from a peer's side.
+func rejectMultiNetworkServingFlags(listen, endpoints int, relayTrunk, once bool) error {
+	if listen > 0 {
+		return errors.New(
+			"stage one of the multi-network join is OUTBOUND only: several networks in one process cannot bind --listen " +
+				"(inbound links need per-handshake certificate routing — stage two); " +
+				"run the network that needs inbound links as its own join process")
+	}
+	if endpoints > 0 {
+		return errors.New(
+			"--endpoint announces a listener's address; a multi-network join has no listener, so there is nothing to announce")
+	}
+	if relayTrunk {
+		return errors.New(
+			"--relay-trunk is per network and stage one does not wire it for multi-network joins; " +
+				"run that network as its own join process with --relay-trunk")
+	}
+	if once {
+		return errors.New(
+			"--once ends the process at the first approval; several networks have no single approval to wait for — drop --once")
+	}
+	return nil
+}
+
+// multiNetworkFlagValue is the repeatable --network flag. Each occurrence is
+// one network spec; values are never split on commas (a credential can
+// contain any base64 character).
+type multiNetworkFlagValue []string
+
+func (f *multiNetworkFlagValue) String() string { return strings.Join(*f, " ") }
+
+func (f *multiNetworkFlagValue) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}

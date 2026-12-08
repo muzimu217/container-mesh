@@ -25,6 +25,7 @@ func runBench(args []string) error {
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
 	sizeText := fs.String("size", "100MB", "bytes per direction; accepts B, KB, MB, GB suffixes")
 	rateText := fs.String("rate", "0", "bytes per second per direction; 0 = unlimited")
 	timeout := fs.Duration("timeout", 10*time.Minute, "overall budget including discovery and transfer")
@@ -54,7 +55,11 @@ func runBench(args []string) error {
 	defer stop()
 	hctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
-	sess, err := openMeshSession(hctx, *state, *pass, nil)
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(hctx, dir, *pass, nil)
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}

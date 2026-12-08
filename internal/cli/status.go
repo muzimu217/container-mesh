@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -71,15 +72,44 @@ type statusReport struct {
 	CurrentDevice identity.DeviceID `json:"current_device_id"`
 }
 
+// networkStatusReport is one network's slice of the multi-network status
+// document. The embedded report carries the SAME fields the single-network
+// report always had — a multi-homing machine's JSON wraps them per network
+// (the shape the panel consumes in stage two) instead of inventing a second
+// member-row format.
+type networkStatusReport struct {
+	statusReport
+	Network string `json:"network"`
+	// Error carries why THIS network's view could not be gathered. A
+	// network whose anchor is down is a status fact about that network,
+	// not a reason to hide the others; the command exits non-zero only
+	// when NO network could be reported.
+	Error string `json:"error,omitempty"`
+}
+
+// statusMultiDocument is the --json shape for a state root that holds
+// several networks (or that uses the groups/ layout at all — the shape is
+// decided by the LAYOUT, so a consumer's parser depends on the machine, not
+// on how many networks happen to be joined today).
+type statusMultiDocument struct {
+	Networks []networkStatusReport `json:"networks"`
+}
+
 // runStatus prints the last verified membership view. It is intentionally a
 // snapshot command: it does not announce, mutate the roster, or create a
 // second liveness writer. That keeps `mesh ping` and status observational.
+//
+// A state root can hold SEVERAL networks (M5-16 stage one: one machine,
+// one process, one identity per network). Without --network every network
+// is reported; the old single-network layout keeps the flat report it has
+// always printed.
 func runStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
 	asJSON := fs.Bool("json", false, "emit structured JSON")
+	network := fs.String("network", "", "restrict the report to one network (a state root can hold several; without it, every network it holds is reported)")
 	timeout := fs.Duration("timeout", defaultStatusSnapshotTimeout, "budget for the verified discovery snapshot")
 	probe := fs.String("probe", "", "probe one member with an authenticated direct QUIC ping")
 	probeTimeout := fs.Duration("probe-timeout", 3*time.Second, "budget for the optional transport probe")
@@ -97,88 +127,200 @@ func runStatus(args []string) error {
 		}
 	}
 
-	commandTimeout := *timeout
-	if probeID.Valid() && commandTimeout < *probeTimeout {
-		commandTimeout = *probeTimeout
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-	snapshotCtx, snapshotCancel := context.WithTimeout(ctx, *timeout)
-	sess, err := openMeshSessionWithSnapshotTimeout(snapshotCtx, *state, *pass, nil, *timeout)
-	snapshotCancel()
+	root, err := stateDir(*state)
 	if err != nil {
-		return ExitError{Code: 1, Err: fmt.Errorf("status: %w", err)}
+		return ExitError{Code: 2, Err: err}
 	}
-	snap := sess.cl.Snapshot()
-	if snap == nil {
-		return ExitError{Code: 1, Err: errors.New("status: discovery returned no verified member view")}
-	}
-
-	ids := make([]identity.DeviceID, 0, len(snap.Members))
-	for id := range snap.Members {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	report := statusReport{
-		AccountID:     snap.AccountID,
-		Version:       snap.Version,
-		GeneratedAt:   snapVersionTime(snap),
-		CurrentDevice: sess.dev.ID(),
-		Members:       make([]statusMember, 0, len(ids)),
-	}
-	for _, id := range ids {
-		mv := snap.Members[id]
-		row := statusMember{
-			DeviceID:     id,
-			Online:       mv.Online,
-			Reachability: statusReachability(mv),
-			Endpoints:    append([]string(nil), mv.Endpoints...),
+	// Which networks to report: the named one, or every one this state root
+	// holds. A name that has never joined keeps the message that names the
+	// missing file — the anchor/member distinction included.
+	var nets []stateNetwork
+	if trimmed := strings.TrimSpace(*network); trimmed != "" {
+		dir, derr := stateNetworkDir(*state, trimmed)
+		if derr != nil {
+			return ExitError{Code: 2, Err: derr}
 		}
-		if !mv.LastSeen.IsZero() {
-			row.LastSeen = mv.LastSeen.UTC().Format(time.RFC3339)
+		if _, serr := os.Stat(filepath.Join(dir, "discovery.json")); serr != nil {
+			return ExitError{Code: 1, Err: errors.New(statusDiscoveryConfigError(dir))}
 		}
-		if mv.Online {
-			report.Online++
-		}
-		if id == probeID {
-			probeCtx, probeCancel := context.WithTimeout(ctx, *probeTimeout)
-			row.Reachability, row.ProbeError = probeMember(probeCtx, sess, id)
-			probeCancel()
-		}
-		report.Members = append(report.Members, row)
-	}
-	if probeID.Valid() && !snapContains(snap, probeID) {
-		return ExitError{Code: 1, Err: fmt.Errorf("status --probe: %s is not a member of this network", probeID)}
-	}
-	if *asJSON {
-		b, err := json.MarshalIndent(report, "", "  ")
+		nets = []stateNetwork{{Name: trimmed, Dir: dir}}
+	} else {
+		nets, err = enumerateStateNetworks(root)
 		if err != nil {
 			return ExitError{Code: 1, Err: err}
 		}
-		fmt.Fprintln(os.Stdout, string(b))
+		if len(nets) == 0 {
+			return ExitError{Code: 1, Err: errors.New(statusDiscoveryConfigError(root))}
+		}
+	}
+	multi := hasNetworkLayout(root)
+
+	// Per-network budget: the snapshot budget, plus the probe's when a
+	// probe may run in this network. Each network opens and closes its own
+	// discovery session — views are never merged across networks (each
+	// account's snapshot is verified on its own; merging would be the end
+	// of the anti-spoofing model).
+	probeBudget := time.Duration(0)
+	if probeID.Valid() {
+		probeBudget = *probeTimeout
+	}
+
+	reports := make([]networkStatusReport, 0, len(nets))
+	var firstErr error
+	probeReported := false
+	for _, n := range nets {
+		rep := networkStatusReport{Network: n.Name}
+		sessCtx, sessCancel := context.WithTimeout(context.Background(), *timeout+probeBudget)
+		snapshotCtx, snapshotCancel := context.WithTimeout(sessCtx, *timeout)
+		sess, err := openMeshSessionWithSnapshotTimeout(snapshotCtx, n.Dir, *pass, nil, *timeout)
+		snapshotCancel()
+		if err != nil {
+			sessCancel()
+			// The single-network path fails the command, exactly as it
+			// always has; a multi-network report records the failure per
+			// network and goes on to the next one.
+			if !multi {
+				return ExitError{Code: 1, Err: fmt.Errorf("status: %w", err)}
+			}
+			rep.Error = err.Error()
+			reports = append(reports, rep)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		snap := sess.cl.Snapshot()
+		if snap == nil {
+			sessCancel()
+			if !multi {
+				return ExitError{Code: 1, Err: errors.New("status: discovery returned no verified member view")}
+			}
+			rep.Error = "discovery returned no verified member view"
+			reports = append(reports, rep)
+			if firstErr == nil {
+				firstErr = errors.New(rep.Error)
+			}
+			continue
+		}
+		rep.AccountID = snap.AccountID
+		rep.Version = snap.Version
+		rep.GeneratedAt = snapVersionTime(snap)
+		rep.CurrentDevice = sess.dev.ID()
+		ids := make([]identity.DeviceID, 0, len(snap.Members))
+		for id := range snap.Members {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		rep.Members = make([]statusMember, 0, len(ids))
+		for _, id := range ids {
+			mv := snap.Members[id]
+			row := statusMember{
+				DeviceID:     id,
+				Online:       mv.Online,
+				Reachability: statusReachability(mv),
+				Endpoints:    append([]string(nil), mv.Endpoints...),
+			}
+			if !mv.LastSeen.IsZero() {
+				row.LastSeen = mv.LastSeen.UTC().Format(time.RFC3339)
+			}
+			if mv.Online {
+				rep.Online++
+			}
+			if id == probeID {
+				// The probe runs in the network whose view holds the
+				// target: one machine holds one identity per network, so
+				// the device is dialed with the identity that network
+				// knows.
+				probeCtx, probeCancel := context.WithTimeout(sessCtx, *probeTimeout)
+				row.Reachability, row.ProbeError = probeMember(probeCtx, sess, id)
+				probeCancel()
+				probeReported = true
+			}
+			rep.Members = append(rep.Members, row)
+		}
+		reports = append(reports, rep)
+		sessCancel()
+	}
+	if probeID.Valid() && !probeReported {
+		return ExitError{Code: 1, Err: fmt.Errorf("status --probe: %s is not a member of this network", probeID)}
+	}
+	// A multi-network report that got NO network at all is a failed
+	// command; a partial one says so per network and still reports the
+	// networks it reached.
+	if multi && len(reports) > 0 {
+		anyOK := false
+		for _, r := range reports {
+			if r.Error == "" {
+				anyOK = true
+			}
+		}
+		if !anyOK {
+			return ExitError{Code: 1, Err: fmt.Errorf("status: %w", firstErr)}
+		}
+	}
+
+	if *asJSON {
+		var blob []byte
+		var err error
+		if multi {
+			blob, err = json.MarshalIndent(statusMultiDocument{Networks: reports}, "", "  ")
+		} else {
+			blob, err = json.MarshalIndent(reports[0].statusReport, "", "  ")
+		}
+		if err != nil {
+			return ExitError{Code: 1, Err: err}
+		}
+		fmt.Fprintln(os.Stdout, string(blob))
 		return nil
 	}
+
+	if multi {
+		for _, rep := range reports {
+			if rep.Error != "" {
+				fmt.Fprintf(os.Stdout, "network %s: error: %s\n", rep.Network, rep.Error)
+				continue
+			}
+			fmt.Fprintf(os.Stdout, "network %s  account: %s  view: v%d  online: %d/%d\n",
+				rep.Network, rep.AccountID, rep.Version, rep.Online, len(rep.Members))
+			for _, row := range rep.Members {
+				fmt.Fprintf(os.Stdout, "  %-16s %-7s%s\n", row.DeviceID, memberStateText(row), memberExtraText(row))
+			}
+		}
+		return nil
+	}
+
+	report := reports[0]
 	fmt.Fprintf(os.Stdout, "account: %s  view: v%d  online: %d/%d\n", report.AccountID, report.Version, report.Online, len(report.Members))
 	for _, row := range report.Members {
-		state := "offline"
-		if row.Online {
-			state = "online"
-		}
-		extra := ""
-		if len(row.Endpoints) > 0 {
-			extra = " reachability=" + row.Reachability + " endpoints=" + strings.Join(row.Endpoints, ",")
-		} else {
-			extra = " reachability=" + row.Reachability
-		}
-		if row.LastSeen != "" {
-			extra += " last_seen=" + row.LastSeen
-		}
-		if row.ProbeError != "" {
-			extra += " probe_error=" + row.ProbeError
-		}
-		fmt.Fprintf(os.Stdout, "  %-16s %-7s%s\n", row.DeviceID, state, extra)
+		fmt.Fprintf(os.Stdout, "  %-16s %-7s%s\n", row.DeviceID, memberStateText(row), memberExtraText(row))
 	}
 	return nil
+}
+
+// memberStateText renders the online/offline column.
+func memberStateText(row statusMember) string {
+	if row.Online {
+		return "online"
+	}
+	return "offline"
+}
+
+// memberExtraText renders the reachability/endpoints/last_seen/probe
+// annotations of one member row.
+func memberExtraText(row statusMember) string {
+	extra := ""
+	if len(row.Endpoints) > 0 {
+		extra = " reachability=" + row.Reachability + " endpoints=" + strings.Join(row.Endpoints, ",")
+	} else {
+		extra = " reachability=" + row.Reachability
+	}
+	if row.LastSeen != "" {
+		extra += " last_seen=" + row.LastSeen
+	}
+	if row.ProbeError != "" {
+		extra += " probe_error=" + row.ProbeError
+	}
+	return extra
 }
 
 func probeMember(ctx context.Context, sess *meshSession, target identity.DeviceID) (string, string) {

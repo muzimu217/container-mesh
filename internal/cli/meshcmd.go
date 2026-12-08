@@ -297,6 +297,7 @@ func runRun(args []string) error {
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
 	timeout := fs.Duration("timeout", 30*time.Second, "budget for discovery and the verb")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
@@ -317,7 +318,11 @@ func runRun(args []string) error {
 	hctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 
-	sess, err := openMeshSession(hctx, *state, *pass, nil)
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(hctx, dir, *pass, nil)
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}
@@ -347,6 +352,7 @@ func runMsg(args []string) error {
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
 	text := fs.String("text", "", "message text; without it, one message per stdin line")
 	timeout := fs.Duration("timeout", 20*time.Second, "budget for discovery and delivery")
 	if err := fs.Parse(args); err != nil {
@@ -379,7 +385,11 @@ func runMsg(args []string) error {
 	hctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 
-	sess, err := openMeshSession(hctx, *state, *pass, nil)
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(hctx, dir, *pass, nil)
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}
@@ -408,6 +418,7 @@ func runSendTo(args []string) error {
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
 	file := fs.String("file", "", "file to send (required)")
 	force := fs.Bool("force", false,
 		"replace a file the receiver already has with the same name (the receiver refuses by default)")
@@ -431,7 +442,11 @@ func runSendTo(args []string) error {
 	hctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 
-	sess, err := openMeshSession(hctx, *state, *pass, nil)
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(hctx, dir, *pass, nil)
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}
@@ -466,6 +481,7 @@ func runMeshPing(args []string) error {
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
 	count := fs.Int("count", 10, "pings to send (1-1000)")
 	interval := fs.Duration("interval", 200*time.Millisecond, "delay between pings (minimum 100ms)")
 	timeout := fs.Duration("timeout", 0, "overall budget; default covers discovery plus all samples")
@@ -500,7 +516,11 @@ func runMeshPing(args []string) error {
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 
-	sess, err := openMeshSession(ctx, *state, *pass, nil)
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(ctx, dir, *pass, nil)
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}
@@ -570,6 +590,7 @@ func runDial(args []string) error {
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
 	timeout := fs.Duration("timeout", 20*time.Second, "budget for discovery and the handshake")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
@@ -588,7 +609,11 @@ func runDial(args []string) error {
 	hctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 
-	sess, err := openMeshSession(hctx, *state, *pass, nil)
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(hctx, dir, *pass, nil)
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}

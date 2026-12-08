@@ -62,12 +62,16 @@ func runInit(args []string) error {
 	fs.SetOutput(os.Stderr)
 	state := fs.String("state", "", "state directory (default ~/.cmesh)")
 	pass := fs.String("passphrase", "", "passphrase for the identity file (for scripting; prefer the prompt)")
+	// A machine that holds one identity PER NETWORK generates each one into
+	// its own directory: --network <name> puts the identity under
+	// <state>/groups/<name>/, where join --network <name> then finds it.
+	network := fs.String("network", "", "which network's identity to generate when this state directory holds several (default: the root itself)")
 	force := fs.Bool("force", false, "overwrite an existing identity")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
 	}
 
-	dir, err := stateDir(*state)
+	dir, err := stateNetworkDir(*state, *network)
 	if err != nil {
 		return ExitError{Code: 2, Err: err}
 	}
