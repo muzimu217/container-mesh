@@ -126,6 +126,32 @@ const (
 	// the anchor opens the relay stream back to it over that connection.
 	// Payload is JSON {"device":"<deviceID>"}.
 	FrameMeshRelayJoin
+	// FrameMeshRelayStreamDone tells the member that ONE relayed
+	// session's stream on its join connection is over. The payload is
+	// that stream's QUIC stream id: 8 bytes, big endian, nothing else —
+	// no flags, no meta block.
+	//
+	// It is the trunk's RECEIPT for a finished relay. The member's join
+	// loop reads it and cancels the named stream's receive side, which
+	// is the only way that stream can complete when nobody on the
+	// member consumes its end: the relayed session's handler may have
+	// returned long before the trunk's FIN arrived, and a stream whose
+	// end nobody reads is never deleted, so its credit never comes back
+	// — after a hundred relays to one member the trunk could no longer
+	// open the hundred and first.
+	//
+	// It travels on the join's CONTROL stream only. It never appears on
+	// a relayed session's stream and never in the handshake sequence: a
+	// peer that finds it there tears the flow down, and that is exactly
+	// where it must never be.
+	//
+	// A peer that does not know the type reads a record with an unknown
+	// type byte and does with it what it does with every unknown
+	// record: nothing. That is what makes the type safe to add without
+	// a version bump — and the type is appended at the end on purpose:
+	// the numbers of the frames above are on the wire, and a peer
+	// dispatches on the type byte.
+	FrameMeshRelayStreamDone
 )
 
 // MaxStreamData bounds one FrameStreamData payload.
@@ -189,6 +215,8 @@ func (t FrameType) String() string {
 		return "mesh-relay-hello"
 	case FrameMeshRelayJoin:
 		return "mesh-relay-join"
+	case FrameMeshRelayStreamDone:
+		return "mesh-relay-stream-done"
 	default:
 		return fmt.Sprintf("frame(%d)", uint8(t))
 	}

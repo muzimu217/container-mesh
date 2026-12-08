@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1067,6 +1068,19 @@ type relayFlow struct {
 	// TestAMixedVersionRelayIsCarriedByTranslation.
 	reqFormat RelaySpliceFormat
 	tgtFormat RelaySpliceFormat
+	// join is the JOINER whose join connection carries the target leg,
+	// when that leg was opened through the joiners table — and
+	// joinStreamID is that leg's QUIC stream id on the connection. The
+	// two exist for ONE receipt: when the flow is torn down, the trunk
+	// tells the member (FrameMeshRelayStreamDone on the join's control
+	// stream) that this stream is over, so the member can cancel a
+	// stream whose handler may be long gone and hand the connection's
+	// stream credit back. A nil join (the target was reached by direct
+	// dial, or by a test's pipe) sends nothing — there is no id worth
+	// naming. See tearDownFlow and relayJoinSession.
+	join         *TrunkJoiner
+	joinStreamID uint64
+	joinHasSID   bool
 	// total is the lifetime byte count, for the trunk's statistics.
 	total int64
 	// lastActivity is when this flow last moved a byte, in Unix
@@ -1437,17 +1451,21 @@ func (t *RelayTrunk) openFlow(ctx context.Context, open RelayOpen, req Session, 
 	}
 	t.nextFlow++
 	id := t.nextFlow
+	join, joinSID, joinHasSID := joinLegOf(tgt)
 	flow := &relayFlow{
-		id:        id,
-		from:      open.From,
-		to:        open.To,
-		req:       req,
-		tgt:       tgt,
-		reqBr:     bufio.NewReader(req),
-		tgtBr:     bufio.NewReader(tgt),
-		reqFormat: reqFormat,
-		tgtFormat: tgtFmt,
-		done:      make(chan struct{}),
+		id:           id,
+		from:         open.From,
+		to:           open.To,
+		req:          req,
+		tgt:          tgt,
+		reqBr:        bufio.NewReader(req),
+		tgtBr:        bufio.NewReader(tgt),
+		reqFormat:    reqFormat,
+		tgtFormat:    tgtFmt,
+		join:         join,
+		joinStreamID: joinSID,
+		joinHasSID:   joinHasSID,
+		done:         make(chan struct{}),
 	}
 	// The flow starts ALIVE: it has just been opened, so its idle clock
 	// starts now. (Round 98.)
@@ -1594,10 +1612,38 @@ func (t *RelayTrunk) tearDownFlow(id uint64, reason string, forced bool) {
 		// same rule the log line above follows).
 		_ = abortSessionWithCode(flow.req, forcedAbortCode(reason))
 		_ = abortSession(flow.tgt)
-		return
+	} else {
+		_ = flow.req.Close()
+		_ = flow.tgt.Close()
 	}
-	_ = flow.req.Close()
-	_ = flow.tgt.Close()
+	// ★ THE MEMBER'S CREDIT RIDES ON THIS RECEIPT. When the target leg
+	// rode the member's join connection, the flow's end leaves one QUIC
+	// stream on that connection whose end nobody on the member may ever
+	// consume: the relayed session's handler can be long gone, and a
+	// stream whose end nobody reads is never completed, never deleted,
+	// and never gives its credit back. quic-go re-advertises
+	// MAX_STREAMS only when a stream is deleted, so after a hundred
+	// relayed sessions the trunk could no longer open the hundred and
+	// first — a defect that looked like a thirty-second network fault.
+	// (Round 157's fix; see
+	// TestTheJoinConnectionKeepsItsStreamCreditWhenRelaysEnd.)
+	//
+	// So the teardown tells the member, ON THE JOIN'S CONTROL STREAM,
+	// that the named stream is over; the member's join loop — which
+	// reads that stream anyway — cancels the stream's receive side, and
+	// CancelRead is the credit's way home for a stream with no reader
+	// left. The receipt is sent on BOTH teardown paths (a graceful end
+	// and a forced one alike: in either case the member's stream is
+	// done). A failed send is swallowed: the join connection may be
+	// dead, and the receipt is an optimisation for the member's credit,
+	// not a delivery guarantee. The write itself is bounded — see
+	// TrunkJoiner.Send.
+	if flow.join != nil && flow.joinHasSID {
+		_ = flow.join.Send(relayRecord{
+			Type: uint8(wire.FrameMeshRelayStreamDone),
+			Data: encodeRelayStreamDone(flow.joinStreamID),
+		})
+	}
 }
 
 // forcedAbortCode maps a teardown's FIXED reason string to the stream
@@ -2829,6 +2875,130 @@ func relayRefusal(rec relayRecord) error {
 // Both are the same shape: read a record, decide, act.
 // ---------------------------------------------------------------------------
 
+// relayJoinSendTimeout bounds ONE control-record write to a joiner.
+//
+// The receipt the flow teardown sends (FrameMeshRelayStreamDone) goes out
+// while flows are being torn down — including from Shutdown. A member
+// that has frozen (its reads stalled, its flow-control credit spent)
+// must not be able to hang a teardown on a write that never completes,
+// so every write through TrunkJoiner.Send carries this deadline. It is
+// far above any sane round trip — a healthy joiner never notices it —
+// and far below the dial budgets, so a frozen joiner costs the teardown
+// seconds, not minutes.
+const relayJoinSendTimeout = 5 * time.Second
+
+// relayJoinSession is a Session whose bytes ride ONE stream of a member's
+// join connection — the trunk's handle on a target leg it opened through
+// the joiners table.
+//
+// ★ WHY IT WRAPS. The trunk owes the member a RECEIPT when the flow ends
+// (FrameMeshRelayStreamDone on the join's control stream, naming this
+// leg's QUIC stream), and the receipt needs two things only the dial
+// knew — which joiner carries the leg, and which stream the leg took.
+// The session carries them, and the flow reads them off with joinLegOf
+// when it is built.
+//
+// The optional capabilities the relay path asks for downstream are
+// FORWARDED BY HAND: a type assertion on the wrapper would miss the
+// wrapped session's, and the leg must not lose them —
+//
+//   - ALPN (alpnSession): the leg's record format;
+//   - Abort (sessionAborter): the forced teardown's hard end.
+type relayJoinSession struct {
+	Session
+	// j is the joiner whose connection carries this leg.
+	j *TrunkJoiner
+	// sid is the QUIC stream id of this leg on the join connection, and
+	// hasSID says the id was known (a QUIC leg). A pipe leg — the tests
+	// that drive the trunk without a QUIC stack — has no id, and the
+	// receipt is simply not sent for it: there is no id worth naming.
+	sid    uint64
+	hasSID bool
+}
+
+// ALPN is the wrapped session's ALPN — the leg's record format.
+func (s relayJoinSession) ALPN() string { return sessionALPN(s.Session) }
+
+// Abort is the wrapped session's hard end, both directions.
+func (s relayJoinSession) Abort() error { return abortSession(s.Session) }
+
+// joinLegOf reports the join a target leg rides: the joiner to send the
+// receipt on, the leg's QUIC stream id, and whether the id is known. A
+// session that does not ride a join connection — a direct dial, a test
+// pipe handed in without a joiner — reports nil and no id.
+func joinLegOf(sess Session) (*TrunkJoiner, uint64, bool) {
+	js, ok := sess.(relayJoinSession)
+	if !ok {
+		return nil, 0, false
+	}
+	return js.j, js.sid, js.hasSID
+}
+
+// relayStreamDonePayloadSize is the size of a FrameMeshRelayStreamDone
+// payload: a QUIC stream id, 8 bytes, big endian.
+const relayStreamDonePayloadSize = 8
+
+// encodeRelayStreamDone packs a QUIC stream id into the receipt's
+// payload. Nothing else travels in it — no flags, no meta block — so an
+// old member that decodes the record at all finds nothing it could
+// misread.
+func encodeRelayStreamDone(sid uint64) []byte {
+	b := make([]byte, relayStreamDonePayloadSize)
+	binary.BigEndian.PutUint64(b, sid)
+	return b
+}
+
+// relayStreamDoneID unpacks the receipt's payload. A payload of any other
+// size names no stream (ok is false): a future shape must not be read as
+// a stream id.
+func relayStreamDoneID(data []byte) (uint64, bool) {
+	if len(data) != relayStreamDonePayloadSize {
+		return 0, false
+	}
+	return binary.BigEndian.Uint64(data), true
+}
+
+// joinStreamTable is the member's registry of the streams the trunk has
+// opened on ONE join connection.
+//
+// The accept loop fills it (every accepted stream, keyed by its QUIC
+// stream id), and the join's keepalive loop consults it when a
+// FrameMeshRelayStreamDone receipt names a stream: that relayed session
+// is over, its handler may be long gone, and CancelRead is what lets the
+// stream complete — and the connection's stream credit with it.
+type joinStreamTable struct {
+	mu      sync.Mutex
+	streams map[uint64]*quic.Stream
+}
+
+// add registers a stream the trunk just opened.
+func (t *joinStreamTable) add(st *quic.Stream) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.streams[uint64(st.StreamID())] = st
+}
+
+// cancel ends the receive side of the named stream, whatever its handler
+// is doing (or whether there is one at all). An id that is not in the
+// table cancels nothing.
+func (t *joinStreamTable) cancel(sid uint64) {
+	t.mu.Lock()
+	st := t.streams[sid]
+	delete(t.streams, sid)
+	t.mu.Unlock()
+	if st != nil {
+		st.CancelRead(0)
+	}
+}
+
+// clear drops every entry. It runs when the join connection ends: the
+// streams die with it, and the registry must not outlive them.
+func (t *joinStreamTable) clear() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	clear(t.streams)
+}
+
 // TrunkJoiner is a member that has connected to the trunk and is willing
 // to receive relayed sessions.
 //
@@ -2876,6 +3046,12 @@ type TrunkJoiner struct {
 }
 
 // Open opens a fresh session to this member for one relayed session.
+//
+// The session comes back wrapped (relayJoinSession): it remembers which
+// joiner carries it and which QUIC stream it took, so the flow it
+// becomes can be given its credit receipt when it ends. A leg with no
+// QUIC stream behind it (a test's pipe) comes back with no id, and the
+// receipt is not sent for it.
 func (j *TrunkJoiner) Open(ctx context.Context) (Session, error) {
 	j.mu.Lock()
 	closed := j.closed
@@ -2886,17 +3062,37 @@ func (j *TrunkJoiner) Open(ctx context.Context) (Session, error) {
 	if j.open == nil {
 		return nil, errors.New("mesh: relay trunk: this joiner cannot carry another session")
 	}
-	return j.open(ctx)
+	s, err := j.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	leg := relayJoinSession{Session: s, j: j}
+	if q, ok := s.(interface{ streamID() uint64 }); ok {
+		leg.sid = q.streamID()
+		leg.hasSID = true
+	}
+	return leg, nil
 }
 
 // Send writes one record to the joiner.
+//
+// ★ THE WRITE IS BOUNDED. The flow teardown sends its receipt through
+// here — including from Shutdown — and a member that has frozen must not
+// be able to hang the teardown on a write that never completes. So the
+// write carries a deadline (relayJoinSendTimeout) and the deadline comes
+// off after it. A failed write is the caller's business: the caller
+// swallows it, because the receipt is an optimisation for the member's
+// stream credit, not a delivery guarantee.
 func (j *TrunkJoiner) Send(rec relayRecord) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.closed {
 		return errors.New("mesh: relay trunk: the joiner is gone")
 	}
-	return writeRelayRecordAs(j.sess, rec, j.format)
+	_ = j.sess.SetWriteDeadline(time.Now().Add(relayJoinSendTimeout))
+	err := writeRelayRecordAs(j.sess, rec, j.format)
+	_ = j.sess.SetWriteDeadline(time.Time{})
+	return err
 }
 
 // Close drops the joiner.
@@ -3364,17 +3560,21 @@ func (t *RelayTrunk) ServeRequesterWithFirstFormat(ctx context.Context, sess Ses
 	}
 	t.nextFlow++
 	id := t.nextFlow
+	join, joinSID, joinHasSID := joinLegOf(tgt)
 	flow := &relayFlow{
-		id:        id,
-		from:      open.From,
-		to:        open.To,
-		req:       sess,
-		tgt:       tgt,
-		reqBr:     br,
-		tgtBr:     bufio.NewReader(tgt),
-		reqFormat: format,
-		tgtFormat: tgtFormat,
-		done:      make(chan struct{}),
+		id:           id,
+		from:         open.From,
+		to:           open.To,
+		req:          sess,
+		tgt:          tgt,
+		reqBr:        br,
+		tgtBr:        bufio.NewReader(tgt),
+		reqFormat:    format,
+		tgtFormat:    tgtFormat,
+		join:         join,
+		joinStreamID: joinSID,
+		joinHasSID:   joinHasSID,
+		done:         make(chan struct{}),
 	}
 	flow.touch()
 	t.flows[id] = flow
@@ -4515,12 +4715,36 @@ func joinRelayTrunkOnce(ctx context.Context, cfg RelayJoinConfig) error {
 	if conn == nil {
 		return errors.New("mesh: relay join: the relay connection cannot carry extra sessions")
 	}
+	// ★ THE STREAM REGISTRY. Every stream the trunk opens on this
+	// connection is one relayed session, and its handler may return long
+	// before the trunk's FIN for that stream arrives — or never read the
+	// stream's end at all (a handler that came back early, a session
+	// handed to a caller that holds it). A stream whose end nobody
+	// consumes is never completed, never deleted — and quic-go gives a
+	// stream's credit back only when it is deleted, so the connection's
+	// credit drained away one relay at a time, and the trunk's hundred
+	// and first stream never opened. See
+	// TestTheJoinConnectionKeepsItsStreamCreditWhenRelaysEnd.
+	//
+	// The fix is the trunk's RECEIPT: FrameMeshRelayStreamDone on this
+	// control stream, naming the relayed session's stream by its QUIC
+	// id. The keepalive loop below — which reads this stream anyway —
+	// looks the id up here and cancels that stream's receive side.
+	// CancelRead is the credit's way home for a stream with no reader
+	// left. An old member has no dispatcher and drops the receipt on the
+	// floor, which is exactly what the wire rule asks of it.
+	streams := &joinStreamTable{streams: make(map[uint64]*quic.Stream)}
+	defer streams.clear()
 	go func() {
 		for {
 			st, err := conn.AcceptStream(context.Background())
 			if err != nil {
 				return
 			}
+			// Register the stream BEFORE the handler takes it: the id is
+			// what a StreamDone receipt names, and the receipt can
+			// outrun the handler's end.
+			streams.add(st)
 			go serveRelayedSession(quicSession{st: st, conn: conn}, cfg)
 		}
 	}()
@@ -4548,12 +4772,29 @@ func joinRelayTrunkOnce(ctx context.Context, cfg RelayJoinConfig) error {
 	readDone := make(chan error, 1)
 	go func() {
 		for {
-			if _, err := readRelayRecordAs(br, format); err != nil {
+			rec, err := readRelayRecordAs(br, format)
+			if err != nil {
 				if !errors.Is(err, io.EOF) {
 					fmt.Fprintf(relayLogWriter(), "mesh: relay trunk: the join stream broke: %v\n", err)
 				}
 				readDone <- err
 				return
+			}
+			// ★ ONLY THE RECEIPT IS DISPATCHED HERE, and only by type:
+			// every other record the trunk writes on this connection is
+			// not this loop's to serve. The receipt names one relayed
+			// session's stream; cancelling its receive side completes it
+			// even though its handler is gone. A malformed payload
+			// decodes to no id (relayStreamDoneID refuses it), and the
+			// zero value it would degrade to — stream 0 — is THIS
+			// control stream, which is never in the registry (the member
+			// opened it itself; the registry holds only streams the
+			// trunk opened). Either way the lookup misses and nothing is
+			// cancelled.
+			if rec.Type == uint8(wire.FrameMeshRelayStreamDone) {
+				if sid, ok := relayStreamDoneID(rec.Data); ok {
+					streams.cancel(sid)
+				}
 			}
 		}
 	}()

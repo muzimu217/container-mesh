@@ -182,6 +182,14 @@ func (s quicSession) AbortWithCode(code quic.StreamErrorCode) error {
 func (s quicSession) SetReadDeadline(t time.Time) error  { return s.st.SetReadDeadline(t) }
 func (s quicSession) SetWriteDeadline(t time.Time) error { return s.st.SetWriteDeadline(t) }
 
+// streamID reports the QUIC stream id these bytes ride. It is how a
+// relayed session's leg names itself on the join connection: the id the
+// member's accept loop saw, and the id the trunk's FrameMeshRelayStreamDone
+// receipt carries back to the member when the relayed session ends. It is
+// an OPTIONAL capability — only a session backed by a QUIC stream has one
+// (the test pipes do not), and the callers ask for it by assertion.
+func (s quicSession) streamID() uint64 { return uint64(s.st.StreamID()) }
+
 // Loss reports the QUIC-level loss accounting of the connection this session
 // runs on, or nil when the session has no connection behind it.
 //
