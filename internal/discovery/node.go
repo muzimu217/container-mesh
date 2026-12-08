@@ -4,6 +4,7 @@
 package discovery
 
 import (
+	"sort"
 	"sync"
 	"time"
 
@@ -36,6 +37,13 @@ type Node struct {
 	//
 	// Only a node that runs a trunk has these.
 	relayEndpts map[identity.DeviceID][]string
+
+	// geoInfo is a member's OPTIONAL self-reported location (region, city,
+	// lat/lng). It is announcement state like the endpoints: the node does
+	// not verify a location claim, it records what the member's signed
+	// announce said. Empty / zero means "not reported" and shows as
+	// 未登记 downstream.
+	geoInfo map[identity.DeviceID]GeoInfo
 
 	// lastSeenAt remembers WHEN a device was last present, and it survives
 	// the device going offline. It is deliberately NOT the same map as
@@ -82,6 +90,7 @@ func NewNode(members *identity.MemberList) *Node {
 		sessionTS:   make(map[identity.DeviceID]time.Time),
 		endpts:      make(map[identity.DeviceID][]string),
 		relayEndpts: make(map[identity.DeviceID][]string),
+		geoInfo:     make(map[identity.DeviceID]GeoInfo),
 		subs:        make(map[identity.DeviceID]map[chan struct{}]struct{}),
 		streams:     make(map[identity.DeviceID]int),
 		now:         time.Now,
@@ -187,6 +196,10 @@ func (n *Node) Register(a MemberAnnounce, when time.Time) bool {
 	// otherwise blank the endpoints a running join process announced, making
 	// the machine undialable for up to a heartbeat. A device that genuinely
 	// has no endpoints never HAD any, so this is a no-op for the C-3 case.
+	// The location claim is recorded BEFORE this return: a member that
+	// reports only a location (a box with no inbound path) still deserves
+	// its pin on the map.
+	n.geoInfo[a.DeviceID] = GeoInfo{Region: a.GeoRegion, City: a.GeoCity, Lat: a.GeoLat, Lng: a.GeoLng}
 	if len(a.Endpoints) == 0 {
 		n.lastSeen[a.DeviceID] = when
 		n.lastSeenAt[a.DeviceID] = when
@@ -214,6 +227,11 @@ func (n *Node) Register(a MemberAnnounce, when time.Time) bool {
 	// buffer the transport reuses), so storing the reference would let a later
 	// message silently rewrite the recorded state.
 	n.endpts[a.DeviceID] = append([]string(nil), a.Endpoints...)
+	// The geo info is announcement state too: the newest announce's
+	// location claim wins. An empty geo set clears the previous one —
+	// a device that stops reporting a location must not keep the old
+	// one pinned on the map forever.
+	n.geoInfo[a.DeviceID] = GeoInfo{Region: a.GeoRegion, City: a.GeoCity, Lat: a.GeoLat, Lng: a.GeoLng}
 	// The relay endpoints are written AFTER the change test above, so the
 	// test compares the PREVIOUS relay endpoints against the new ones.
 	// Writing first would make the comparison always say "unchanged" —
@@ -330,6 +348,29 @@ func (n *Node) LastSeen(id identity.DeviceID) (time.Time, bool) {
 	return t, ok
 }
 
+// Geo returns a member's self-reported location; ok is false when the
+// member reported none.
+func (n *Node) Geo(id identity.DeviceID) (GeoInfo, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	g, ok := n.geoInfo[id]
+	return g, ok && g.has()
+}
+
+// GeoIDs lists every device that reported a location, in stable order.
+func (n *Node) GeoIDs() []identity.DeviceID {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	ids := make([]identity.DeviceID, 0, len(n.geoInfo))
+	for id, g := range n.geoInfo {
+		if g.has() {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
 // Subscribe registers one members stream for change notifications. The
 // returned channel receives a value on every membership or endpoint change;
 // the subscriber re-reads the state it needs. One channel per change keeps
@@ -443,6 +484,18 @@ type OnlineMember struct {
 	Endpoints []string
 	LastSeen  time.Time
 }
+
+// GeoInfo is a member's self-reported location as the node records it.
+// Zero value = not reported.
+type GeoInfo struct {
+	Region string
+	City   string
+	Lat    float64
+	Lng    float64
+}
+
+// hasGeo reports whether the info carries anything worth showing.
+func (g GeoInfo) has() bool { return g.Region != "" || g.City != "" || g.Lat != 0 || g.Lng != 0 }
 
 // Snapshot returns who is online right now, in stable (sorted) order.
 func (n *Node) Snapshot() []OnlineMember {

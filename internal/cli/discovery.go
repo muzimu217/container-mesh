@@ -1438,6 +1438,13 @@ func runServeDiscovery(args []string) error {
 	// report: there was no way to lower it except by recompiling).
 	relayMaxStreams := fs.Int("relay-max-streams", mesh.DefaultRelayMaxStreams, "how many relays this node may carry at once")
 	relayMaxBytesPerSec := fs.Int("relay-max-bytes-per-sec", mesh.DefaultRelayBytesPerSec, "how many bytes per second this node may forward for others")
+	// Optional self-reported location. It travels in the node's signed
+	// announces and reaches every member's view and the panel; empty
+	// strings mean "not reported" and the panel shows 未登记.
+	geoRegion := fs.String("geo-region", "", "this node's region/country for the member view and panel (e.g. 广东 / CN-Guangdong); empty = not reported")
+	geoCity := fs.String("geo-city", "", "this node's city for the member view and panel (e.g. Shenzhen); empty = not reported")
+	geoLat := fs.Float64("geo-lat", 0, "this node's latitude in degrees (with --geo-lng; 0 = not reported)")
+	geoLng := fs.Float64("geo-lng", 0, "this node's longitude in degrees (with --geo-lat; 0 = not reported)")
 	verbose := fs.Bool("v", false, "verbose (debug) logging")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
@@ -1852,7 +1859,9 @@ func runServeDiscovery(args []string) error {
 		// listener is bound and accepting) — the loop retries at heartbeat
 		// cadence after that, so a transient register failure just waits
 		// for the next tick rather than reading like a fault.
-		go selfAnnounceLoop(ctx, selfURL, selfEPS, relaySelfEPS, dev, srv.Ready())
+		go selfAnnounceLoop(ctx, selfURL, selfEPS, relaySelfEPS,
+			discovery.GeoInfo{Region: *geoRegion, City: *geoCity, Lat: *geoLat, Lng: *geoLng},
+			dev, srv.Ready())
 	} else if *announce == "" {
 		fmt.Fprintf(os.Stderr, "note: --addr is a wildcard and no --announce given: this node will show as offline\n")
 		fmt.Fprintf(os.Stderr, "  in member views; pass --announce <members-facing-address>:port to make it visible\n")
@@ -1936,7 +1945,7 @@ func localAddr(host string) bool {
 // are logged, never fatal — a node that cannot reach itself via its own
 // published address is a deployment problem worth one log line per attempt,
 // not a crash.
-func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEPS []string, dev *identity.Device, ready <-chan struct{}) {
+func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEPS []string, geo discovery.GeoInfo, dev *identity.Device, ready <-chan struct{}) {
 	// Gate the first announce on the listener actually accepting (issue #8
 	// rounds 10/11: announcing before the socket accepts races the bind and
 	// loses — measured refusal rates 6%→86% across two commits). A 15s
@@ -1955,6 +1964,9 @@ func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEP
 			Endpoints:      eps,
 			RelayEndpoints: relayEPS,
 			Timestamp:      time.Now(),
+		}
+		if geo.Region != "" || geo.City != "" || geo.Lat != 0 || geo.Lng != 0 {
+			a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng = geo.Region, geo.City, geo.Lat, geo.Lng
 		}
 		req := discovery.RegisterRequest{Announce: a, Sig: a.Sign(dev)}
 		b, err := json.Marshal(req)

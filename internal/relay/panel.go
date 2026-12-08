@@ -25,6 +25,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/muzimu217/container-mesh/internal/discovery"
 	"github.com/muzimu217/container-mesh/internal/identity"
 )
 
@@ -71,6 +72,14 @@ type PanelMember struct {
 	// LastSeenRel is the relative form of LastSeen, pre-rendered so every
 	// consumer phrases it the same way.
 	LastSeenRel string `json:"last_seen_rel"`
+
+	// GeoRegion/GeoCity/GeoLat/GeoLng are the device's self-reported
+	// location as announced in its signed heartbeats. All zero/empty means
+	// the device did not report a location and consumers show 未登记.
+	GeoRegion string  `json:"geo_region,omitempty"`
+	GeoCity   string  `json:"geo_city,omitempty"`
+	GeoLat    float64 `json:"geo_lat,omitempty"`
+	GeoLng    float64 `json:"geo_lng,omitempty"`
 }
 
 // PanelSummary carries the two numbers the product leads with.
@@ -201,9 +210,19 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 	}
 	online := map[identity.DeviceID]bool{}
 	endpoints := map[identity.DeviceID][]string{}
+	geo := map[identity.DeviceID]discovery.GeoInfo{}
 	for _, m := range disco.Snapshot() {
 		online[m.DeviceID] = true
 		endpoints[m.DeviceID] = m.Endpoints
+	}
+	// The location claims live in the node's announcement state, keyed by
+	// device; they are read once per payload build.
+	if disco != nil {
+		for _, id := range disco.GeoIDs() {
+			if g, ok := disco.Geo(id); ok {
+				geo[id] = g
+			}
+		}
 	}
 	ids := members.IDs()
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
@@ -230,6 +249,9 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 			Online:    online[id],
 			Endpoints: endpoints[id],
 			IsAnchor:  id == anchorID,
+		}
+		if g, ok := geo[id]; ok {
+			row.GeoRegion, row.GeoCity, row.GeoLat, row.GeoLng = g.Region, g.City, g.Lat, g.Lng
 		}
 		if row.Endpoints == nil {
 			row.Endpoints = []string{}

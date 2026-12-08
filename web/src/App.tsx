@@ -41,15 +41,12 @@ import {
   AlertTriangle,
   RefreshCw,
   CheckCircle2,
-  SlidersHorizontal,
-  Info,
-  X,
-  LayoutList,
-  Globe,
   Sun,
   Moon,
   Monitor,
-  Waves,
+  Menu,
+  Info,
+  X,
 } from 'lucide-react';
 
 export default function App() {
@@ -71,6 +68,7 @@ export default function App() {
   const [isFetchingApi, setIsFetchingApi] = useState<boolean>(false);
   const [retryCountdown, setRetryCountdown] = useState<number>(8);
   const [showFutureMultiMeshModal, setShowFutureMultiMeshModal] = useState<boolean>(false);
+  const [showMobileNavMenu, setShowMobileNavMenu] = useState<boolean>(false);
   const [activeCommEvent, setActiveCommEvent] = useState<{
     fromId: string;
     toId: string;
@@ -146,7 +144,6 @@ export default function App() {
 
   const onlineCount = meshData.members.filter((m) => m.online).length;
   const totalCount = meshData.members.length;
-  const anchorNode = meshData.members.find((m) => m.is_anchor);
 
   const normalizedIntensity = Math.max(0, Math.min(1, ambientIntensity / 100));
   const speedMultiplier = Math.max(0.25, 0.4 + normalizedIntensity * 1.1);
@@ -205,117 +202,129 @@ export default function App() {
         />
       </div>
 
-      {/* ================= 1. TOP BAR CONTRACT (Frosted Glass Header with Light/Dark/Auto Switcher) ================= */}
+      {/* ================= 1. TOP BAR: slim single-line header ================= */}
       <header
-        className={`px-6 py-3 flex items-center justify-between gap-6 sticky top-0 z-30 border-b transition-colors duration-300 backdrop-blur-xl ${
+        className={`px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sticky top-0 z-30 border-b transition-colors duration-300 backdrop-blur-xl ${
           isGlassDarkShell
             ? 'bg-slate-950/75 border-white/[0.10] text-slate-100'
             : 'bg-white/80 border-white/90 shadow-2xs text-slate-900'
         }`}
       >
-        {/* Zone 1: Brand Wordmark + Current Glass Mode Indicator */}
-        <div className="flex items-center gap-3 shrink-0">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              setActiveWorkspace('standard');
-              setSelectedZoneId(null);
-              setSelectedDeviceId(null);
-            }}
-            className={`text-base font-bold tracking-tight font-mono whitespace-nowrap ${
-              isGlassDarkShell ? 'text-white' : 'text-slate-900'
-            }`}
-          >
-            cmesh
-          </a>
-          <span
-            className={`text-[11px] font-mono hidden sm:inline ${
-              isGlassDarkShell ? 'text-slate-400' : 'text-slate-500'
-            }`}
-          >
-            · {resolvedDark ? '暗黑毛玻璃' : '亮色毛玻璃'}
-            {colorSchemePref === 'system' ? ' (跟随系统)' : ''}
-          </span>
-        </div>
+        {/* Zone 1: Brand */}
+        <a
+          href="#top"
+          onClick={(e) => {
+            e.preventDefault();
+            setActiveWorkspace('standard');
+            setSelectedZoneId(null);
+            setSelectedDeviceId(null);
+          }}
+          className={`text-base font-bold tracking-tight font-mono whitespace-nowrap shrink-0 ${
+            isGlassDarkShell ? 'text-white' : 'text-slate-900'
+          }`}
+        >
+          cmesh
+        </a>
 
-        {/* Zone 2: Concise Single-Line Navigation Links */}
+        {/* Zone 2: Navigation — collapses into a dropdown below 768px */}
         <nav
-          className={`flex items-center gap-6 text-xs font-medium ${
+          className={`hidden sm:flex items-center gap-6 text-xs font-medium ${
             isGlassDarkShell ? 'text-slate-400' : 'text-slate-600'
           }`}
         >
-          <button
-            onClick={() => setActiveWorkspace('standard')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeWorkspace === 'standard'
-                ? isGlassDarkShell
-                  ? 'border-sky-400 text-white font-semibold'
-                  : 'border-sky-600 text-slate-900 font-semibold'
-                : isGlassDarkShell
-                ? 'border-transparent hover:text-white'
-                : 'border-transparent hover:text-slate-900'
-            }`}
-          >
-            普通模式 (实时流探针)
-          </button>
-          <button
-            onClick={() => setActiveWorkspace('cockpit')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeWorkspace === 'cockpit'
-                ? isGlassDarkShell
-                  ? 'border-sky-400 text-white font-semibold'
-                  : 'border-sky-600 text-slate-900 font-semibold'
-                : isGlassDarkShell
-                ? 'border-transparent hover:text-white'
-                : 'border-transparent hover:text-slate-900'
-            }`}
-          >
-            3D 驾驶舱模式
-          </button>
-          <button
-            onClick={() => setActiveWorkspace('spec')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeWorkspace === 'spec'
-                ? isGlassDarkShell
-                  ? 'border-sky-400 text-white font-semibold'
-                  : 'border-sky-600 text-slate-900 font-semibold'
-                : isGlassDarkShell
-                ? 'border-transparent hover:text-white'
-                : 'border-transparent hover:text-slate-900'
-            }`}
-          >
-            12 项设计系统规范
-          </button>
-          <button
-            onClick={() => setActiveWorkspace('boundary')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeWorkspace === 'boundary'
-                ? isGlassDarkShell
-                  ? 'border-sky-400 text-white font-semibold'
-                  : 'border-sky-600 text-slate-900 font-semibold'
-                : isGlassDarkShell
-                ? 'border-transparent hover:text-white'
-                : 'border-transparent hover:text-slate-900'
-            }`}
-          >
-            接口契约与事实边界
-          </button>
+          {[
+            { key: 'standard' as const, label: '探针台' },
+            { key: 'cockpit' as const, label: '3D 驾驶舱' },
+          ].map((item) => (
+            <button
+              key={item.key}
+              onClick={() => setActiveWorkspace(item.key)}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeWorkspace === item.key
+                  ? isGlassDarkShell
+                    ? 'border-sky-400 text-white font-semibold'
+                    : 'border-sky-600 text-slate-900 font-semibold'
+                  : isGlassDarkShell
+                  ? 'border-transparent hover:text-white'
+                  : 'border-transparent hover:text-slate-900'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
 
-        {/* Zone 3: Global Fluid Animation Intensity + Appearance Switcher (Light / Dark / System Auto) + Sync Action */}
+        {/* Mobile-only overflow menu (primary nav) */}
+        <div className="sm:hidden relative">
+          <button
+            onClick={() => setShowMobileNavMenu(!showMobileNavMenu)}
+            aria-label="打开导航菜单"
+            className={`p-1.5 rounded-lg border cursor-pointer ${
+              isGlassDarkShell
+                ? 'bg-slate-900/80 border-white/10 text-slate-300'
+                : 'bg-slate-100/90 border-slate-200/80 text-slate-600'
+            }`}
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+          {showMobileNavMenu && (
+            <div
+              className={`absolute right-0 top-full mt-2 w-40 rounded-xl border shadow-xl z-50 overflow-hidden ${
+                isGlassDarkShell
+                  ? 'bg-slate-900 border-white/10 text-slate-200'
+                  : 'bg-white border-slate-200 text-slate-900'
+              }`}
+            >
+              <button
+                onClick={() => {
+                  setActiveWorkspace('standard');
+                  setShowMobileNavMenu(false);
+                }}
+                className="block w-full text-left px-3 py-2 text-xs cursor-pointer hover:bg-sky-500/10"
+              >
+                探针台
+              </button>
+              <button
+                onClick={() => {
+                  setActiveWorkspace('cockpit');
+                  setShowMobileNavMenu(false);
+                }}
+                className="block w-full text-left px-3 py-2 text-xs cursor-pointer hover:bg-sky-500/10"
+              >
+                3D 驾驶舱
+              </button>
+              {/* Secondary controls parked in the mobile drawer */}
+              <div
+                className={`px-3 py-2 border-t space-y-2 ${
+                  isGlassDarkShell ? 'border-white/10' : 'border-slate-200'
+                }`}
+              >
+                <div className="text-[11px] font-mono opacity-75">流光强度</div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={ambientIntensity}
+                  onChange={(e) => setAmbientIntensity(parseInt(e.target.value, 10))}
+                  className="w-full accent-sky-500 cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Zone 3: Icon-only theme switch (single control, right side) */}
         <div className="flex items-center gap-2 shrink-0">
-          {/* Global Fluid Stream Intensity Control */}
+          {/* Fluid intensity: settings/gear-adjacent popover, desktop only (out of top bar on mobile — lives in the mobile menu) */}
           <div
             className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs ${
               isGlassDarkShell
                 ? 'bg-slate-900/80 border-white/10 text-slate-300'
                 : 'bg-slate-100/90 border-slate-200/80 text-slate-600'
             }`}
-            title="全局设置：调整 cmesh-orb 流动态流光背景动画强度 (0% 关闭 ~ 100% 极客增强)"
+            title="调整流光背景动画强度"
           >
-            <Waves className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span className="text-[11px] whitespace-nowrap">流光强度</span>
             <input
               type="range"
               min={0}
@@ -324,251 +333,110 @@ export default function App() {
               value={ambientIntensity}
               onChange={(e) => setAmbientIntensity(parseInt(e.target.value, 10))}
               className="w-16 accent-sky-500 cursor-pointer"
+              aria-label="流光强度"
             />
             <span className="font-mono text-[11px] tabular-nums w-8 text-right">
               {ambientIntensity}%
             </span>
           </div>
 
-          <div
-            className={`flex items-center gap-0.5 p-1 rounded-lg border text-xs ${
+          {/* Icon-only theme cycler: 亮色 → 暗黑 → 自动 (single control, no duplicate) */}
+          <button
+            onClick={() =>
+              setColorSchemePref(
+                colorSchemePref === 'light' ? 'dark' : colorSchemePref === 'dark' ? 'system' : 'light'
+              )
+            }
+            title={
+              colorSchemePref === 'light'
+                ? '主题：亮色（点击切换到暗黑）'
+                : colorSchemePref === 'dark'
+                ? '主题：暗黑（点击切换到自动跟随系统）'
+                : '主题：自动跟随系统（点击切换到亮色）'
+            }
+            aria-label="切换主题"
+            className={`p-1.5 rounded-lg border cursor-pointer ${
               isGlassDarkShell
                 ? 'bg-slate-900/80 border-white/10 text-slate-300'
                 : 'bg-slate-100/90 border-slate-200/80 text-slate-600'
             }`}
-            title="右上角毛玻璃明暗模式切换（亮色 / 暗黑 / 自动跟随系统）"
           >
-            <button
-              onClick={() => setColorSchemePref('light')}
-              className={`px-2 py-1 rounded flex items-center gap-1 transition-colors cursor-pointer ${
-                colorSchemePref === 'light'
-                  ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                  : 'hover:opacity-100 opacity-75'
-              }`}
-              title="亮色毛玻璃模式"
-            >
-              <Sun className="w-3.5 h-3.5 text-amber-500" />
-              <span className="hidden sm:inline">亮色</span>
-            </button>
-            <button
-              onClick={() => setColorSchemePref('dark')}
-              className={`px-2 py-1 rounded flex items-center gap-1 transition-colors cursor-pointer ${
-                colorSchemePref === 'dark'
-                  ? 'bg-slate-800 text-white shadow-2xs font-semibold'
-                  : 'hover:opacity-100 opacity-75'
-              }`}
-              title="暗黑毛玻璃模式"
-            >
-              <Moon className="w-3.5 h-3.5 text-sky-400" />
-              <span className="hidden sm:inline">暗黑</span>
-            </button>
-            <button
-              onClick={() => setColorSchemePref('system')}
-              className={`px-2 py-1 rounded flex items-center gap-1 transition-colors cursor-pointer ${
-                colorSchemePref === 'system'
-                  ? 'bg-sky-600 text-white shadow-2xs font-semibold'
-                  : 'hover:opacity-100 opacity-75'
-              }`}
-              title="自动跟随系统明暗设置"
-            >
-              <Monitor className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">自动</span>
-            </button>
-          </div>
+            {colorSchemePref === 'light' ? (
+              <Sun className="w-4 h-4 text-amber-500" />
+            ) : colorSchemePref === 'dark' ? (
+              <Moon className="w-4 h-4 text-sky-400" />
+            ) : (
+              <Monitor className="w-4 h-4" />
+            )}
+          </button>
 
+          {/* Sync: icon button with accessible title */}
           <button
             onClick={() => fetchMeshFromBackend()}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+            title="同步 /api/mesh"
+            aria-label="同步 /api/mesh"
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
               isGlassDarkShell
                 ? 'bg-sky-600 hover:bg-sky-500 text-white'
                 : 'bg-slate-900 hover:bg-slate-800 text-white'
             }`}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetchingApi ? 'animate-spin' : ''}`} />
-            <span>同步 /api/mesh</span>
+            <RefreshCw className={`w-4 h-4 ${isFetchingApi ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </header>
 
-      {/* ================= 2. DESKTOP CLIENT TELEMETRY & DUAL-MODE / FIVE-STATE RIBBON ================= */}
+      {/* ================= 2. SLIM STATUS STRIP (single row; duplicate mode switcher removed) ================= */}
       <section
-        className={`border-b px-6 py-2.5 transition-colors duration-300 backdrop-blur-lg ${
+        className={`border-b px-3 sm:px-6 py-2 transition-colors duration-300 backdrop-blur-lg ${
           isGlassDarkShell
             ? 'bg-slate-900/55 border-white/[0.08] text-slate-200'
             : 'bg-white/75 border-white/80 text-slate-900'
         }`}
       >
-        <div className="max-w-[1440px] mx-auto flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          {/* Left: Mode 1 / Mode 2 Quick Switcher + Hero Readout ("4 / 5 在线设备") + Hover-Reveal Status Tokens */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {/* Dual Visualization Mode Switcher: Mode 1 (Minimalist Probe) <-> Mode 2 (3D Cockpit) */}
-            <div
-              className={`flex items-center gap-1 p-1 rounded-lg border ${
-                isGlassDarkShell
-                  ? 'bg-slate-950/70 border-white/10'
-                  : 'bg-slate-100 border-slate-200/80'
-              }`}
-            >
-              <button
-                onClick={() => setActiveWorkspace('standard')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  activeWorkspace === 'standard'
-                    ? isGlassDarkShell
-                      ? 'bg-sky-600 text-white shadow-2xs'
-                      : 'bg-slate-900 text-white shadow-2xs'
-                    : isGlassDarkShell
-                    ? 'text-slate-400 hover:text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-                title="模式一：流动态毛玻璃组网探针台"
-              >
-                <LayoutList className="w-3.5 h-3.5" />
-                <span>普通模式 · 实时流探针</span>
-              </button>
-              <button
-                onClick={() => setActiveWorkspace('cockpit')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  activeWorkspace === 'cockpit'
-                    ? 'bg-sky-700 text-white shadow-2xs'
-                    : isGlassDarkShell
-                    ? 'text-slate-400 hover:text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-                title="模式二：3D 全息地球与等距沙盘驾驶舱"
-              >
-                <Globe className="w-3.5 h-3.5" />
-                <span>3D 驾驶舱模式</span>
-              </button>
-            </div>
-
-            {/* Hero Metric Readout */}
-            <div
-              className={`flex items-baseline gap-2 px-3 border-x ${
-                isGlassDarkShell ? 'border-white/10' : 'border-slate-200'
-              }`}
-            >
-              <span
-                className={`text-xl font-bold font-mono tabular-nums ${
-                  isGlassDarkShell ? 'text-white' : 'text-slate-900'
-                }`}
-              >
-                {onlineCount} / {totalCount}
-              </span>
-              <span
-                className={`text-xs font-semibold ${
-                  isGlassDarkShell ? 'text-slate-300' : 'text-slate-700'
-                }`}
-              >
-                在线设备
-              </span>
-            </div>
-
-            {/* Compact Metadata with Hover-Only Detailed Explanations */}
-            <div
-              className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono ${
-                isGlassDarkShell ? 'text-slate-400' : 'text-slate-600'
-              }`}
-            >
-              <div className="relative group cursor-help">
-                <span
-                  className={`font-semibold ${
-                    isGlassDarkShell ? 'text-slate-100' : 'text-slate-900'
-                  }`}
-                >
-                  {meshData.network_name}
-                </span>
-                <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-2 w-64 p-2.5 bg-slate-900 text-white rounded-md shadow-lg z-40 font-sans">
-                  <div className="font-semibold text-xs">当前私有网络身份</div>
-                  <div className="text-[11px] text-slate-300 mt-1 font-mono">
-                    Account ID: {meshData.account_id}
-                  </div>
-                  <div className="text-[11px] text-slate-300 mt-0.5">
-                    用户态零特权管理模式（无需 root / CAP_NET_ADMIN）
-                  </div>
-                </div>
-              </div>
-
-              <span aria-hidden="true">·</span>
-
-              <div className="relative group cursor-help">
-                <span>v{meshData.roster_version}</span>
-                <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-2 w-60 p-2.5 bg-slate-900 text-white rounded-md shadow-lg z-40 font-sans">
-                  <div className="font-semibold text-xs">名册版本号 (Roster Version)</div>
-                  <div className="text-[11px] text-slate-300 mt-1">
-                    快照时间: {meshData.generated_at.replace('T', ' ').slice(0, 19)} UTC
-                  </div>
-                </div>
-              </div>
-
-              <span aria-hidden="true">·</span>
-
-              {/* Sync State Token (Hover for explanation) */}
-              <div className="relative group cursor-help">
-                <span
-                  className={
-                    meshData.is_cached
-                      ? isGlassDarkShell
-                        ? 'text-amber-400 font-semibold'
-                        : 'text-amber-700 font-semibold'
-                      : isGlassDarkShell
-                      ? 'text-emerald-400 font-semibold'
-                      : 'text-emerald-700 font-semibold'
-                  }
-                >
-                  {meshData.is_cached ? '▲ 缓存视图' : '● 实时同步'}
-                </span>
-                <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-0 top-full mt-2 w-72 p-2.5 bg-slate-900 text-white rounded-md shadow-lg z-40 font-sans">
-                  <div className="font-semibold text-xs">
-                    {meshData.is_cached
-                      ? '发现节点连接中断 · 当前显示缓存快照'
-                      : '发现节点连接正常 · 实时名册数据'}
-                  </div>
-                  <div className="text-[11px] text-slate-300 mt-1 leading-relaxed">
-                    {meshData.is_cached
-                      ? '面板当前展示的是最后一次有效快照，后台正自动重连发现节点，已建立的直连不受影响。'
-                      : `已与自托管锚点 (${anchorNode?.display_name || 'anchor'}) 保持实时同步。`}
-                  </div>
-                </div>
-              </div>
-
-              <span aria-hidden="true">·</span>
-
-              <button
-                onClick={() => setShowFutureMultiMeshModal(true)}
-                className={`hover:underline font-sans cursor-pointer ${
-                  isGlassDarkShell ? 'text-sky-400' : 'text-sky-700'
-                }`}
-                title="查看后续一机多网与统一凭证扩展设计"
-              >
-                多网切换
-              </button>
-            </div>
-          </div>
-
-          {/* Right: live data source — the prototype's scenario switcher is gone.
-              A production cockpit must not offer canned states: every number on
-              screen comes from the discovery node's live roster. */}
-          <div
-            className={`flex flex-wrap items-center gap-1 p-1 rounded-lg border shrink-0 ${
-              isGlassDarkShell
-                ? 'bg-slate-950/70 border-white/10'
-                : 'bg-slate-100 border-slate-200/80'
-            }`}
-          >
+        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 text-xs font-mono">
             <span
-              className={`text-[11px] font-medium px-2 flex items-center gap-1 whitespace-nowrap ${
-                isGlassDarkShell ? 'text-slate-400' : 'text-slate-500'
+              className={`truncate ${
+                isGlassDarkShell ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              <SlidersHorizontal className="w-3 h-3 text-sky-500" />
-              <span>数据源:</span>
+              {meshData.network_name}
             </span>
             <span
-              className={`text-[11px] font-mono px-2 whitespace-nowrap ${
+              aria-hidden="true"
+              className={isGlassDarkShell ? 'text-slate-600' : 'text-slate-300'}
+            >
+              ·
+            </span>
+            <span
+              className={`shrink-0 ${
+                meshData.is_cached
+                  ? isGlassDarkShell
+                    ? 'text-amber-400 font-semibold'
+                    : 'text-amber-700 font-semibold'
+                  : isGlassDarkShell
+                  ? 'text-emerald-400 font-semibold'
+                  : 'text-emerald-700 font-semibold'
+              }`}
+            >
+              {meshData.is_cached ? '▲ 缓存' : '● 实时'}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-2 shrink-0">
+            <span
+              className={`text-sm font-bold font-mono tabular-nums ${
+                isGlassDarkShell ? 'text-white' : 'text-slate-900'
+              }`}
+            >
+              {onlineCount} / {totalCount}
+            </span>
+            <span
+              className={`text-[11px] ${
                 isGlassDarkShell ? 'text-slate-300' : 'text-slate-700'
               }`}
             >
-              GET /api/mesh · 实时名册 v{meshData?.roster_version ?? 0}
+              在线
             </span>
           </div>
         </div>

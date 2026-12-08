@@ -74,6 +74,10 @@ type ClientConfig struct {
 	// valid: a device with no inbound path (C-3) is visible and can dial out,
 	// it just cannot be dialed yet.
 	Endpoints []string
+	// Geo is this machine's OPTIONAL self-reported location. Zero value
+	// means "not reported": the announce carries no geo keys at all, which
+	// is byte-identical to what a pre-geo client sent (protocol compat).
+	Geo GeoInfo
 	// NoAnnounce turns the client into a view-only participant: it streams
 	// snapshots but never registers presence or endpoints. One-shot commands
 	// (mesh ping / dial) must use it: the machine's real announcer is its
@@ -328,6 +332,11 @@ func (c *Client) Announce(ctx context.Context) error {
 		DeviceID:  c.cfg.Device.ID(),
 		Endpoints: c.cfg.Endpoints,
 		Timestamp: time.Now(),
+	}
+	// The location claim rides every heartbeat, signed like the rest. An
+	// empty GeoInfo leaves all four keys out of the JSON entirely.
+	if c.cfg.Geo.has() {
+		a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng = c.cfg.Geo.Region, c.cfg.Geo.City, c.cfg.Geo.Lat, c.cfg.Geo.Lng
 	}
 	// The presence session this heartbeat establishes. A LEAVE names it
 	// so the node can tell a departure of the CURRENT session from a late

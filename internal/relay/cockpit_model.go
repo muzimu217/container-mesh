@@ -26,6 +26,7 @@ package relay
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/muzimu217/container-mesh/internal/identity"
@@ -120,9 +121,44 @@ const (
 	notCollected = "未采集"
 )
 
+// coordLabel renders a lat/lng pair as a short human-readable label.
+func coordLabel(lat, lng float64) string {
+	return fmt.Sprintf("%.4f°N, %.4f°E", lat, lng)
+}
+
 // buildCockpitPayload turns the live roster into the cockpit's view model.
 func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, rosterVersion uint64, generatedAt time.Time, connected bool, retrySeconds int) CockpitPayload {
 	now := generatedAt.UTC()
+	// The zone aggregates its members' geography: when every member has
+	// reported a location, the zone reflects it instead of claiming the
+	// network "does not collect location" — that sentence is only true
+	// while nobody has opted in.
+	zoneLoc, zoneGeo, zoneDesc := "本部署 · 成员地理位置未登记",
+		"地理未登记 · cmesh 不采集位置信息",
+		"本网络的所有成员都在同一个自托管部署中；成员之间的地理位置未被采集。"
+	if len(rows) > 0 {
+		reported := 0
+		var cities []string
+		for _, r := range rows {
+			if r.GeoCity != "" || r.GeoRegion != "" {
+				reported++
+				label := r.GeoCity
+				if label == "" {
+					label = r.GeoRegion
+				}
+				cities = append(cities, label)
+			}
+		}
+		if reported == len(rows) && reported > 0 {
+			zoneLoc = fmt.Sprintf("本部署 · 成员已上报地理位置 (%s)", strings.Join(cities, "、"))
+			zoneGeo = fmt.Sprintf("已采集 · %d/%d 节点上报", reported, len(rows))
+			zoneDesc = "本网络的成员已通过签名 announce 上报自身地理位置；位置由节点自行声明。"
+		} else if reported > 0 {
+			zoneLoc = fmt.Sprintf("本部署 · %d/%d 节点已上报地理位置", reported, len(rows))
+			zoneGeo = "部分采集 · 其余节点未登记"
+			zoneDesc = "部分成员已上报地理位置；未上报的成员保持未登记。"
+		}
+	}
 	payload := CockpitPayload{
 		AccountID:       string(accountID),
 		NetworkName:     string(accountID),
@@ -137,9 +173,9 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 			ZoneName:      cockpitZoneName,
 			ZoneCode:      cockpitZoneCode,
 			Environment:   "自托管部署 (Self-Hosted Deployment)",
-			LocationLabel: "本部署 · 成员地理位置未登记",
-			GeoCoordLabel: "地理未登记 · cmesh 不采集位置信息",
-			Description:   "本网络的所有成员都在同一个自托管部署中；成员之间的地理位置未被采集。",
+			LocationLabel: zoneLoc,
+			GeoCoordLabel: zoneGeo,
+			Description:   zoneDesc,
 			Position3D:    [3]float64{0, 0, 0},
 		}},
 		Members: make([]CockpitMember, 0, len(rows)),
@@ -155,12 +191,10 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 			DisplayName: row.Name,
 			ZoneID:      cockpitZoneID,
 			ZoneName:    cockpitZoneName,
-			// Geography: not collected. The coordinates are a layout hint on
-			// the map, not a claim about where the device is.
-			GeoLat:         0,
-			GeoLng:         0,
-			GeoCity:        notRegistered,
-			GeoCoordLabel:  "地理未登记 · cmesh 不采集位置信息",
+			// Geography: what the device's signed announce reported. A
+			// device that never reported one stays 未登记 — the honest
+			// answer — and its coordinates stay (0,0) so the map does not
+			// pin it to a place nobody claimed.
 			Role:           "member",
 			IsAnchor:       row.IsAnchor,
 			IsLocal:        row.IsLocal,
@@ -183,6 +217,26 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 				Workdir:         notCollected,
 				WhitelistCmds:   []string{},
 			},
+		}
+		// The device's own location claim, verbatim. When it reported none the
+		// model keeps 未登记, exactly as before geo collection existed — the
+		// backward-compatible shape.
+		if row.GeoCity != "" || row.GeoRegion != "" || row.GeoLat != 0 || row.GeoLng != 0 {
+			m.GeoLat = row.GeoLat
+			m.GeoLng = row.GeoLng
+			if row.GeoCity != "" {
+				m.GeoCity = row.GeoCity
+			} else {
+				m.GeoCity = row.GeoRegion
+			}
+			if row.GeoRegion != "" {
+				m.GeoCoordLabel = fmt.Sprintf("%s · %s", row.GeoRegion, coordLabel(row.GeoLat, row.GeoLng))
+			} else {
+				m.GeoCoordLabel = coordLabel(row.GeoLat, row.GeoLng)
+			}
+		} else {
+			m.GeoCity = notRegistered
+			m.GeoCoordLabel = "地理未登记 · 节点未上报位置"
 		}
 		if m.Endpoints == nil {
 			m.Endpoints = []string{}

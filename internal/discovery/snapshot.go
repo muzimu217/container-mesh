@@ -61,9 +61,17 @@ type MemberView struct {
 	//
 	// Empty for every member that does not run a trunk, which is every
 	// client today.
-	RelayEndpoints []string  `json:"relay_endpoints,omitempty"`
-	LastSeen       time.Time `json:"last_seen,omitzero"`
-	Online         bool      `json:"online"`
+	RelayEndpoints []string `json:"relay_endpoints,omitempty"`
+	// GeoRegion/GeoCity/GeoLat/GeoLng are the member's OPTIONAL
+	// self-reported location. Empty strings / 0,0 mean "not reported": the
+	// key is omitted entirely so a view for an old member looks exactly as
+	// it did before the fields existed.
+	GeoRegion string    `json:"geo_region,omitempty"`
+	GeoCity   string    `json:"geo_city,omitempty"`
+	GeoLat    float64   `json:"geo_lat,omitempty"`
+	GeoLng    float64   `json:"geo_lng,omitempty"`
+	LastSeen  time.Time `json:"last_seen,omitzero"`
+	Online    bool      `json:"online"`
 }
 
 // MemberSnapshot is what GET /mesh/members pushes: who belongs (from the
@@ -151,6 +159,11 @@ func BuildSnapshot(members *identity.MemberList, n *Node, now time.Time) *Member
 		}
 		if eps := n.RelayEndpoints(id); len(eps) > 0 {
 			view.RelayEndpoints = eps
+		}
+		// The location claim travels only when the member reported one: a
+		// member without geo keeps the exact view shape it always had.
+		if g, ok := n.Geo(id); ok {
+			view.GeoRegion, view.GeoCity, view.GeoLat, view.GeoLng = g.Region, g.City, g.Lat, g.Lng
 		}
 		if t, seen := n.LastSeen(id); seen && now.Sub(t) <= MemberTimeout {
 			view.Online = true

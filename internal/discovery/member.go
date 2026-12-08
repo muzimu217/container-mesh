@@ -74,6 +74,21 @@ type MemberAnnounce struct {
 	// membership generation the member believed it was leaving; the node
 	// does not act on it, it is carried for diagnostics.
 	View uint64 `json:"view,omitempty"`
+	// GeoRegion/GeoCity/GeoLat/GeoLng are OPTIONAL location data. They
+	// travel in the announce because the announce is the only channel a
+	// member has to publish anything about itself, and they are signed with
+	// the rest: a captured announce must not be editable to say the device
+	// sits somewhere it does not. Empty strings / 0,0 mean "not reported":
+	// an old client sends none of these keys (omitempty), and an announce
+	// from it keeps the exact bytes it had before the fields existed, so
+	// the signature compatibility with the previous protocol version holds
+	// (C-4: no version bump, no broken signature). A genuine (0,0) coordinate
+	// is indistinguishable from "not reported", which is the honest state:
+	// 0,0 is in the Gulf of Guinea and no deployment lives there.
+	GeoRegion string  `json:"geo_region,omitempty"`
+	GeoCity   string  `json:"geo_city,omitempty"`
+	GeoLat    float64 `json:"geo_lat,omitempty"`
+	GeoLng    float64 `json:"geo_lng,omitempty"`
 	// RelayEndpoints are the addresses on which the sender ACCEPTS
 	// RELAYS, as opposed to direct connections.
 	//
@@ -181,11 +196,18 @@ func (a MemberAnnounce) signable() []byte {
 		Leave     bool              `json:"leave,omitempty"`
 		Session   int64             `json:"session,omitempty"`
 		View      uint64            `json:"view,omitempty"`
+		// Geo fields are part of the signed range for the same reason the
+		// relay endpoints are: a captured announce must not be edited to
+		// place the device somewhere it is not.
+		GeoRegion string  `json:"geo_region,omitempty"`
+		GeoCity   string  `json:"geo_city,omitempty"`
+		GeoLat    float64 `json:"geo_lat,omitempty"`
+		GeoLng    float64 `json:"geo_lng,omitempty"`
 		// RelayEndpoints are part of the signed range for the same reason
 		// the departure fields are: a captured announce must not be
 		// edited to point a requester at an attacker's relay endpoint.
 		RelayEndpoints []string `json:"relay_endpoints,omitempty"`
-	}{a.DeviceID, a.Endpoints, a.Timestamp, a.Leave, a.Session, a.View, a.RelayEndpoints})
+	}{a.DeviceID, a.Endpoints, a.Timestamp, a.Leave, a.Session, a.View, a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng, a.RelayEndpoints})
 	return b
 }
 

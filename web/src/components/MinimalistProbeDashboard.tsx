@@ -13,15 +13,11 @@ import {
   Layers,
   LayoutGrid,
   List,
-  Sun,
-  Moon,
-  Monitor,
   ArrowUp,
   ArrowDown,
   Radio,
   Cpu,
   Gauge,
-  Waves,
 } from 'lucide-react';
 
 export type ColorSchemePreference = 'light' | 'dark' | 'system';
@@ -378,7 +374,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
         <div
           className={`p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-3 ${cardClass}`}
         >
-          {/* Top-Left: Stream Title + Live Stream Toggle + Fluid Stream Intensity Slider */}
+          {/* Top-Left: Stream Title (intensity slider moved to header settings; theme switch deduped to header icon) */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-2">
               <Radio className={`w-4 h-4 ${textMutedClass}`} />
@@ -397,78 +393,10 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
             >
               ○ 运行时指标：未采集
             </span>
-
-            {/* Fluid Ambient Intensity Slider */}
-            {onChangeAmbientIntensity && (
-              <div
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-2 ${subtleBgClass}`}
-                title="调整 cmesh-orb 流动态流光背景的动画强度 (0% - 100%)"
-              >
-                <Waves className="w-3.5 h-3.5 text-sky-500 shrink-0" />
-                <span className={textMutedClass}>流光强度</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={ambientIntensity}
-                  onChange={(e) => onChangeAmbientIntensity(parseInt(e.target.value, 10))}
-                  className="w-16 accent-sky-500 cursor-pointer"
-                />
-                <span className={`font-mono tabular-nums w-8 ${textPrimaryClass}`}>
-                  {ambientIntensity}%
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* Top-Right: Glassmorphism Light / Dark / System Auto Switcher + Grid/Stream List Switcher */}
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Light / Dark / System Auto Mode Switcher */}
-            {onChangeColorSchemePref && (
-              <div
-                className={`flex items-center gap-1 p-1 rounded-xl text-xs ${subtleBgClass}`}
-                title="切换毛玻璃亮色模式、暗黑模式或自动跟随系统"
-              >
-                <button
-                  onClick={() => onChangeColorSchemePref('light')}
-                  className={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
-                    colorSchemePref === 'light'
-                      ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                      : `${textMutedClass} hover:${textPrimaryClass}`
-                  }`}
-                >
-                  <Sun className="w-3.5 h-3.5 text-amber-500" />
-                  <span>亮色</span>
-                </button>
-                <button
-                  onClick={() => onChangeColorSchemePref('dark')}
-                  className={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
-                    colorSchemePref === 'dark'
-                      ? 'bg-slate-900 text-white shadow-xs font-semibold'
-                      : `${textMutedClass} hover:${textPrimaryClass}`
-                  }`}
-                >
-                  <Moon className="w-3.5 h-3.5 text-sky-400" />
-                  <span>暗黑</span>
-                </button>
-                <button
-                  onClick={() => onChangeColorSchemePref('system')}
-                  className={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
-                    colorSchemePref === 'system'
-                      ? isDark
-                        ? 'bg-sky-500/25 text-sky-200 border border-sky-400/30 font-semibold'
-                        : 'bg-sky-600 text-white shadow-xs font-semibold'
-                      : `${textMutedClass} hover:${textPrimaryClass}`
-                  }`}
-                >
-                  <Monitor className="w-3.5 h-3.5" />
-                  <span>跟随系统</span>
-                </button>
-              </div>
-            )}
-
-            {/* Grid Matrix vs Stream List Switcher */}
+          {/* Top-Right: Grid/Stream List Switcher (theme + intensity live in the page header) */}
+          <div className="flex items-center gap-2">
             <div className={`flex items-center gap-1 p-1 rounded-xl text-xs ${subtleBgClass}`}>
               <button
                 onClick={() => setLayoutMode('grid')}
@@ -907,7 +835,9 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                             <div
                               className={`text-[11px] font-mono tabular-nums mt-0.5 ${textMutedClass}`}
                             >
-                              {member.online ? `在线 ${t.uptimeStr}` : t.uptimeStr}
+                              {member.online
+                                ? `在线 ${t.uptimeStr ?? '未采集'}`
+                                : (t.uptimeStr ?? '—')}
                             </div>
                           </div>
                         </div>

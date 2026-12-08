@@ -1029,7 +1029,14 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     > = {};
 
     allPossibleMembers.forEach((member) => {
-      const surfacePos = latLngToVector3(member.geo_lat, member.geo_lng, GLOBE_RADIUS);
+      // A member that reported no location must NOT be pinned to (0,0) —
+      // the Gulf of Guinea. Unregistered nodes keep their honest state:
+      // they sit above the north pole, clearly off the map, until the
+      // operator gives them a --geo-* flag.
+      const hasGeo = member.geo_city !== '未登记' && (member.geo_lat !== 0 || member.geo_lng !== 0);
+      const surfacePos = hasGeo
+        ? latLngToVector3(member.geo_lat, member.geo_lng, GLOBE_RADIUS)
+        : latLngToVector3(90, 0, GLOBE_RADIUS * 1.02);
       const normal = surfacePos.clone().normalize();
       const globeQuat = new THREE.Quaternion().setFromUnitVectors(_upVec, normal);
 
@@ -2407,8 +2414,8 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           {
             glyph: '◈',
             tone: 'text-sky-600',
-            title: '锚点（地理位置未登记）',
-            desc: '锚点角色来自实时名册；地理位置、运行时和资源信息未采集。',
+            title: '锚点（地理位置来自节点上报）',
+            desc: '锚点角色来自实时名册；地理位置来自节点 --geo-* 旗标上报，未上报的节点显示为「未登记」。',
           },
           {
             glyph: '●',
