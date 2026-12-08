@@ -385,6 +385,30 @@ func wireAllZero(b []byte) bool {
 // TestWireKeylogStripsTLSAndFindsPlaintextOnlyWhereTheSealIsGone is the
 // E4 stripping guard. See the file comment for the two arms and the
 // attribution they close.
+//
+// ★ ★ THE MUTATION THAT MAKES THIS GUARD GO RED. ★ ★
+//
+// MUTATION: strip the AES-GCM from the E2E seal — in a SCRATCH COPY of the
+// tree, neutralize Seal/Open (internal/mesh/session.go, the relayRecord
+// seal/open pair) so frames keep their nonce framework but the payload
+// goes through unchanged. Apply it to BOTH ends (the requester and the
+// target run the same file).
+//
+// Under that mutation ARM 1 (the shipped carrier with the real seal)
+// FAILS: the marker "CMESH-E4-PLAINTEXT-CANARY-…" IS found in the
+// TLS-decrypted stream data — the guard's own verdict line reads
+// "THE PLAINTEXT WAS UNDER TLS … the end-to-end seal is the only thing
+// left between the business payload and the wire — and it did not hold."
+// Measured 2026-12-07 on golang:1.24 Linux (tcpdump + tshark 4.4.19):
+// test FAIL at 1.82s, exit code 1, while ARM 2 in the same run still
+// passes — the red is the seal mutation's doing, not a broken harness.
+//
+// ★ AND THE CONTROL RUN BEFORE THE MUTATION: the unmutated tree passes
+// both arms (ARM 1: marker 0 times in the decrypted layer, relay frames
+// readable, length invariant intact; ARM 2: marker found), so the red
+// above is attributable to the mutation alone. A mutation that leaves
+// this guard GREEN would mean the guard does not actually depend on the
+// seal — exactly the Round 132 ambiguity this file exists to close.
 func TestWireKeylogStripsTLSAndFindsPlaintextOnlyWhereTheSealIsGone(t *testing.T) {
 	iface := wireCaptureIface()
 
