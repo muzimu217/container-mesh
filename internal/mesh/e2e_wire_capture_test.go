@@ -604,9 +604,18 @@ func wireCleartextRelay(t *testing.T, f *wireFixture, plaintext []byte, neutrali
 
 // wireShippedRelay runs one relayed exchange over the shipped carrier.
 //
+// When neutralizeSeal is true the end-to-end seal on BOTH ends of the
+// relayed session is replaced by the identity AEAD after the session is
+// established (the same seam the cleartext guard uses), so the business
+// payload rides the relay frames in the clear — under TLS, but not under
+// the seal. The E4 stripping guard's positive control uses that: it takes
+// the TLS layer off with the real handshake keys and expects the payload
+// to be there. The relay path itself — dial, join, open, splice — is
+// untouched either way.
+//
 // It returns the hub's UDP port, so the guard can assert that the
 // capture really held the relay's QUIC traffic.
-func wireShippedRelay(t *testing.T, f *wireFixture, plaintext []byte) uint16 {
+func wireShippedRelay(t *testing.T, f *wireFixture, plaintext []byte, neutralizeSeal bool) uint16 {
 	t.Helper()
 
 	_, joiners, hubAddr := wireStartTrunk(t, f)
@@ -656,6 +665,10 @@ func wireShippedRelay(t *testing.T, f *wireFixture, plaintext []byte) uint16 {
 	}
 	if targetSess == nil {
 		t.Fatal("the target received a nil session")
+	}
+	if neutralizeSeal {
+		wireNeutralizeSeal(sess)
+		wireNeutralizeSeal(targetSess)
 	}
 
 	if _, err := sess.Write(plaintext); err != nil {
@@ -789,7 +802,7 @@ func TestWireCaptureFindsNoPlaintextOnTheRelayDataPath(t *testing.T) {
 
 	// ARM A — the shipped path.
 	shippedFixture := newWireFixture(t)
-	shippedPort := wireShippedRelay(t, shippedFixture, shippedMarker)
+	shippedPort := wireShippedRelay(t, shippedFixture, shippedMarker, false)
 
 	// ARM B — the same relay protocol over a cleartext carrier, with the
 	// product's real end-to-end seal.

@@ -38,12 +38,31 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/muzimu217/container-mesh/internal/discovery"
 	"github.com/muzimu217/container-mesh/internal/identity"
 	"github.com/quic-go/quic-go"
 )
+
+// tlsKeyLogHook is where every TLS handshake built by deviceTLS logs its
+// session secrets, in NSS keylog format, WHEN ONE IS INSTALLED.
+//
+// It exists for exactly one caller: the E4 wire-privacy guard's stripping
+// analysis (e2e_wire_keylog_test.go), which needs the TLS keys to take the
+// TLS layer apart and attribute the absence of business plaintext to the
+// end-to-end seal rather than to TLS. A production binary installs nothing:
+// the only production code is the nil check in deviceTLS below — there is
+// no environment switch and no path from this variable to disk.
+//
+// The atomic pointer, not a bare package variable, because handshake
+// goroutines can outlive the test that installed the hook: a bare variable
+// read after the test's cleanup would be a data race the -race detector
+// would flag. The hook is published once, and deviceTLS reads it ONCE at
+// its entry into a local, so one handshake sees one consistent value even
+// if the hook is swapped mid-handshake.
+var tlsKeyLogHook atomic.Pointer[io.Writer]
 
 // Protocol constants.
 const (
@@ -491,6 +510,12 @@ func deviceTLS(
 	cert *tls.Certificate,
 	pin func(deviceID identity.DeviceID, pub ed25519.PublicKey) error,
 ) (*tls.Config, error) {
+	// The keylog hook is read ONCE, here at the entry, into a local: one
+	// handshake then sees one consistent writer even if the hook is
+	// swapped mid-flight. In a production binary this loads nil and the
+	// single nil check below is the WHOLE production footprint of the
+	// hook — no environment variable, no writer, no disk path.
+	keyLog := tlsKeyLogHook.Load()
 	if cert == nil || pin == nil {
 		return nil, errors.New("mesh: TLS config needs a device certificate and a pin function")
 	}
@@ -498,6 +523,9 @@ func deviceTLS(
 		Certificates: []tls.Certificate{*cert},
 		NextProtos:   []string{directALPN},
 		ClientAuth:   tls.RequireAnyClientCert,
+	}
+	if keyLog != nil {
+		cfg.KeyLogWriter = *keyLog
 	}
 	// Assignment form: the scanner flags the composite-literal form of this
 	// flag as "verification disabled", which is exactly what does NOT happen
