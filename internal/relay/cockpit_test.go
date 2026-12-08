@@ -3,18 +3,20 @@
 
 package relay
 
-// Tests for the cockpit: the accepted prototype, built and shipped inside
-// the binary.
+// Tests for the cockpit: the accepted prototype, built into the Web layer
+// on disk (web/dist) and served by the anchor from its Web root.
+//
+// The BINARY embeds none of it (PM-1, guarded in webroot_test.go). So the
+// artifact audits here read web/dist — the built Web layer — and SKIP
+// loudly when it has not been built (`cd web && npm ci && npm run build`;
+// CI builds it with Node 22 and refuses the skip). The serving-layer tests
+// use fixture Web roots and run everywhere.
 //
 // Three things are pinned here: the built app must reference NOTHING
-// outside the binary (it has to render inside a container with no network),
-// the roster document must carry the fields the cockpit reads, and the
-// panel must not carry data that is not the roster's — no demo device
-// names, no fake telemetry (D3), and no roster of its own (D4).
-//
-// The file is organised in three parts: the cockpit's own contract (the
-// first tests), then D3 (the demo-content guards) and then D4 (the scene's
-// device count).
+// outside its own root (it has to render inside a container with no
+// network), the roster document must carry the fields the cockpit reads,
+// and the panel must not carry data that is not the roster's — no demo
+// device names, no fake telemetry (D3), and no roster of its own (D4).
 
 import (
 	"bytes"
@@ -41,22 +43,18 @@ import (
 // assets. A CDN link or a web font would make the cockpit fail exactly
 // where it is most needed — an isolated container.
 func TestCockpitAssetsAreLocal(t *testing.T) {
-	entries, err := fs.ReadDir(cockpitFS, ".")
-	if err != nil {
-		t.Fatal(err)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
 	}
-	found := false
-	for _, e := range entries {
-		if e.Name() == "index.html" {
-			found = true
+	var index []byte
+	for _, f := range files {
+		if f.name == "index.html" {
+			index = f.data
 		}
 	}
-	if !found {
-		t.Fatal("the embedded cockpit has no index.html")
-	}
-	index, err := fs.ReadFile(cockpitFS, "index.html")
-	if err != nil {
-		t.Fatal(err)
+	if index == nil {
+		t.Fatal("the built web layer has no index.html")
 	}
 	// Every resource reference must be relative.
 	refRe := regexp.MustCompile(`(?:src|href)\s*=\s*"([^"]+)"`)
@@ -77,24 +75,20 @@ func TestCockpitAssetsAreLocal(t *testing.T) {
 // `RegExp.exec()` is legal JavaScript library code and is deliberately not
 // blacklisted here; this guard targets actual process APIs and module loaders.
 func TestCockpitBundleHasNoBrowserProcessPrimitives(t *testing.T) {
-	assets, err := fs.ReadDir(cockpitFS, "assets")
-	if err != nil {
-		t.Fatal(err)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
 	}
-	for _, a := range assets {
-		if !strings.HasSuffix(a.Name(), ".js") {
+	for _, f := range files {
+		if !strings.HasSuffix(f.name, ".js") {
 			continue
 		}
-		bundle, err := fs.ReadFile(cockpitFS, "assets/"+a.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(bundle)
+		text := string(f.data)
 		for _, primitive := range []string{
 			"child_process", "execSync", "spawnSync", "process.spawn", "require(\"child_process\")",
 		} {
 			if strings.Contains(text, primitive) {
-				t.Errorf("the browser bundle contains a process-execution primitive %q in %s", primitive, a.Name())
+				t.Errorf("the browser bundle contains a process-execution primitive %q in %s", primitive, f.name)
 			}
 		}
 	}
@@ -103,26 +97,22 @@ func TestCockpitBundleHasNoBrowserProcessPrimitives(t *testing.T) {
 // TestCockpitFetchesOnlyOurEndpoint: the app talks to this origin and
 // nothing else.
 func TestCockpitFetchesOnlyOurEndpoint(t *testing.T) {
-	assets, err := fs.ReadDir(cockpitFS, "assets")
-	if err != nil {
-		t.Fatal(err)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
 	}
 	sawAPI := false
-	for _, a := range assets {
-		if !strings.HasSuffix(a.Name(), ".js") {
+	for _, f := range files {
+		if !strings.HasSuffix(f.name, ".js") {
 			continue
 		}
-		bundle, err := fs.ReadFile(cockpitFS, "assets/"+a.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(bundle)
+		text := string(f.data)
 		if strings.Contains(text, "/api/mesh") {
 			sawAPI = true
 		}
 		// A fetch to an absolute origin would phone home.
 		if regexp.MustCompile(`fetch\(\s*["']https?://`).MatchString(text) {
-			t.Errorf("the cockpit fetches from an external origin: %s", a.Name())
+			t.Errorf("the cockpit fetches from an external origin: %s", f.name)
 		}
 	}
 	if !sawAPI {
@@ -271,18 +261,16 @@ func TestCockpitDoesNotInventGeography(t *testing.T) {
 
 // TestCockpitIsServedAtPanel: the built app is what /panel serves.
 //
-// ★ THE MUTATION THAT MAKES THIS RED.
-//
-// In internal/relay/relay.go, change the mux line
-// `mux.HandleFunc("/panel/", s.handleCockpit)` to
+// ★ THE MUTATION THAT MAKES THIS GUARD GO RED: in internal/relay/relay.go,
+// change the mux line `mux.HandleFunc("/panel/", s.handleCockpit)` to
 // `mux.HandleFunc("/panel/", s.handlePanelLite)` — the panel route then
-// serves the LIGHT single-file page instead of the built application.
+// serves the LIGHT single-file page instead of the mounted application.
 //
 // The redirect is untouched, so TestPanelRedirectsToItsSlashForm stays
 // green, and the page still answers 200 — but the document is the light
 // page, and TestCockpitIsServedAtPanel goes red with "GET /panel does
 // not look like the built app": the light page's first 2048 bytes carry
-// neither "<div id=" nor "<script", while the built index.html carries
+// neither "<div id=" nor "<script", while the mounted index.html carries
 // both. TestCockpitAssetsLoadThroughTheMount goes red with it ("the
 // served page references no assets").
 func TestCockpitIsServedAtPanel(t *testing.T) {
@@ -292,6 +280,7 @@ func TestCockpitIsServedAtPanel(t *testing.T) {
 	}
 	members := identity.NewMemberList(acc.ID())
 	srv := New(Config{PanelToken: "tok"})
+	srv.SetWebRoot(fixtureWebRoot(t, fixtureWebLayer()))
 	srv.EnableDiscovery(members)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -332,6 +321,7 @@ func TestCockpitAssetsLoadThroughTheMount(t *testing.T) {
 	}
 	members := identity.NewMemberList(acc.ID())
 	srv := New(Config{PanelToken: "tok"})
+	srv.SetWebRoot(fixtureWebRoot(t, fixtureWebLayer()))
 	srv.EnableDiscovery(members)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -392,9 +382,15 @@ func TestCockpitAssetsLoadThroughTheMount(t *testing.T) {
 
 // TestPanelRedirectsToItsSlashForm: the redirect itself is the contract the
 // test above depends on, so pin it directly.
+//
+// The redirect exists ONLY while the Web layer is installed — without one,
+// /panel is an honest 404 JSON and there is nothing to redirect into
+// (TestPanelWithoutWebRootReturnsHonest404JSON pins that side). The fixture
+// root here is what "installed" means on disk.
 func TestPanelRedirectsToItsSlashForm(t *testing.T) {
 	members := identity.NewMemberList("acct")
 	srv := New(Config{PanelToken: "tok"})
+	srv.SetWebRoot(fixtureWebRoot(t, fixtureWebLayer()))
 	srv.EnableDiscovery(members)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
@@ -428,23 +424,27 @@ func TestPanelRedirectsToItsSlashForm(t *testing.T) {
 	}
 }
 
-// TestCockpitIndexReferencesEmbeddedAssets ensures the HTML and embedded FS
-// agree on every local JS/CSS asset. A local build can appear green while a
-// commit forgets a newly hashed bundle; this test makes the embed surface
-// itself the source of truth.
+// TestCockpitIndexReferencesBuiltAssets ensures the built index.html and the
+// built asset files agree on every local JS/CSS reference: a build can
+// appear green while its dist is stale or half-copied, and this makes the
+// dist itself the source of truth.
 func TestCockpitIndexReferencesEmbeddedAssets(t *testing.T) {
-	index, err := fs.ReadFile(cockpitFS, "index.html")
+	dist, ok := webDistDir(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
+	index, err := os.ReadFile(filepath.Join(dist, "index.html"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	refs := regexp.MustCompile(`(?:src|href)\s*=\s*"(\./assets/[^"?#]+)"`).FindAllStringSubmatch(string(index), -1)
 	if len(refs) == 0 {
-		t.Fatal("embedded index.html references no local assets")
+		t.Fatal("built index.html references no local assets")
 	}
 	for _, match := range refs {
 		name := strings.TrimPrefix(match[1], "./")
-		if _, err := fs.Stat(cockpitFS, name); err != nil {
-			t.Errorf("index.html references %s, but the embedded FS has no such asset: %v", match[1], err)
+		if _, err := os.Stat(filepath.Join(dist, filepath.FromSlash(name))); err != nil {
+			t.Errorf("index.html references %s, but the built web layer has no such asset: %v", match[1], err)
 		}
 	}
 }
@@ -463,9 +463,9 @@ func TestCockpitIndexReferencesEmbeddedAssets(t *testing.T) {
 // The old version scanned the JavaScript bundles only, so a demo name
 // printed in the page shell was invisible to it (M4-4).
 func TestCockpitHasNoDemoControls(t *testing.T) {
-	files := cockpitArtifactFiles(t)
-	if len(files) == 0 {
-		t.Fatal("the embedded cockpit has no files to scan — the cockpit build is missing")
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
 	}
 	scanned := 0
 	for _, f := range files {
@@ -489,7 +489,7 @@ func TestCockpitHasNoDemoControls(t *testing.T) {
 		}
 	}
 	if scanned == 0 {
-		t.Fatal("no file of the embedded cockpit was found to scan — the cockpit build is missing")
+		t.Fatal("no file of the built web layer was found to scan — the cockpit build is missing")
 	}
 }
 
@@ -503,7 +503,10 @@ func TestCockpitHasNoDemoControls(t *testing.T) {
 // must sit near every name it excuses (doubao-cloud-vm-01, round 60;
 // M4-4 extended it to the whole list).
 func TestCockpitDesignSpecCarriesItsDisclaimer(t *testing.T) {
-	files := cockpitArtifactFiles(t)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
 	found := false
 	for _, f := range files {
 		for _, e := range cockpitSpecPlaceholderNames {
@@ -538,7 +541,10 @@ func TestCockpitDesignSpecCarriesItsDisclaimer(t *testing.T) {
 // from the product entirely. This test keeps the dialog announcing itself
 // as a preview, which is what makes the future-feature wording honest.
 func TestCockpitMultiMeshModalStillSaysItIsAPreview(t *testing.T) {
-	files := cockpitArtifactFiles(t)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
 	found := false
 	d := cockpitScopeMarkers[cockpitScopeMultiMesh].disclaimer
 	for _, f := range files {
@@ -558,26 +564,27 @@ func TestCockpitMultiMeshModalStillSaysItIsAPreview(t *testing.T) {
 }
 
 // TestCockpitShippedBinaryCarriesNoDemoContent scans the PRODUCT BINARY —
-// the thing an external tester runs `strings` on. The embedded artifact is
-// stored in the binary byte for byte, so this scan sees everything the
-// page can show plus everything the Go side prints.
+// the thing an external tester runs `strings` on.
 //
-// The positive control matters as much as the assertions: a scan that
-// finds nothing because it looked at the wrong bytes would be green for
-// ever. So the test first proves the binary really carries the panel.
+// ★ Since the two-layer install (PM-1) the binary embeds NO frontend at
+// all, so the old positive control is INVERTED: the binary must NOT carry
+// the panel's index.html sentinel. Any hit means the embed came back —
+// and TestCoreBinaryEmbedsNoFrontendAssets (webroot_test.go) pins the same
+// property from the title side.
 //
-// ★ It also checks the OTHER direction: the exempt and residue tokens may
-// not appear in the binary MORE often than they appear in the artifact.
-// The binary embeds the artifact, so an extra hit would mean the Go side
-// prints a demo name as well.
+// Every demo identity — the prototype's device names, its fake roster
+// data, its controls, the invented networks, the specification page's
+// placeholder names — must hit the binary ZERO times. The Web layer's
+// artifact is audited separately (the guards in this file that read
+// web/dist); nothing the frontend shows can reach this scan any more.
 func TestCockpitShippedBinaryCarriesNoDemoContent(t *testing.T) {
 	bin := buildProductBinary(t)
 
-	// Positive control: the embedded page is IN the binary.
+	// Inverted positive control: the page shell is OUT of the binary.
 	sentinel := []byte("<title>cmesh — 容器与设备私有组网客户端</title>")
-	if !bytes.Contains(bin, sentinel) {
-		t.Fatalf("the built binary does not contain the panel's index.html (%q); "+
-			"the demo-content scan below would be vacuous", string(sentinel))
+	if bytes.Contains(bin, sentinel) {
+		t.Fatalf("the built binary still carries the panel's index.html (%q) — "+
+			"the frontend embed came back, violating PM-1", string(sentinel))
 	}
 
 	for _, bad := range cockpitDemoBlacklist {
@@ -588,20 +595,11 @@ func TestCockpitShippedBinaryCarriesNoDemoContent(t *testing.T) {
 		}
 	}
 
-	// The exempt and residue tokens may be in the binary — but only as
-	// often as they are in the artifact. The artifact is embedded
-	// verbatim, so anything more would come from the Go side.
-	artifactHits := map[string]int{}
-	for _, f := range cockpitArtifactFiles(t) {
-		for _, name := range cockpitAllDemoIdentities() {
-			artifactHits[name] += bytes.Count(f.data, []byte(name))
-		}
-	}
 	for _, name := range cockpitAllDemoIdentities() {
-		want := artifactHits[name]
-		if got := bytes.Count(bin, []byte(name)); got != want {
-			t.Errorf("the product binary holds %q %d time(s), but the embedded artifact holds it %d time(s): "+
-				"the binary carries a demo name the panel does not show", name, got, want)
+		if n := bytes.Count(bin, []byte(name)); n > 0 {
+			t.Errorf("the product binary holds the demo identity %q %d time(s), want 0: "+
+				"the binary embeds no frontend (PM-1), so every hit is Go-side demo content",
+				name, n)
 		}
 	}
 }
@@ -636,9 +634,9 @@ func TestCockpitSpecPlaceholderStaysOnTheSpecPage(t *testing.T) {
 		placeholders[e.token] = e
 	}
 
-	files := cockpitArtifactFiles(t)
-	if len(files) == 0 {
-		t.Fatal("the embedded cockpit has no files to scan")
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
 	}
 
 	// ★ Every placeholder name that appears in the artifact must
@@ -696,7 +694,10 @@ func TestCockpitSpecPlaceholderStaysOnTheSpecPage(t *testing.T) {
 // the documented token, exactly as often as documented, and it must not
 // grow. A new prototype string on the live path goes red here.
 func TestCockpitDemoResidueIsOnlyTheKnownOne(t *testing.T) {
-	files := cockpitArtifactFiles(t)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
 
 	for _, r := range cockpitDemoResidues {
 		hits := 0
@@ -764,7 +765,10 @@ func TestCockpitLivePathNamesNoUnknownIdentity(t *testing.T) {
 		known[n] = "the product's own name"
 	}
 
-	files := cockpitArtifactFiles(t)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
 	for _, f := range files {
 		for _, token := range cockpitIdentityNamesInText(f.data) {
 			if _, ok := known[token]; !ok {
@@ -832,7 +836,10 @@ func TestCockpitDemoCriterionMissesOnlyKnownIdentities(t *testing.T) {
 		known[r.token] = "residue"
 	}
 
-	files := cockpitArtifactFiles(t)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
 	for _, f := range files {
 		for _, name := range cockpitAllDemoIdentities() {
 			if !bytes.Contains(f.data, []byte(name)) {
@@ -872,15 +879,18 @@ func TestCockpitPrototypeZoneResidueIsInert(t *testing.T) {
 	// copy of the design source), this goes red.
 	const residue = "zone_anchor_hub"
 
-	files := cockpitArtifactFiles(t)
-	if len(files) == 0 {
-		t.Fatal("no file of the embedded cockpit was found to scan; the cockpit build is missing")
-	}
-	for _, f := range files {
-		if bytes.Contains(f.data, []byte(residue)) {
-			t.Errorf("the prototype's zone id %q is back in %s; take it out of the frontend "+
-				"and rebuild, or record it in cockpitDemoResidues with a region and an exact count",
-				residue, f.name)
+	// The artifact half needs the built Web layer; the behavioural half
+	// below runs everywhere.
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Logf("artifact half skipped: %s", webDistSkipHint)
+	} else {
+		for _, f := range files {
+			if bytes.Contains(f.data, []byte(residue)) {
+				t.Errorf("the prototype's zone id %q is back in %s; take it out of the frontend "+
+					"and rebuild, or record it in cockpitDemoResidues with a region and an exact count",
+					residue, f.name)
+			}
 		}
 	}
 
@@ -1380,36 +1390,62 @@ func cockpitDemoNameIsLive(data []byte, name string) bool {
 	return false
 }
 
-// cockpitArtifactFile is one file of the embedded cockpit.
+// cockpitArtifactFile is one file of the built web layer.
 type cockpitArtifactFile struct {
 	name string
 	data []byte
 }
 
-// cockpitArtifactFiles reads every file of the embedded cockpit — the page
-// shell (index.html) and the assets. The binary embeds these bytes
-// verbatim, so this IS the artifact the binary carries.
-func cockpitArtifactFiles(t *testing.T) []cockpitArtifactFile {
+// webDistDir returns the built Web layer's directory. ok=false means it has
+// not been built — callers skip loudly with webDistSkipHint.
+func webDistDir(t *testing.T) (string, bool) {
 	t.Helper()
+	dir := filepath.Join(repoRoot(t), "web", "dist")
+	if _, err := os.Stat(filepath.Join(dir, "index.html")); err != nil {
+		return "", false
+	}
+	return dir, true
+}
+
+// webDistSkipHint is the loud skip message for the artifact audits: the
+// guards audit a BUILT web layer, and "not built" must not read as
+// "checked and fine".
+const webDistSkipHint = "web/dist is not built — the bundle guards audit the BUILT web layer, so there is nothing to audit here. " +
+	"Build it first: cd web && npm ci && npm run build (CI builds it with Node 22 and refuses this skip)"
+
+// cockpitArtifactFiles reads every file of the BUILT web layer (web/dist) —
+// the page shell (index.html) and the assets. ok=false means web/dist has
+// not been built and the caller must skip loudly; it must never read as a
+// pass.
+func cockpitArtifactFiles(t *testing.T) ([]cockpitArtifactFile, bool) {
+	t.Helper()
+	dist, ok := webDistDir(t)
+	if !ok {
+		return nil, false
+	}
 	var out []cockpitArtifactFile
-	err := fs.WalkDir(cockpitFS, ".", func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(dist, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			return nil
 		}
-		data, err := fs.ReadFile(cockpitFS, p)
+		data, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		out = append(out, cockpitArtifactFile{name: p, data: data})
+		rel, err := filepath.Rel(dist, p)
+		if err != nil {
+			return err
+		}
+		out = append(out, cockpitArtifactFile{name: filepath.ToSlash(rel), data: data})
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return out
+	return out, true
 }
 
 // bytesIndices returns the offsets of every occurrence of needle.
@@ -1939,7 +1975,10 @@ func isJSIdentChar(c byte) bool {
 // node count equals the roster length — the rendered scene still has to be
 // looked at by a human (the panel has no test runner).
 func TestCockpitSceneDrawsOneNodePerRosterMember(t *testing.T) {
-	files := cockpitArtifactFiles(t)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
 	var bundle []byte
 	for _, f := range files {
 		if strings.HasSuffix(f.name, ".js") {
@@ -1991,7 +2030,10 @@ func TestCockpitSceneDrawsOneNodePerRosterMember(t *testing.T) {
 // the exact text of the shipped bundle, so a future edit to the guard
 // cannot quietly reopen that hole.
 func TestCockpitSceneCountGuardRejectsAFakedRoster(t *testing.T) {
-	files := cockpitArtifactFiles(t)
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
 	var bundle string
 	for _, f := range files {
 		if strings.HasSuffix(f.name, ".js") {

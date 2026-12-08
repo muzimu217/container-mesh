@@ -9,16 +9,16 @@ package relay
 // now". Two rules shape this file:
 //
 //   - The page itself carries NO data. GET /panel serves a static shell
-//     (the HTML is embedded in the binary); the numbers come from
-//     GET /api/mesh, which is protected by a token. An unauthenticated
-//     fetch of the shell reveals nothing about the network.
+//     (read from the Web layer on disk — the binary embeds nothing, PM-1);
+//     the numbers come from GET /api/mesh, which is protected by a token.
+//     An unauthenticated fetch of the shell reveals nothing about the
+//     network.
 //   - The roster is never exposed to a non-member. R-2.4 says the discovery
 //     layer must not let outsiders enumerate the network, and the panel is
 //     the easiest way to break that rule by accident.
 
 import (
 	"crypto/subtle"
-	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,9 +28,6 @@ import (
 	"github.com/muzimu217/container-mesh/internal/discovery"
 	"github.com/muzimu217/container-mesh/internal/identity"
 )
-
-//go:embed panel.html
-var panelHTML []byte
 
 // PanelMember is one device's row in the panel payload.
 //
@@ -140,8 +137,27 @@ func relativeTime(t time.Time) string {
 }
 
 // handlePanelLite serves the lightweight single-file page.
+//
+// The page lives in the Web layer on disk (panel-lite.html, next to
+// index.html — the vite build copies it from web/public). Without a Web
+// layer the answer is the same honest 404 JSON as /panel: there is no
+// embedded fallback in the binary (PM-1), and pretending there was a page
+// would be worse than saying there is none.
 func (s *Server) handlePanelLite(w http.ResponseWriter, r *http.Request) {
-	s.serveEmbedded(w, r, panelHTML)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	fsRoot, ok := s.openWebRoot(w)
+	if !ok {
+		return
+	}
+	defer fsRoot.Close()
+	data, _, ok := s.readWebUIFile(w, r, fsRoot, "panel-lite.html", false)
+	if !ok {
+		return
+	}
+	s.serveEmbedded(w, r, data)
 }
 
 // serveEmbedded writes an embedded page with the headers every panel

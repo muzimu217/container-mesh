@@ -56,21 +56,25 @@ import (
 // The artifact.
 // ---------------------------------------------------------------------------
 
-// renderBundle returns the JavaScript bundle of the embedded cockpit — the
-// bytes the binary carries and the browser would download.
+// renderBundle returns the JavaScript bundle of the built web layer — the
+// bytes an anchor serves from its Web root and the browser downloads.
 //
-// It reads the SAME artifact the other cockpit guards read (the embedded
-// filesystem), so it always guards whatever is committed next to it. The
-// file name of the bundle carries a content hash and changes with every
-// rebuild; the SHAPES this file pins do not.
+// It reads the SAME artifact the other cockpit guards read (web/dist), so
+// it always guards whatever is built next to it; without a build it skips
+// loudly. The file name of the bundle carries a content hash and changes
+// with every rebuild; the SHAPES this file pins do not.
 func renderBundle(t *testing.T) string {
 	t.Helper()
-	for _, f := range cockpitArtifactFiles(t) {
+	files, ok := cockpitArtifactFiles(t)
+	if !ok {
+		t.Skipf(webDistSkipHint)
+	}
+	for _, f := range files {
 		if strings.HasSuffix(f.name, ".js") {
 			return string(f.data)
 		}
 	}
-	t.Fatal("the embedded cockpit has no JavaScript bundle: the rendering cannot be read")
+	t.Fatal("the built web layer has no JavaScript bundle: the rendering cannot be read")
 	return ""
 }
 

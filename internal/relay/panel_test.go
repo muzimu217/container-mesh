@@ -48,6 +48,10 @@ func panelStack(t *testing.T, token string) (*httptest.Server, *identity.Account
 		devs = append(devs, dev)
 	}
 	srv := New(Config{PanelToken: token, AnchorDeviceID: devs[0].ID()})
+	// The binary embeds no page (PM-1): the lite panel is read from a Web
+	// root, so these tests install a FIXTURE layer on disk. The
+	// not-installed side is pinned in webroot_test.go.
+	srv.SetWebRoot(fixtureWebRoot(t, fixtureWebLayer()))
 	srv.EnableDiscovery(members)
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)

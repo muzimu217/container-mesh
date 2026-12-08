@@ -90,6 +90,13 @@ type Config struct {
 	// mounted, so an operator who did not ask for a panel cannot leak the
 	// roster by running a discovery node on a public port.
 	PanelToken string
+	// WebRoot is the directory of the Web UI layer on disk (index.html,
+	// panel-lite.html, assets/). Empty means "no Web layer installed":
+	// /panel answers an honest 404 JSON while /api/mesh works unchanged.
+	// The binary embeds no frontend (PM-1) — the interface is an optional
+	// display layer served from this directory, re-opened per request so a
+	// late install needs no restart. SetWebRoot changes it at runtime.
+	WebRoot string
 	// AnchorDeviceID is the discovery node's own device ID, so the panel
 	// can mark the anchor's row.
 	AnchorDeviceID identity.DeviceID
@@ -136,6 +143,11 @@ type Server struct {
 	// means the panel data stays closed: a node that was not explicitly
 	// given a token must not leak its roster to whoever finds the port.
 	panelToken string
+	// webRoot is the Web UI layer's directory on disk; empty means "not
+	// installed" and /panel answers an honest 404 JSON. Read PER REQUEST
+	// under s.mu, so a Web layer installed after the anchor started takes
+	// effect without a restart (TWO-LAYER-INSTALL §①.3).
+	webRoot string
 	// anchorDeviceID marks the discovery node's own row in the panel.
 	anchorDeviceID identity.DeviceID
 	// enrollHook is the credential enrollment handler. Nil means the node
@@ -277,6 +289,7 @@ func New(cfg Config) *Server {
 		cfg:            cfg,
 		log:            cfg.Logger,
 		panelToken:     cfg.PanelToken,
+		webRoot:        cfg.WebRoot,
 		anchorDeviceID: cfg.AnchorDeviceID,
 		rooms:          make(map[string]*room),
 		contested:      make(map[string]contestState),
