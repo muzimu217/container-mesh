@@ -60,7 +60,16 @@ export interface MeshMember {
   active_comm_summary: string; // Human-readable communication status
   diagnostic_reason: string;
   diagnostic_suggestion: string;
+<<<<<<< HEAD
   container_config?: ContainerInternalConfig;
+=======
+  container_config: ContainerInternalConfig;
+  // 用户组 (team): verified membership from the account's signed
+  // assignment. Empty means 未归属 (unassigned) — old devices, devices
+  // without an assignment, claims without a valid assignment.
+  team_id?: string;
+  team_name?: string;
+>>>>>>> feat(team): account-signed team membership + panel filtering
 }
 
 export interface MeshZone {
@@ -76,6 +85,18 @@ export interface MeshZone {
   position_3d: [number, number, number];
 }
 
+export interface MeshTeamSummary {
+  team_id: string;
+  team_name: string;
+  /** 口径固定: registered = online + offline (computed server-side). */
+  registered: number;
+  online: number;
+  offline: number;
+  geo_summary: string;
+  /** True for the synthetic 未归属 row (empty team_id). */
+  unassigned?: boolean;
+}
+
 export interface MeshApiResponse {
   account_id: string;
   network_name: string;
@@ -87,6 +108,8 @@ export interface MeshApiResponse {
   retry_in_seconds: number | null;
   zones: MeshZone[];
   members: MeshMember[];
+  /** Group summaries (one per registered team + the 未归属 row). */
+  teams?: MeshTeamSummary[];
 }
 
 // The prototype's demo scenarios were removed: the product shows the real

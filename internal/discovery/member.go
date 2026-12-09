@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/muzimu217/container-mesh/internal/identity"
 )
@@ -135,6 +136,22 @@ type MemberAnnounce struct {
 	// relay on a port of its own (--relay-port), and then the two lists
 	// differ.
 	RelayEndpoints []string `json:"relay_endpoints,omitempty"`
+	// TeamID/TeamName are the device's OPTIONAL self-reported team
+	// (用户组) membership. TeamID is the stable identifier the account's
+	// signed TeamAssignment references; TeamName is display-only. Like the
+	// geo fields they travel in the announce because the announce is the
+	// only channel a member has to publish anything about itself, and they
+	// are signed with the rest: a captured announce must not be editable
+	// to move a device into a team it never joined. An old client sends
+	// neither key (omitempty) and keeps the exact announce bytes it always
+	// produced (C-4).
+	//
+	// The node only records what a device carrying a VALID team
+	// assignment claimed: see SetTeamMembership — an announce whose
+	// team_id does not match a verified assignment for that device is
+	// recorded as 未归属 (no team), never silently accepted.
+	TeamID   string `json:"team_id,omitempty"`
+	TeamName string `json:"team_name,omitempty"`
 }
 
 // Errors from announce validation. Each is distinct so the node can answer
@@ -153,6 +170,13 @@ var (
 	ErrAnnounceStale = errors.New("discovery: announce timestamp outside window")
 	// ErrAnnounceBadEndpoint: an endpoint is not host:port.
 	ErrAnnounceBadEndpoint = errors.New("discovery: malformed endpoint")
+	// ErrAnnounceBadDisplayName: the announced name is too long or carries
+	// control characters (a log-injection vector, same rule as endpoints).
+	ErrAnnounceBadDisplayName = errors.New("discovery: malformed display name")
+	// ErrAnnounceBadTeamName: the announced team name is too long, not
+	// valid UTF-8, or carries control characters (same rule as display
+	// names).
+	ErrAnnounceBadTeamName = errors.New("discovery: malformed team name")
 )
 
 // AnnounceClockSkew bounds how far an announce timestamp may sit from the
@@ -164,6 +188,32 @@ const AnnounceClockSkew = 5 * time.Second
 // candidates is either broken or hostile; both are rejected rather than
 // stored.
 const MaxEndpoints = 16
+
+// MaxDisplayNameLen bounds an announced name. A name is one short human
+// label, not a free-text field; 64 runes covers any sane operator choice.
+const MaxDisplayNameLen = 64
+
+// MaxTeamNameLen bounds an announced team name (bytes). A team name is one
+// short human label like a display name; 64 bytes covers any sane choice.
+const MaxTeamNameLen = 64
+
+// MaxTeamsPerAccount bounds how many teams one account may register.
+const MaxTeamsPerAccount = 16
+
+// MaxDevicesPerTeam bounds how many devices one team may hold.
+const MaxDevicesPerTeam = 64
+
+// validTeamName reports whether a team name is showable: valid UTF-8,
+// within the byte budget, no control characters.
+func validTeamName(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) > MaxTeamNameLen || !utf8.ValidString(s) {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
 
 // Validate performs every check the node does before an announce updates
 // state. It is exported so the client side can pre-check its own announce
@@ -186,6 +236,12 @@ func (a MemberAnnounce) Validate(memberKey ed25519.PublicKey, sig []byte, now ti
 			return fmt.Errorf("%w: duplicate %q", ErrAnnounceBadEndpoint, e)
 		}
 		seen[e] = true
+	}
+	if len(a.DisplayName) > MaxDisplayNameLen || strings.ContainsFunc(a.DisplayName, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return ErrAnnounceBadDisplayName
+	}
+	if !validTeamName(a.TeamName) {
+		return fmt.Errorf("%w: %q", ErrAnnounceBadTeamName, a.TeamName)
 	}
 	if memberKey == nil {
 		return ErrAnnounceNotMember

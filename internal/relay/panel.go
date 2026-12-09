@@ -19,6 +19,8 @@ package relay
 
 import (
 	"crypto/subtle"
+	"strings"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -85,12 +87,37 @@ type PanelMember struct {
 	GeoCity   string  `json:"geo_city,omitempty"`
 	GeoLat    float64 `json:"geo_lat,omitempty"`
 	GeoLng    float64 `json:"geo_lng,omitempty"`
+
+	// TeamID/TeamName are the device's VERIFIED team membership (用户组),
+	// backed by the account's signed team assignment. Empty means 未归属
+	// (unassigned) — old devices, unassigned devices, and claims without a
+	// valid assignment all show as unassigned; there is no default group.
+	TeamID   string `json:"team_id,omitempty"`
+	TeamName string `json:"team_name,omitempty"`
 }
 
 // PanelSummary carries the two numbers the product leads with.
 type PanelSummary struct {
 	Members int `json:"members"`
 	Online  int `json:"online"`
+}
+
+// PanelTeam is one team's summary row in the payload. The numbers are
+// computed on the SERVER from the same roster the members[] rows come
+// from — the panel never counts anything itself. 口径: Registered =
+// Online + Offline.
+type PanelTeam struct {
+	TeamID     string `json:"team_id"`
+	TeamName   string `json:"team_name"`
+	Registered int    `json:"registered"`
+	Online     int    `json:"online"`
+	Offline    int    `json:"offline"`
+	// GeoSummary is a short human phrase about where the team's members
+	// are, built from their reported locations (未登记 when none).
+	GeoSummary string `json:"geo_summary"`
+	// Unassigned marks the synthetic 未归属 row (empty TeamID): the
+	// client needs no special case to know which filter value it maps to.
+	Unassigned bool `json:"unassigned,omitempty"`
 }
 
 // PanelData is the whole payload of GET /api/mesh.
@@ -120,6 +147,21 @@ func (s *Server) SetPanelToken(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.panelToken = token
+}
+
+// SetDiscoveryTeams installs the account owner's verified team state on
+// the discovery node. See discovery.Node.SetTeamMembership: every
+// assignment's signature is verified before anything swaps in, and a bad
+// record refuses the WHOLE update (all-or-nothing) so a tampered file
+// cannot leave half a registry behind.
+func (s *Server) SetDiscoveryTeams(teams []*identity.Team, assignments []*identity.TeamAssignment) error {
+	s.mu.Lock()
+	disco := s.disco
+	s.mu.Unlock()
+	if disco == nil {
+		return fmt.Errorf("discovery is not enabled on this node")
+	}
+	return disco.SetTeamMembership(teams, assignments)
 }
 
 // SetAnchorDeviceID marks the discovery node's own row in the panel.
@@ -264,8 +306,22 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Team state is verified assignment state like the names: read once
+	// per payload build.
+	teamsByID := map[string]*discovery.TeamMembership{}
+	for _, t := range disco.TeamRegistry() {
+		teamsByID[t.TeamID] = &discovery.TeamMembership{TeamID: t.TeamID, TeamName: t.Name}
+	}
+	teamOf := map[identity.DeviceID]discovery.TeamMembership{}
+	// ids is read below from members.IDs(); gather team state after that
+	// declaration to keep one pass over the roster.
 	ids := members.IDs()
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		if tm, ok := disco.TeamOf(id); ok {
+			teamOf[id] = tm
+		}
+	}
 	for _, id := range ids {
 		mm, ok := members.Get(id)
 		if !ok {
@@ -292,6 +348,12 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		}
 		if g, ok := geo[id]; ok {
 			row.GeoRegion, row.GeoCity, row.GeoLat, row.GeoLng = g.Region, g.City, g.Lat, g.Lng
+		}
+		if tm, ok := teamOf[id]; ok {
+			row.TeamID, row.TeamName = tm.TeamID, tm.TeamName
+			if tn, ok := teamsByID[tm.TeamID]; ok && tn != nil && tn.TeamName != "" {
+				row.TeamName = tn.TeamName
+			}
 		}
 		if row.Endpoints == nil {
 			row.Endpoints = []string{}
@@ -355,6 +417,81 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Summary.Members = len(data.Members)
 
+	// The team summaries come from the SAME rows the members[] array
+	// carries — one count per team, computed where the roster is built so
+	// the panel cannot disagree with the payload it reads. 口径 fixed:
+	// registered = online + offline.
+	teamStats := map[string]*PanelTeam{}
+	getStat := func(teamID, teamName string, unassigned bool) *PanelTeam {
+		if st, ok := teamStats[teamID]; ok {
+			return st
+		}
+		st := &PanelTeam{TeamID: teamID, TeamName: teamName, Unassigned: unassigned}
+		teamStats[teamID] = st
+		return st
+	}
+	for _, t := range disco.TeamRegistry() {
+		getStat(t.TeamID, t.Name, false)
+	}
+	unassignedGeo := map[string]int{}
+	for _, row := range data.Members {
+		geoLabel := row.GeoCity
+		if geoLabel == "" {
+			geoLabel = row.GeoRegion
+		}
+		if geoLabel == "" {
+			geoLabel = notRegistered
+		}
+		if row.TeamID == "" {
+			unassignedGeo[geoLabel]++
+			continue
+		}
+		st := getStat(row.TeamID, row.TeamName, false)
+		st.Registered++
+		if row.Online {
+			st.Online++
+		} else {
+			st.Offline++
+		}
+		st.GeoSummary = appendGeoSummary(st.GeoSummary, geoLabel, notRegistered)
+	}
+	var outTeams []PanelTeam
+	if len(teamStats) > 0 {
+		for _, st := range teamStats {
+			if st.Registered > 0 || st.TeamID != "" {
+				outTeams = append(outTeams, *st)
+			}
+		}
+		sort.Slice(outTeams, func(i, j int) bool {
+			if outTeams[i].TeamID == "" {
+				return false
+			}
+			if outTeams[j].TeamID == "" {
+				return true
+			}
+			return outTeams[i].TeamID < outTeams[j].TeamID
+		})
+	}
+	// The synthetic 未归属 row appears only when someone is actually
+	// unassigned — and its Offline count is derived, not guessed: a device
+	// unassigned now may have been online a second ago (口径 still holds).
+	// Every member row without a team counts here.
+	if len(unassignedGeo) > 0 || countUnassigned(data.Members) > 0 {
+		u := PanelTeam{TeamID: "", TeamName: "未归属", Unassigned: true, GeoSummary: geoSummaryFromCounts(unassignedGeo)}
+		for _, row := range data.Members {
+			if row.TeamID == "" {
+				u.Registered++
+				if row.Online {
+					u.Online++
+				} else {
+					u.Offline++
+				}
+			}
+		}
+		outTeams = append(outTeams, u)
+	}
+	responseTeams := outTeams
+
 	// ONE response shape for both views. The cockpit reads zones,
 	// archetypes and per-device diagnostics; the light page reads the flat
 	// fields. Merging them into one document means the two interfaces can
@@ -371,6 +508,7 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		DiscoveryStatus: "connected",
 		IsCached:        false,
 		LastSyncAt:      data.GeneratedAt,
+		Teams:           responseTeams,
 	}
 	cockpit := buildCockpitPayload(data.Members, members.AccountID, data.Version, time.Now().UTC(), true, 0, nameLabel)
 	response.Zones = cockpit.Zones
@@ -401,6 +539,11 @@ type MeshResponse struct {
 	RetryInSeconds  *int            `json:"retry_in_seconds"`
 	Zones           []CockpitZone   `json:"zones"`
 	Members         []CockpitMember `json:"members"`
+
+	// Teams is the group summary (one row per registered team plus the
+	// synthetic 未归属 row when any member is unassigned). The panel's
+	// group filter and summary cards read THIS, not their own counting.
+	Teams []PanelTeam `json:"teams,omitempty"`
 }
 
 // panelAuthorized reports whether the request carries the panel token.
@@ -422,4 +565,49 @@ func (s *Server) panelAuthorized(r *http.Request) bool {
 	}
 	got := r.Header.Get("X-Panel-Token")
 	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+// countUnassigned counts member rows without a verified team.
+func countUnassigned(rows []PanelMember) int {
+	n := 0
+	for _, r := range rows {
+		if r.TeamID == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// appendGeoSummary adds one location label to a "广东 · Shenzhen" style
+// summary, bounded to three labels (a summary is a phrase, not a census).
+func appendGeoSummary(summary, label, notRegisteredLabel string) string {
+	if label == notRegisteredLabel {
+		return summary
+	}
+	if summary == "" {
+		return label
+	}
+	if strings.Contains(summary, label) {
+		return summary
+	}
+	if len(strings.Split(summary, " · ")) >= 3 {
+		return summary
+	}
+	return summary + " · " + label
+}
+
+// geoSummaryFromCounts renders the unassigned row's geo summary the same
+// way, from the counted labels.
+func geoSummaryFromCounts(counts map[string]int) string {
+	labels := make([]string, 0, len(counts))
+	for label := range counts {
+		if label != notRegistered {
+			labels = append(labels, label)
+		}
+	}
+	sort.Strings(labels)
+	if len(labels) > 3 {
+		labels = labels[:3]
+	}
+	return strings.Join(labels, " · ")
 }

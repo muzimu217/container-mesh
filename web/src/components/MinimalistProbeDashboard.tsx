@@ -24,6 +24,8 @@ export type ColorSchemePreference = 'light' | 'dark' | 'system';
 
 interface MinimalistProbeDashboardProps {
   meshData: MeshApiResponse;
+  selectedTeamId?: string | null;
+  onSelectTeam?: (teamId: string | null) => void;
   selectedZoneId: string | null;
   selectedDeviceId: string | null;
   onSelectZone: (zoneId: string | null) => void;
@@ -86,6 +88,8 @@ const NOT_COLLECTED = '未采集';
 
 export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> = ({
   meshData,
+  selectedTeamId = null,
+  onSelectTeam,
   selectedZoneId,
   selectedDeviceId,
   onSelectZone,
@@ -107,6 +111,30 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline' | 'no_endpoint'>(
     'all'
   );
+  // Team (用户组) filter: 'all' | '__unassigned__' | a single TeamID.
+  // Session-persistent: the choice survives a re-mount within this tab.
+  const [teamFilter, setTeamFilter] = useState<string>(() => {
+    try {
+      return window.sessionStorage.getItem('cmesh.teamfilter') || 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  const changeTeamFilter = (next: string) => {
+    setTeamFilter(next);
+    try {
+      window.sessionStorage.setItem('cmesh.teamfilter', next);
+    } catch {
+      /* private mode: the filter simply does not persist */
+    }
+    onSelectTeam?.(next === 'all' ? null : next);
+  };
+  // Keep the local filter in sync when the parent drives it (cockpit
+  // switch passes the selection along).
+  useEffect(() => {
+    if (selectedTeamId === undefined || selectedTeamId === null) return;
+    setTeamFilter(selectedTeamId);
+  }, [selectedTeamId]);
   const [showServiceMonitor, setShowServiceMonitor] = useState<boolean>(true);
   const [showTopologyStrip, setShowTopologyStrip] = useState<boolean>(false);
   const [showConfigAccordion, setShowConfigAccordion] = useState<boolean>(false);
@@ -155,6 +183,9 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
 
   const filteredMembers = meshData.members.filter((m) => {
     if (selectedZoneId && m.zone_id !== selectedZoneId) return false;
+    // Team filter: 'all' | 未归属 (empty team_id) | a single TeamID.
+    if (teamFilter === '__unassigned__' && m.team_id) return false;
+    if (teamFilter !== 'all' && teamFilter !== '__unassigned__' && m.team_id !== teamFilter) return false;
     if (statusFilter === 'online' && !m.online) return false;
     if (statusFilter === 'offline' && m.online) return false;
     if (statusFilter === 'no_endpoint' && m.endpoints.length > 0) return false;
@@ -239,6 +270,12 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
       transportText: '点对点直连 (Direct P2P)',
     };
   };
+
+  // The device's team chip text: team name when assigned, 未归属
+  // otherwise — the honest answer for an old device or a claim without a
+  // valid signed assignment.
+  const teamLabelOf = (m: MeshMember): string =>
+    m.team_name || m.team_id || '未归属';
 
   // Render lightweight SVG Sparkline
   const renderSparkline = (
@@ -594,6 +631,82 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           </div>
         </div>
 
+        {/* ================= TEAM (用户组) FILTER & SUMMARY CARDS ================= */}
+        {(meshData.teams?.length ?? 0) > 0 && (
+          <div className={`p-3 rounded-xl space-y-3 ${cardClass}`}>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className={`font-mono text-[11px] tracking-wider mr-1 ${textMutedClass}`}>用户组</span>
+              {[
+                { key: 'all', label: '全部组', unassigned: false },
+                { key: '__unassigned__', label: '未归属', unassigned: true },
+              ].map((opt) => {
+                const row = meshData.teams?.find((t) => (opt.unassigned ? t.unassigned : false));
+                const count = opt.unassigned
+                  ? (row?.registered ?? meshData.members.filter((m) => !m.team_id).length)
+                  : meshData.members.length;
+                return (
+                  <button
+                    key={opt.key}
+                    onClick={() => changeTeamFilter(opt.key)}
+                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      teamFilter === opt.key
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : `${textMutedClass} hover:${textPrimaryClass}`
+                    }`}
+                  >
+                    {opt.label} ({count})
+                  </button>
+                );
+              })}
+              {(meshData.teams ?? [])
+                .filter((t) => !t.unassigned)
+                .map((t) => (
+                  <button
+                    key={t.team_id}
+                    onClick={() => changeTeamFilter(teamFilter === t.team_id ? 'all' : t.team_id)}
+                    className={`px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      teamFilter === t.team_id
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : `${textMutedClass} hover:${textPrimaryClass}`
+                    }`}
+                  >
+                    <span>{t.team_name || t.team_id}</span>
+                    <span className="font-mono text-[11px] opacity-75"> ({t.registered})</span>
+                  </button>
+                ))}
+            </div>
+            {/* Summary cards: every number comes from /api/mesh's teams[] —
+                口径 fixed server-side: registered = online + offline. */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
+              {(meshData.teams ?? [])
+                .filter((t) => teamFilter === 'all' || teamFilter === '__unassigned__' ? true : t.team_id === teamFilter || t.unassigned)
+                .map((t) => (
+                  <button
+                    key={t.unassigned ? '__unassigned__' : t.team_id}
+                    onClick={() => changeTeamFilter(t.unassigned ? '__unassigned__' : t.team_id)}
+                    className={`text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${subtleBgClass} ${
+                      teamFilter === (t.unassigned ? '__unassigned__' : t.team_id)
+                        ? 'border-sky-500/60'
+                        : 'border-transparent'
+                    }`}
+                  >
+                    <div className={`text-[11px] font-semibold truncate ${textPrimaryClass}`}>
+                      {t.team_name || t.team_id || '未归属'}
+                    </div>
+                    <div className={`mt-1 flex items-baseline gap-2 text-xs ${textMutedClass}`}>
+                      <span className="font-mono tabular-nums">在册 {t.registered}</span>
+                      <span className="font-mono tabular-nums text-emerald-500">在线 {t.online}</span>
+                      <span className="font-mono tabular-nums text-slate-500">离线 {t.offline}</span>
+                    </div>
+                    {t.geo_summary ? (
+                      <div className={`mt-1 text-[10px] truncate ${textMutedClass}`}>{t.geo_summary}</div>
+                    ) : null}
+                  </button>
+                ))}
+            </div>
+          </div>
+        )}
+
         {/* ================= FILTER & ZONE GROUPING BAR ================= */}
         <div
           className={`p-3 rounded-xl flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${cardClass}`}
@@ -827,6 +940,8 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                               <span>{t.osDistro}</span>
                               <span>·</span>
                               <span>{member.geo_city.split(' ')[0]}</span>
+                              <span>·</span>
+                              <span>组 {teamLabelOf(member)}</span>
                               <span>·</span>
                               <span>{member.alias}</span>
                             </div>
@@ -1102,7 +1217,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                 {t.flag} {member.display_name}
                               </div>
                               <div className={`text-[10px] ${textMutedClass}`}>
-                                {member.geo_city}
+                                {member.geo_city} · 组 {teamLabelOf(member)}
                               </div>
                             </td>
                             <td className={`py-2.5 px-3.5 whitespace-nowrap ${textMutedClass}`}>

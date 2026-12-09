@@ -4,6 +4,7 @@
 package discovery
 
 import (
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -67,6 +68,18 @@ type Node struct {
 	// members so a stale number never masquerades as a live one.
 	rtts map[identity.DeviceID]int64
 
+	// teamAssignments holds the VERIFIED team assignments the account
+	// signed, keyed by device. This is the auditable source of team
+	// membership: an announce's team_id only takes effect when a valid,
+	// account-signed assignment for that device names the same team.
+	// Anything else is 未归属 (unassigned) — never a silent default group.
+	teamAssignments map[identity.DeviceID]*identity.TeamAssignment
+
+	// teamRegistry is the account's registered teams (TeamID -> Team),
+	// supplied by the account owner via the CLI. Names here are what the
+	// panel shows; the assignments reference TeamIDs.
+	teamRegistry map[string]*identity.Team
+
 	// lastSeenAt remembers WHEN a device was last present, and it survives
 	// the device going offline. It is deliberately NOT the same map as
 	// lastSeen: presence (is it reachable right now) and freshness (when
@@ -116,6 +129,8 @@ func NewNode(members *identity.MemberList) *Node {
 		displayNames: make(map[identity.DeviceID]string),
 		envReports:   make(map[identity.DeviceID]*MemberEnv),
 		rtts:         make(map[identity.DeviceID]int64),
+		teamAssignments: make(map[identity.DeviceID]*identity.TeamAssignment),
+		teamRegistry:    make(map[string]*identity.Team),
 		subs:         make(map[identity.DeviceID]map[chan struct{}]struct{}),
 		streams:      make(map[identity.DeviceID]int),
 		now:          time.Now,
@@ -237,6 +252,7 @@ func (n *Node) Register(a MemberAnnounce, when time.Time) bool {
 	if a.RttMicros > 0 {
 		n.rtts[a.DeviceID] = a.RttMicros
 	}
+	n.recordTeamLocked(a.DeviceID, a.TeamID, a.TeamName)
 	if len(a.Endpoints) == 0 {
 		n.lastSeen[a.DeviceID] = when
 		n.lastSeenAt[a.DeviceID] = when
@@ -283,6 +299,7 @@ func (n *Node) Register(a MemberAnnounce, when time.Time) bool {
 	if a.RttMicros > 0 {
 		n.rtts[a.DeviceID] = a.RttMicros
 	}
+	n.recordTeamLocked(a.DeviceID, a.TeamID, a.TeamName)
 	// The relay endpoints are written AFTER the change test above, so the
 	// test compares the PREVIOUS relay endpoints against the new ones.
 	// Writing first would make the comparison always say "unchanged" —
@@ -433,6 +450,134 @@ func (n *Node) Rtt(id identity.DeviceID) int64 {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.rtts[id]
+}
+
+// DisplayNameIDs lists every device that announced a name, in stable order.
+func (n *Node) DisplayNameIDs() []identity.DeviceID {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	ids := make([]identity.DeviceID, 0, len(n.displayNames))
+	for id, d := range n.displayNames {
+		if d != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// recordTeamLocked applies a device's announced team claim against the
+// verified assignments. The caller holds n.mu.
+//
+// The rule is strict on purpose: a team_id is honoured ONLY when the node
+// holds a valid, account-signed TeamAssignment for that device naming that
+// team. Everything else — no assignment, a stale one naming another team,
+// a forged claim — leaves the device 未归属 (unassigned). There is no
+// default group to fall into: an unassigned device must stay visibly
+// unassigned, which is the auditable outcome the MVP asked for.
+func (n *Node) recordTeamLocked(id identity.DeviceID, teamID, teamName string) {
+	if ta, ok := n.teamAssignments[id]; ok && ta.TeamID == teamID {
+		// The claim matches a verified assignment. The registry's Name is
+		// the account owner's display name and stays authoritative — the
+		// announced team_name is only a fallback for devices on an anchor
+		// whose registry predates the rename, so it fills an EMPTY name
+		// and never overwrites the owner's.
+		if t := n.teamRegistry[teamID]; t != nil && t.Name == "" && teamName != "" {
+			t.Name = teamName
+		}
+		return
+	}
+	// Unmatched claim: the claim is NOT applied. (The announcement state
+	// holds nothing for a team-less device; MemberView.TeamID stays
+	// empty = 未归属.)
+}
+
+// SetTeamMembership installs the account's verified team registry and
+// assignments. This is the account owner's path (cmesh team / team
+// assign-device): the CLI signs with the account key, and the node never
+// holds that key — so a node cannot forge an assignment, and a device's
+// announced team claim without a matching assignment is ignored (未归属).
+//
+// Per-account and per-team bounds are enforced here: MaxTeamsPerAccount
+// teams and MaxDevicesPerTeam devices per team. An operation that would
+// exceed a bound returns an error and changes NOTHING (all-or-nothing).
+func (n *Node) SetTeamMembership(teams []*identity.Team, assignments []*identity.TeamAssignment) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	// Verify every assignment BEFORE mutating state: a bad one must not
+	// leave half a registry behind.
+	for _, a := range assignments {
+		if err := a.Verify(); err != nil {
+			return err
+		}
+	}
+	teamsByID := make(map[string]*identity.Team, len(teams))
+	for _, t := range teams {
+		teamsByID[t.TeamID] = t
+	}
+	if len(teamsByID) > MaxTeamsPerAccount {
+		return fmt.Errorf("discovery: %d teams, max %d per account", len(teamsByID), MaxTeamsPerAccount)
+	}
+	perTeam := make(map[string]int, len(teamsByID))
+	for _, a := range assignments {
+		if _, ok := teamsByID[a.TeamID]; !ok {
+			return fmt.Errorf("discovery: assignment for device %s references unknown team %s", a.DeviceID, a.TeamID)
+		}
+		perTeam[a.TeamID]++
+	}
+	for tid, count := range perTeam {
+		if count > MaxDevicesPerTeam {
+			return fmt.Errorf("discovery: team %s holds %d devices, max %d", tid, count, MaxDevicesPerTeam)
+		}
+	}
+	registry := make(map[string]*identity.Team, len(teamsByID))
+	for tid, t := range teamsByID {
+		shallow := *t
+		registry[tid] = &shallow
+	}
+	assigns := make(map[identity.DeviceID]*identity.TeamAssignment, len(assignments))
+	for _, a := range assignments {
+		shallow := *a
+		assigns[a.DeviceID] = &shallow
+	}
+	n.teamRegistry = registry
+	n.teamAssignments = assigns
+	n.notifyAll()
+	return nil
+}
+
+// TeamOf returns the verified team of a device; ok is false when the device
+// is 未归属 (unassigned) — including when it announced a team that no
+// valid assignment backs.
+func (n *Node) TeamOf(id identity.DeviceID) (TeamMembership, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	a, ok := n.teamAssignments[id]
+	if !ok {
+		return TeamMembership{}, false
+	}
+	m := TeamMembership{TeamID: a.TeamID}
+	if t, ok := n.teamRegistry[a.TeamID]; ok && t.Name != "" {
+		m.TeamName = t.Name
+	}
+	return m, true
+}
+
+// TeamRegistry lists every registered team, in stable TeamID order.
+func (n *Node) TeamRegistry() []identity.Team {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := make([]identity.Team, 0, len(n.teamRegistry))
+	for _, t := range n.teamRegistry {
+		out = append(out, *t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].TeamID < out[j].TeamID })
+	return out
+}
+
+// TeamMembership is a device's verified team as the node reports it.
+type TeamMembership struct {
+	TeamID   string
+	TeamName string
 }
 
 // GeoIDs lists every device that reported a location, in stable order.

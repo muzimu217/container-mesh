@@ -66,6 +66,12 @@ type CockpitMember struct {
 	GeoCity       string  `json:"geo_city"`
 	GeoCoordLabel string  `json:"geo_coord_label"`
 
+	// TeamID/TeamName are the device's verified team (用户组). Empty means
+	// 未归属 (unassigned) — the panel shows it in the unassigned bucket,
+	// never a default group.
+	TeamID   string `json:"team_id,omitempty"`
+	TeamName string `json:"team_name,omitempty"`
+
 	Role             string `json:"role"` // anchor | local | member
 	IsAnchor         bool   `json:"is_anchor"`
 	IsLocal          bool   `json:"is_local"`
@@ -233,6 +239,8 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 			RttMicros:   row.RttMicros,
 			ZoneID:      cockpitZoneID,
 			ZoneName:    cockpitZoneName,
+			TeamID:      row.TeamID,
+			TeamName:    row.TeamName,
 			// Geography: what the device's signed announce reported. A
 			// device that never reported one stays 未登记 — the honest
 			// answer — and its coordinates stay (0,0) so the map does not

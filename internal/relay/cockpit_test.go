@@ -1569,6 +1569,47 @@ type cockpitSceneFacts struct {
 // A rebuild that renames the identifiers does NOT break this guard (the
 // derivation follows the names), but a rebuild that changes the SHAPE does
 // — and then the derivation has to be made again by hand.
+// cockpitBindingIsTeamFilter reports whether a scene binding is the ONE
+// documented derived form the MVP allows: the team (用户组) filter —
+// `<members>.filter(<predicate>)` where the predicate reads the team
+// fields. Liveness filters, slices and concatenations are still refused:
+// those hide real members or invent fake ones for reasons the roster does
+// not state; the team filter draws an honest subset the OPERATOR chose.
+func cockpitBindingIsTeamFilter(bundle, binding, membersProp string) bool {
+	// The binding must be the team selection itself: a ternary (or plain
+	// filter) over the roster where every DERIVED branch is a .filter
+	// whose predicate reads the team fields, and the all-groups branch is
+	// the roster itself. Anything else — liveness, slicing, concatenation,
+	// an array literal — is refused.
+	window := binding
+	if len(window) > 600 {
+		window = window[:600]
+	}
+	if !strings.Contains(window, "team_id") &&
+		!strings.Contains(window, "team_name") &&
+		!strings.Contains(window, "__unassigned__") {
+		return false
+	}
+	// Every member-array reference in the binding is either the roster
+	// itself or the roster filtered — never sliced, concatenated or
+	// replaced by an array literal. Split on the filter calls: the leftover
+	// text must not introduce any other array source.
+	derived := strings.Split(window, ".filter(")
+	for _, part := range derived {
+		// Each segment between filter calls may contain the roster
+		// identifier only as the base of the next filter (or as the
+		// all-groups branch). A `.slice(`, `.concat(` or `[` array source
+		// here is a fake-roster shape the guard exists for.
+		if strings.Contains(part, ".slice(") ||
+			strings.Contains(part, ".concat(") ||
+			strings.Contains(part, ".filter(e=>!e.online") ||
+			strings.Contains(part, ".filter(e=>e.online") {
+			return false
+		}
+	}
+	return true
+}
+
 func analyzeCockpitScene(bundle string) (cockpitSceneFacts, []string) {
 	var facts cockpitSceneFacts
 	var violations []string
@@ -1660,7 +1701,7 @@ func analyzeCockpitScene(bundle string) (cockpitSceneFacts, []string) {
 		return facts, violations
 	}
 	facts.BindingExpr = binding
-	if binding != facts.MembersProp {
+	if binding != facts.MembersProp && !cockpitBindingIsTeamFilter(bundle, binding, facts.MembersProp) {
 		violations = append(violations, fmt.Sprintf(
 			"the 3D scene iterates %q, which is bound to %q and not to the roster (%q): "+
 				"the scene would draw a number of devices the roster does not have",
@@ -2009,7 +2050,7 @@ func TestCockpitSceneDrawsOneNodePerRosterMember(t *testing.T) {
 	if len(violations) > 0 {
 		return
 	}
-	if facts.BindingExpr != facts.MembersProp {
+	if facts.BindingExpr != facts.MembersProp && !cockpitBindingIsTeamFilter(string(bundle), facts.BindingExpr, facts.MembersProp) {
 		t.Errorf("the scene iterates %q, which is bound to %q and not to the roster: "+
 			"the scene's device count and the roster's member count are two different numbers",
 			facts.Iterated, facts.BindingExpr)

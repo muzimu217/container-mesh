@@ -80,6 +80,8 @@ func Run(args []string) error {
 		return runJoin(args[1:])
 	case "cred":
 		return runCred(args[1:])
+	case "team":
+		return runTeam(args[1:])
 	case "verify":
 		return runVerify(args[1:])
 	case "serve-discovery":
@@ -179,6 +181,28 @@ Usage:
   cmesh invite --disc host:port [--disc host2:port2]
         Print a join string for this account. It carries no secret: using it
         only lets a device ASK to join (R-1.5).
+
+  cmesh team add --name NAME [--state DIR]
+        Create a user group (用户组). The TeamID is the stable identifier;
+        the name is display-only and renameable.
+
+  cmesh team list [--state DIR]
+        List this account's teams with their device assignments.
+
+  cmesh team rename --team-id ID --name NAME [--state DIR]
+        Rename a team. The TeamID does not change, so existing signed
+        assignments stay valid.
+
+  cmesh team remove --team-id ID [--state DIR]
+        Delete a team. Its devices become 未归属 (unassigned).
+
+  cmesh team assign-device --team-id ID --device DEVICE_ID [--state DIR]
+        Place a device into the team. Writes an account-SIGNED team
+        assignment to teams.json; the anchor verifies the signature before
+        honouring it — a hand-edited file cannot inject membership.
+
+  cmesh team remove-device --team-id ID --device DEVICE_ID [--state DIR]
+        Take a device out of its team. It becomes 未归属.
 
   cmesh cred create --disc host:port [--ttl 8760h] [--max-devices 10]
         Print a TEAM credential: one string a member's device can join with,

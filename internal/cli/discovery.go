@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -1624,6 +1625,12 @@ func runServeDiscovery(args []string) error {
 	// and the account ID exactly as it did before these flags existed.
 	displayName := fs.String("display-name", "", "this anchor's own human-readable name in the member view (e.g. 组织锚点); empty = show the device ID")
 	networkName := fs.String("network-name", "", "the network's human-readable name, shown as the panel's top-bar label; empty = show the account ID")
+	// The device's self-reported team (用户组). The claim is signed with
+	// the rest of the announce, but it is only HONOURED when the node
+	// holds a valid, account-signed team assignment for this device that
+	// names the same team; otherwise the device shows 未归属 (unassigned).
+	teamID := fs.String("team-id", "", "this node's team (用户组) identifier; honoured only with a valid account-signed team assignment, otherwise the node shows it as 未归属")
+	teamName := fs.String("team-name", "", "this node's team display name (with --team-id; display-only)")
 	verbose := fs.Bool("v", false, "verbose (debug) logging")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
@@ -1671,6 +1678,25 @@ func runServeDiscovery(args []string) error {
 	}
 	if bootstrapped {
 		fmt.Fprintf(os.Stderr, "bootstrapped member list %s with this device (%s)\n", *membersPath, dev.ID())
+	}
+
+	// The team registry (teams.json) sits next to the roster: account
+	// owner's teams and their SIGNED assignments. The node verifies every
+	// assignment on load; a file that does not verify is a mistake to
+	// refuse loudly, not to silently ignore — silent acceptance would make
+	// a tampered file look like the truth.
+	teamStorePath := filepath.Join(dir, teamFileName)
+	teamStore, err := loadTeamStore(teamStorePath)
+	if err != nil {
+		return ExitError{Code: 1, Err: fmt.Errorf("%s: %w", teamStorePath, err)}
+	}
+	teams := make([]*identity.Team, len(teamStore.Teams))
+	for i, t := range teamStore.Teams {
+		teams[i] = t
+	}
+	assigns := make([]*identity.TeamAssignment, len(teamStore.Assignments))
+	for i, a := range teamStore.Assignments {
+		assigns[i] = a
 	}
 
 	relay.SetVersion(Version)
@@ -1764,6 +1790,13 @@ func runServeDiscovery(args []string) error {
 		}
 	}
 	srv.EnableDiscovery(members)
+	// Install the account's verified team state. SetTeamMembership
+	// verifies every signature before swapping anything in; a bad record
+	// is a startup error, not something to quietly drop.
+	if err := srv.SetDiscoveryTeams(teams, assigns); err != nil {
+		return ExitError{Code: 1, Err: fmt.Errorf("%s: %w", teamStorePath, err)}
+	}
+	go watchTeamsFile(ctx, teamStorePath, srv, setupLogging(*verbose))
 
 	// The relay trunk's authorization state machine. The switch decides
 	// whether this node relays at all, and it is off by default.
@@ -2068,6 +2101,7 @@ func runServeDiscovery(args []string) error {
 			discovery.GeoInfo{Region: *geoRegion, City: *geoCity, Lat: *geoLat, Lng: *geoLng},
 			*displayName,
 			discovery.CollectEnvReport(Version),
+			*teamID, *teamName,
 			dev, srv.Ready())
 	} else if *announce == "" {
 		fmt.Fprintf(os.Stderr, "note: --addr is a wildcard and no --announce given: this node will show as offline\n")
@@ -2152,7 +2186,7 @@ func localAddr(host string) bool {
 // are logged, never fatal — a node that cannot reach itself via its own
 // published address is a deployment problem worth one log line per attempt,
 // not a crash.
-func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEPS []string, geo discovery.GeoInfo, displayName string, env *discovery.MemberEnv, dev *identity.Device, ready <-chan struct{}) {
+func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEPS []string, geo discovery.GeoInfo, displayName string, env *discovery.MemberEnv, teamID string, teamName string, dev *identity.Device, ready <-chan struct{}) {
 	// Gate the first announce on the listener actually accepting (issue #8
 	// rounds 10/11: announcing before the socket accepts races the bind and
 	// loses — measured refusal rates 6%→86% across two commits). A 15s
@@ -2177,6 +2211,7 @@ func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEP
 		}
 		a.DisplayName = displayName
 		a.Env = env
+		a.TeamID, a.TeamName = teamID, teamName
 		req := discovery.RegisterRequest{Announce: a, Sig: a.Sign(dev)}
 		b, err := json.Marshal(req)
 		if err != nil {
@@ -2601,4 +2636,44 @@ func relayJoinEndedCause(err error) error {
 		err = errors.Unwrap(err)
 	}
 	return err
+}
+
+// watchTeamsFile reloads teams.json when it changes on disk (the same
+// hot-reload model members.json uses: the account owner's CLI rewrites the
+// file, the anchor picks it up within a second — no restart, no re-join).
+// Every reload re-verifies the assignments' signatures; a file that stops
+// verifying keeps the LAST GOOD team state, and the error is logged once
+// per detected change.
+func watchTeamsFile(ctx context.Context, path string, srv *relay.Server, log *slog.Logger) {
+	var lastMod time.Time
+	if st, err := os.Stat(path); err == nil {
+		lastMod = st.ModTime()
+	}
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			st, err := os.Stat(path)
+			if err != nil {
+				continue
+			}
+			if !st.ModTime().After(lastMod) {
+				continue
+			}
+			lastMod = st.ModTime()
+			store, err := loadTeamStore(path)
+			if err != nil {
+				log.Warn("teams.json reload failed", "path", path, "reason", err)
+				continue
+			}
+			if err := srv.SetDiscoveryTeams(store.Teams, store.Assignments); err != nil {
+				log.Warn("teams.json reload refused: a record does not verify", "path", path, "reason", err)
+				continue
+			}
+			log.Info("teams.json reloaded", "teams", len(store.Teams), "assignments", len(store.Assignments))
+		}
+	}
 }

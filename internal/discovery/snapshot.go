@@ -84,7 +84,16 @@ type MemberView struct {
 	// RttMicros is the member's measured anchor round-trip (its own
 	// signed report, one beat stale); omitted until the first heartbeat
 	// completes. The panel renders it only while the member is online.
-	RttMicros int64     `json:"rtt_micros,omitempty"`
+	RttMicros int64 `json:"rtt_micros,omitempty"`
+	// TeamID/TeamName are the device's VERIFIED team membership (用户组),
+	// backed by the account's signed TeamAssignment the node holds. Empty
+	// means 未归属 (unassigned): an old device, a device without an
+	// assignment, or a device whose announced team claim has no matching
+	// assignment — never a silent default group. The keys are omitted so a
+	// view for an unassigned member looks byte-identical to what the
+	// pre-team protocol sent.
+	TeamID    string    `json:"team_id,omitempty"`
+	TeamName  string    `json:"team_name,omitempty"`
 	LastSeen  time.Time `json:"last_seen,omitzero"`
 	Online    bool      `json:"online"`
 }
@@ -188,6 +197,11 @@ func BuildSnapshot(members *identity.MemberList, n *Node, now time.Time) *Member
 		// out of the view entirely.
 		view.Env = n.Env(id)
 		view.RttMicros = n.Rtt(id)
+		// The team travels only when a verified assignment backs it: a
+		// member without one keeps the exact view shape it always had.
+		if tm, ok := n.TeamOf(id); ok {
+			view.TeamID, view.TeamName = tm.TeamID, tm.TeamName
+		}
 		if t, seen := n.LastSeen(id); seen && now.Sub(t) <= MemberTimeout {
 			view.Online = true
 			view.LastSeen = t

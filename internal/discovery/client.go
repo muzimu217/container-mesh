@@ -86,6 +86,12 @@ type ClientConfig struct {
 	// (see MemberEnv). Nil means "not reported": the announce carries no
 	// env key, which is byte-identical to what a pre-env client sent.
 	Env *MemberEnv
+	// TeamID/TeamName are this machine's OPTIONAL self-reported team
+	// (用户组). Empty means "not reported": the announce carries no team
+	// keys (protocol C-4). The node honours the claim only when the
+	// account's signed team assignment for this device matches.
+	TeamID   string
+	TeamName string
 	// NoAnnounce turns the client into a view-only participant: it streams
 	// snapshots but never registers presence or endpoints. One-shot commands
 	// (mesh ping / dial) must use it: the machine's real announcer is its
@@ -365,6 +371,13 @@ func (c *Client) Announce(ctx context.Context) error {
 	// honest alternative to a synthesized estimate.
 	if rt := c.lastRttMicros.Load(); rt > 0 {
 		a.RttMicros = rt
+	}
+	// The team claim rides every heartbeat. The announce carries it
+	// signed; the NODE honours it only against the account's signed team
+	// assignment for this device — a self-claimed team_id without a
+	// matching assignment is not a membership.
+	if c.cfg.TeamID != "" || c.cfg.TeamName != "" {
+		a.TeamID, a.TeamName = c.cfg.TeamID, c.cfg.TeamName
 	}
 	// The presence session this heartbeat establishes. A LEAVE names it
 	// so the node can tell a departure of the CURRENT session from a late

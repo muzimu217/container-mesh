@@ -65,6 +65,16 @@ export default function App() {
   }, [meshData]);
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  // 用户组 (team) filter, shared by the standard dashboard and the 3D
+  // cockpit. Session-persistent: the choice lives in sessionStorage and
+  // survives a re-mount within this tab.
+  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem('cmesh.teamfilter');
+    } catch {
+      return null;
+    }
+  });
   const [isFetchingApi, setIsFetchingApi] = useState<boolean>(false);
   const [retryCountdown, setRetryCountdown] = useState<number>(8);
   const [showFutureMultiMeshModal, setShowFutureMultiMeshModal] = useState<boolean>(false);
@@ -517,6 +527,8 @@ export default function App() {
         {activeWorkspace === 'standard' && (
           <MinimalistProbeDashboard
             meshData={meshData}
+            selectedTeamId={selectedTeamId}
+            onSelectTeam={setSelectedTeamId}
             selectedZoneId={selectedZoneId}
             selectedDeviceId={selectedDeviceId}
             onSelectZone={(zId) => setSelectedZoneId(zId)}
@@ -541,6 +553,7 @@ export default function App() {
               <IsometricMeshCockpit
                 zones={meshData.zones}
                 members={meshData.members}
+                selectedTeamId={selectedTeamId}
                 isCached={meshData.is_cached}
                 selectedZoneId={selectedZoneId}
                 selectedDeviceId={selectedDeviceId}

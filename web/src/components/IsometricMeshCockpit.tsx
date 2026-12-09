@@ -24,6 +24,8 @@ import {
 interface IsometricMeshCockpitProps {
   zones: MeshZone[];
   members: MeshMember[];
+  /** Team (用户组) filter: 'all' | '__unassigned__' | a TeamID. */
+  selectedTeamId?: string | null;
   isCached: boolean;
   selectedZoneId: string | null;
   selectedDeviceId: string | null;
@@ -468,6 +470,7 @@ function computeGlobeCameraPose(
 export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
   zones,
   members,
+  selectedTeamId,
   isCached,
   selectedZoneId,
   selectedDeviceId,
@@ -479,6 +482,14 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
   resolvedDark = true,
 }) => {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  // Bumped when the team filter changes so the scene-building effect
+  // re-runs and the 3D view redraws for the new group.
+  const sceneEpochRef = useRef(0);
+  const [sceneEpoch, setSceneEpoch] = useState(0);
+  useEffect(() => {
+    sceneEpochRef.current++;
+    setSceneEpoch((e) => e + 1);
+  }, [selectedTeamId]);
   const [viewMode, setViewMode] = useState<'globe' | 'isometric_lab'>('globe');
   // Tracks whether the globe camera is currently zoomed out beyond CLUSTER_ZOOM_DISTANCE_THRESHOLD
   const [isZoomedOutClusterView, setIsZoomedOutClusterView] = useState<boolean>(true);
@@ -1004,8 +1015,18 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       };
     });
 
-    // 7. Build the container server nodes: exactly the members the anchor reported.
-    const allPossibleMembers = members;
+    // 7. Build the container server nodes: exactly the members the anchor
+    // reported. The ONE allowed derived form is the team (用户组) filter —
+    // an operator-chosen subset the roster itself states (team_id on each
+    // member); a group switch redraws the scene from it. No liveness
+    // filtering, no slicing, no invented devices.
+    const teamFilter = selectedTeamId ?? 'all';
+    const allPossibleMembers =
+      teamFilter === 'all'
+        ? members
+        : teamFilter === '__unassigned__'
+        ? members.filter((m) => !m.team_id)
+        : members.filter((m) => m.team_id === teamFilter);
 
     const deviceNodes: Record<
       string,
@@ -2157,7 +2178,8 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       linkPairs.forEach((lp) => lp.flowTexture.dispose());
       renderer.dispose();
     };
-  }, []);
+  // sceneEpoch: a team (用户组) switch redraws the scene for the new group.
+  }, [sceneEpoch]);
 
   const selectedZone = zones.find((z) => z.zone_id === selectedZoneId);
   const selectedDevice = effectiveMembers.find((m) => m.device_id === selectedDeviceId);
