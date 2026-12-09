@@ -60,16 +60,13 @@ export interface MeshMember {
   active_comm_summary: string; // Human-readable communication status
   diagnostic_reason: string;
   diagnostic_suggestion: string;
-<<<<<<< HEAD
   container_config?: ContainerInternalConfig;
-=======
-  container_config: ContainerInternalConfig;
   // 用户组 (team): verified membership from the account's signed
   // assignment. Empty means 未归属 (unassigned) — old devices, devices
   // without an assignment, claims without a valid assignment.
   team_id?: string;
   team_name?: string;
->>>>>>> feat(team): account-signed team membership + panel filtering
+
 }
 
 export interface MeshZone {
