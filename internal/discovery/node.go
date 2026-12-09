@@ -119,21 +119,21 @@ type Node struct {
 // addresses on top.
 func NewNode(members *identity.MemberList) *Node {
 	return &Node{
-		members:      members,
-		lastSeen:     make(map[identity.DeviceID]time.Time),
-		lastSeenAt:   make(map[identity.DeviceID]time.Time),
-		sessionTS:    make(map[identity.DeviceID]time.Time),
-		endpts:       make(map[identity.DeviceID][]string),
-		relayEndpts:  make(map[identity.DeviceID][]string),
-		geoInfo:      make(map[identity.DeviceID]GeoInfo),
-		displayNames: make(map[identity.DeviceID]string),
-		envReports:   make(map[identity.DeviceID]*MemberEnv),
-		rtts:         make(map[identity.DeviceID]int64),
+		members:         members,
+		lastSeen:        make(map[identity.DeviceID]time.Time),
+		lastSeenAt:      make(map[identity.DeviceID]time.Time),
+		sessionTS:       make(map[identity.DeviceID]time.Time),
+		endpts:          make(map[identity.DeviceID][]string),
+		relayEndpts:     make(map[identity.DeviceID][]string),
+		geoInfo:         make(map[identity.DeviceID]GeoInfo),
+		displayNames:    make(map[identity.DeviceID]string),
+		envReports:      make(map[identity.DeviceID]*MemberEnv),
+		rtts:            make(map[identity.DeviceID]int64),
 		teamAssignments: make(map[identity.DeviceID]*identity.TeamAssignment),
 		teamRegistry:    make(map[string]*identity.Team),
-		subs:         make(map[identity.DeviceID]map[chan struct{}]struct{}),
-		streams:      make(map[identity.DeviceID]int),
-		now:          time.Now,
+		subs:            make(map[identity.DeviceID]map[chan struct{}]struct{}),
+		streams:         make(map[identity.DeviceID]int),
+		now:             time.Now,
 	}
 }
 

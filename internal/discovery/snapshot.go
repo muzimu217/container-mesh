@@ -92,10 +92,10 @@ type MemberView struct {
 	// assignment — never a silent default group. The keys are omitted so a
 	// view for an unassigned member looks byte-identical to what the
 	// pre-team protocol sent.
-	TeamID    string    `json:"team_id,omitempty"`
-	TeamName  string    `json:"team_name,omitempty"`
-	LastSeen  time.Time `json:"last_seen,omitzero"`
-	Online    bool      `json:"online"`
+	TeamID   string    `json:"team_id,omitempty"`
+	TeamName string    `json:"team_name,omitempty"`
+	LastSeen time.Time `json:"last_seen,omitzero"`
+	Online   bool      `json:"online"`
 }
 
 // MemberSnapshot is what GET /mesh/members pushes: who belongs (from the

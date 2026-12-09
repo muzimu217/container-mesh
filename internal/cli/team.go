@@ -45,8 +45,8 @@ const teamFileName = "teams.json"
 // signatures: the anchor verifies them on load, so a hand-edited file
 // cannot inject a membership — it must be SIGNED to take effect.
 type TeamStore struct {
-	Teams       []*identity.Team            `json:"teams"`
-	Assignments []*identity.TeamAssignment  `json:"assignments"`
+	Teams       []*identity.Team           `json:"teams"`
+	Assignments []*identity.TeamAssignment `json:"assignments"`
 }
 
 func teamStorePath(dir string) string { return filepath.Join(dir, teamFileName) }

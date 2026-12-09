@@ -19,12 +19,12 @@ package relay
 
 import (
 	"crypto/subtle"
-	"strings"
 	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/muzimu217/container-mesh/internal/discovery"
