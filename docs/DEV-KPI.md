@@ -1705,3 +1705,19 @@ oh-no 08:32Z / 08:46Z 交 T4b 回报。**群主在 alpha 的第一句就是「�
 | `.team/hub-certify-loop-test.sh` | **PASS · all good** |
 
 **★ 这条路线与 08:50 那批的区别**：本轮把两连红的根因（四处 join 夹具单拨丢错误 + e2e 内部单元跑全并行）修掉后**在最终树上一把重跑**；`-p 4` 是把本地包并行压到 CI runner（2-4 核）的水平——红的是本地压力不是代码。门禁脚本自身三处「管道吞退出码」（e2e/install/hub-certify 步）同批改用 PIPESTATUS。变异证据与两次被揭穿的 staging 见 ROUND-LOG 第 二十五 章 §7。
+
+**★ Round 162（2026-12-09）· 面板四连批 + 总览切换器 + 探测模块 · 门禁全绿 · 命令原文在位**
+
+| 检查 | 结果 |
+|---|---|
+| `go test ./internal/discovery -count=1` | **PASS**（78.7s；含 display-name 四守卫 + env 四守卫 + rtt 双守卫，签名覆盖变异实证红→绿） |
+| `go test ./internal/relay -count=1` | **PASS**（70.8s；含 D6 契约重写〔缺席=键删除〕+ 完备性守卫条件键更新 + 面板命名守卫） |
+| `go test ./internal/cli -count=1 -timeout 25m` | **PASS**（446.0s 独占；含 overview 六守卫 + 双变异；一轮并行互挤飘红按三段式定责入档 §72⑫） |
+| `go test ./tools/acceptance -count=1` | **PASS**（451.5s） |
+| `gofmt -l` / `go vet ./...` / `npx tsc --noEmit` / `npm run build` | **PASS 全净** |
+| 真机部署（47.113 测试锚点） | **三批验证**：displayname 批（顶栏「工作室主网」+成员名+geo）→ env 批（root/caps/TUN/内存上限实测，三平台形态）→ rtt 批（s1 1.2ms / s2 1.4ms / Mac 104→193ms 跨网实测） |
+| Mimosa 补审计 | **complete 412/412**，唯一 high=已文档化误报（tools/cmesh-install:791 argv 直调非 shell） |
+
+**★ 本批产品能力**：签名 announce 增 display_name / env 自报 / rtt_micros / 成员 geo 四旗标（全部进签名范围+变异实证）；`--network-name` 网名；面板未采集降噪（5 行→1 行；环境块条件化——无自报整块消失）；`cmesh overview` 成员侧总览切换器（回环-only/零泄密）；抽屉极简重排（四芯片+悬停详情）；探测模块 v1。
+
+**★ 详录见 ROUND-LOG.md 第七十三 章。**
