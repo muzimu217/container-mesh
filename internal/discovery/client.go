@@ -78,6 +78,14 @@ type ClientConfig struct {
 	// means "not reported": the announce carries no geo keys at all, which
 	// is byte-identical to what a pre-geo client sent (protocol compat).
 	Geo GeoInfo
+	// DisplayName is this machine's OPTIONAL self-reported label. Empty
+	// means "not reported": the announce carries no display_name key,
+	// which is byte-identical to what a pre-name client sent.
+	DisplayName string
+	// Env is this machine's OPTIONAL self-reported runtime environment
+	// (see MemberEnv). Nil means "not reported": the announce carries no
+	// env key, which is byte-identical to what a pre-env client sent.
+	Env *MemberEnv
 	// NoAnnounce turns the client into a view-only participant: it streams
 	// snapshots but never registers presence or endpoints. One-shot commands
 	// (mesh ping / dial) must use it: the machine's real announcer is its
@@ -189,6 +197,12 @@ type Client struct {
 	// sent (Unix nanoseconds, the member's own clock). It is the
 	// presence session a LEAVE names.
 	lastAnnounceTS atomic.Int64
+
+	// lastRttMicros is the measured round-trip of the last COMPLETED
+	// heartbeat (send → anchor ACK, the member's own clock). The next
+	// announce carries it so the panel's probe module shows a real
+	// measured latency; zero until the first beat finishes.
+	lastRttMicros atomic.Int64
 
 	// stopAnnounce cancels the announce loop's context. The departure
 	// uses it to abort an announce that is in flight, without tearing
@@ -338,6 +352,20 @@ func (c *Client) Announce(ctx context.Context) error {
 	if c.cfg.Geo.has() {
 		a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng = c.cfg.Geo.Region, c.cfg.Geo.City, c.cfg.Geo.Lat, c.cfg.Geo.Lng
 	}
+	// The name rides every heartbeat too. An empty name leaves the key
+	// out entirely, exactly like the geo fields do.
+	a.DisplayName = c.cfg.DisplayName
+	// The environment report rides every heartbeat: it is read ONCE at
+	// client construction (every fact in it is static for the process's
+	// life) and cached in the config. Nil keeps the key out entirely.
+	a.Env = c.cfg.Env
+	// The PREVIOUS heartbeat's measured round-trip rides with this one
+	// (one beat stale by construction — the current exchange has not
+	// finished yet). The panel labels it as such; the raw number is the
+	// honest alternative to a synthesized estimate.
+	if rt := c.lastRttMicros.Load(); rt > 0 {
+		a.RttMicros = rt
+	}
 	// The presence session this heartbeat establishes. A LEAVE names it
 	// so the node can tell a departure of the CURRENT session from a late
 	// one belonging to a connection that is already gone.
@@ -346,7 +374,16 @@ func (c *Client) Announce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return c.postRegister(ctx, body, "announce")
+	// The probe datum: this beat's send→ACK round-trip, measured on the
+	// member's own clock. The NEXT announce carries it (one beat stale,
+	// labelled downstream). A failed beat stores nothing — a measurement
+	// that did not complete is not a measurement.
+	start := time.Now()
+	if err := c.postRegister(ctx, body, "announce"); err != nil {
+		return err
+	}
+	c.lastRttMicros.Store(time.Since(start).Microseconds())
+	return nil
 }
 
 // postRegister sends a signed register body to the discovery node, failing

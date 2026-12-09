@@ -159,13 +159,22 @@ func refuseSharedIdentity(root, dir, network, pass string) error {
 	return nil
 }
 
+// joinAnnounceOpts carries the process-wide self-reported labels a join
+// announces into EVERY network it enters: the name and location describe
+// the MACHINE, while each network gets its own device identity (stage one
+// has one label per machine, not per identity).
+type joinAnnounceOpts struct {
+	DisplayName string
+	Geo         discovery.GeoInfo
+}
+
 // runJoinMultiNetwork joins every named network from THIS process, one
 // goroutine each. A network whose entry fails before it is a member cancels
 // the others (fail fast: half a multi-network join is worse than none — the
 // operator believes the machine is in networks it never reached). Networks
 // that ARE members leave gracefully when the process lifetime ends or when
 // a sibling's failure cancels the shared context.
-func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string) error {
+func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string, opts joinAnnounceOpts) error {
 	if len(specs) == 0 {
 		return errors.New("no networks to join")
 	}
@@ -177,7 +186,7 @@ func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSp
 		wg.Add(1)
 		go func(spec joinNetworkSpec) {
 			defer wg.Done()
-			if err := runJoinNetworkGroup(runCtx, root, spec, pass); err != nil {
+			if err := runJoinNetworkGroup(runCtx, root, spec, pass, opts); err != nil {
 				errCh <- err
 			}
 		}(spec)
@@ -218,7 +227,7 @@ func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSp
 // process: entry (credential enrollment or saved-configuration re-entry),
 // discovery client, view reporting, and the graceful leave. It returns only
 // when the context ends — a member is resident — or with an entry failure.
-func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string) error {
+func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts) error {
 	label := spec.Name
 	if label == "" {
 		label = defaultNetworkName
@@ -306,6 +315,9 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		AccountID:             inv.AccountID,
 		AccountPub:            []byte(inv.AccountPub),
 		Endpoints:             nil,
+		DisplayName:           opts.DisplayName,
+		Geo:                   opts.Geo,
+		Env:                   discovery.CollectEnvReport(Version),
 		AllowLocalDiscovery:   discoveryAllowLocal(),
 		AllowPrivateDiscovery: discoveryAllowPrivate(),
 		Logger:                setupLogging(false),

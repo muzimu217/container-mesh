@@ -816,8 +816,28 @@ func runJoin(args []string) error {
 	// <state>/groups/<name>. The orchestration lives in joinnetwork.go.
 	var networkFlags multiNetworkFlagValue
 	fs.Var(&networkFlags, "network", "network this process joins, repeatable for several networks at once: <name> re-enters a network already joined from its saved configuration, <name>=<credential> or <name>=@<cred-file> joins with a credential; stage one is outbound-only (several networks in one process cannot bind --listen)")
+	// Optional self-reported label. It travels in the node's signed
+	// announces and reaches every member's view and the panel; views fall
+	// back to the device ID when it is empty, never to a blank label.
+	displayName := fs.String("display-name", "", "this device's human-readable name for the member view and panel (e.g. 办公室台式机); empty = show the device ID")
+	// Optional self-reported location, the same four fields the anchor's
+	// own announce takes. Empty means "not reported" and the panel shows
+	// 未登记 for this device.
+	geoRegion := fs.String("geo-region", "", "this device's region/country for the member view and panel (e.g. 广东 / CN-Guangdong); empty = not reported")
+	geoCity := fs.String("geo-city", "", "this device's city for the member view and panel (e.g. Shenzhen); empty = not reported")
+	geoLat := fs.Float64("geo-lat", 0, "this device's latitude in degrees (with --geo-lng; 0 = not reported)")
+	geoLng := fs.Float64("geo-lng", 0, "this device's longitude in degrees (with --geo-lat; 0 = not reported)")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
+	}
+	announceOpts := joinAnnounceOpts{
+		DisplayName: *displayName,
+		Geo: discovery.GeoInfo{
+			Region: *geoRegion,
+			City:   *geoCity,
+			Lat:    *geoLat,
+			Lng:    *geoLng,
+		},
 	}
 	if *once && len(listen) > 0 {
 		return ExitError{Code: 2, Err: errors.New(
@@ -930,7 +950,7 @@ func runJoin(args []string) error {
 					rejoinCtx, rejoinStop = testCtx, testCancel
 				}
 				defer rejoinStop()
-				return runJoinMultiNetwork(rejoinCtx, root, specs, rejoinPass)
+				return runJoinMultiNetwork(rejoinCtx, root, specs, rejoinPass, announceOpts)
 			}
 			return ExitError{Code: 2, Err: errors.New(
 				"usage: cmesh join [flags] <invite-string> | cmesh join --cred <credential> (the invite goes last: flag parsing stops at the first positional argument)")}
@@ -983,7 +1003,7 @@ func runJoin(args []string) error {
 				multiCtx, multiStop = testCtx, testCancel
 			}
 			defer multiStop()
-			return runJoinMultiNetwork(multiCtx, dir, networkSpecs, multiPass)
+			return runJoinMultiNetwork(multiCtx, dir, networkSpecs, multiPass, announceOpts)
 		}
 	}
 
@@ -1139,6 +1159,9 @@ func runJoin(args []string) error {
 		AccountID:             inv.AccountID,
 		AccountPub:            []byte(inv.AccountPub),
 		Endpoints:             announced,
+		DisplayName:           announceOpts.DisplayName,
+		Geo:                   announceOpts.Geo,
+		Env:                   discovery.CollectEnvReport(Version),
 		AllowLocalDiscovery:   discoveryAllowLocal(),
 		AllowPrivateDiscovery: discoveryAllowPrivate(),
 		Logger:                setupLogging(false),
@@ -1596,6 +1619,11 @@ func runServeDiscovery(args []string) error {
 	geoCity := fs.String("geo-city", "", "this node's city for the member view and panel (e.g. Shenzhen); empty = not reported")
 	geoLat := fs.Float64("geo-lat", 0, "this node's latitude in degrees (with --geo-lng; 0 = not reported)")
 	geoLng := fs.Float64("geo-lng", 0, "this node's longitude in degrees (with --geo-lat; 0 = not reported)")
+	// The anchor's own label, and the label the panel shows for the whole
+	// network. Both optional: without them the panel shows the device ID
+	// and the account ID exactly as it did before these flags existed.
+	displayName := fs.String("display-name", "", "this anchor's own human-readable name in the member view (e.g. 组织锚点); empty = show the device ID")
+	networkName := fs.String("network-name", "", "the network's human-readable name, shown as the panel's top-bar label; empty = show the account ID")
 	verbose := fs.Bool("v", false, "verbose (debug) logging")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
@@ -1680,6 +1708,9 @@ func runServeDiscovery(args []string) error {
 	// answers /panel with an honest 404 JSON until it is installed.
 	webRoot := resolveWebRoot(*webRootFlag)
 	srv.SetWebRoot(webRoot)
+	// The optional labels: the panel's top-bar name and the anchor's own
+	// row in the member view. Both fall back to the IDs they always showed.
+	srv.SetNetworkName(*networkName)
 	if *panel {
 		tok, generated, err := resolvePanelTokenFrom(*panelToken, *panelTokenFile)
 		if err != nil {
@@ -2035,6 +2066,8 @@ func runServeDiscovery(args []string) error {
 		// for the next tick rather than reading like a fault.
 		go selfAnnounceLoop(ctx, selfURL, selfEPS, relaySelfEPS,
 			discovery.GeoInfo{Region: *geoRegion, City: *geoCity, Lat: *geoLat, Lng: *geoLng},
+			*displayName,
+			discovery.CollectEnvReport(Version),
 			dev, srv.Ready())
 	} else if *announce == "" {
 		fmt.Fprintf(os.Stderr, "note: --addr is a wildcard and no --announce given: this node will show as offline\n")
@@ -2119,7 +2152,7 @@ func localAddr(host string) bool {
 // are logged, never fatal — a node that cannot reach itself via its own
 // published address is a deployment problem worth one log line per attempt,
 // not a crash.
-func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEPS []string, geo discovery.GeoInfo, dev *identity.Device, ready <-chan struct{}) {
+func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEPS []string, geo discovery.GeoInfo, displayName string, env *discovery.MemberEnv, dev *identity.Device, ready <-chan struct{}) {
 	// Gate the first announce on the listener actually accepting (issue #8
 	// rounds 10/11: announcing before the socket accepts races the bind and
 	// loses — measured refusal rates 6%→86% across two commits). A 15s
@@ -2142,6 +2175,8 @@ func selfAnnounceLoop(ctx context.Context, selfURL string, eps []string, relayEP
 		if geo.Region != "" || geo.City != "" || geo.Lat != 0 || geo.Lng != 0 {
 			a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng = geo.Region, geo.City, geo.Lat, geo.Lng
 		}
+		a.DisplayName = displayName
+		a.Env = env
 		req := discovery.RegisterRequest{Announce: a, Sig: a.Sign(dev)}
 		b, err := json.Marshal(req)
 		if err != nil {

@@ -66,10 +66,25 @@ type MemberView struct {
 	// self-reported location. Empty strings / 0,0 mean "not reported": the
 	// key is omitted entirely so a view for an old member looks exactly as
 	// it did before the fields existed.
-	GeoRegion string    `json:"geo_region,omitempty"`
-	GeoCity   string    `json:"geo_city,omitempty"`
-	GeoLat    float64   `json:"geo_lat,omitempty"`
-	GeoLng    float64   `json:"geo_lng,omitempty"`
+	GeoRegion string  `json:"geo_region,omitempty"`
+	GeoCity   string  `json:"geo_city,omitempty"`
+	GeoLat    float64 `json:"geo_lat,omitempty"`
+	GeoLng    float64 `json:"geo_lng,omitempty"`
+	// DisplayName is the member's OPTIONAL self-reported label, carried
+	// from its signed announce under the same rules as the geo fields:
+	// the key is omitted entirely when the member never reported one, so
+	// a view for an old member looks exactly as it did before the field
+	// existed.
+	DisplayName string `json:"display_name,omitempty"`
+	// Env is the member's OPTIONAL self-reported runtime environment,
+	// carried from its signed announce under the same omission rule:
+	// nil (no key) when the member never reported one — the panel hides
+	// the whole environment block for such a member.
+	Env *MemberEnv `json:"env,omitempty"`
+	// RttMicros is the member's measured anchor round-trip (its own
+	// signed report, one beat stale); omitted until the first heartbeat
+	// completes. The panel renders it only while the member is online.
+	RttMicros int64     `json:"rtt_micros,omitempty"`
 	LastSeen  time.Time `json:"last_seen,omitzero"`
 	Online    bool      `json:"online"`
 }
@@ -165,6 +180,14 @@ func BuildSnapshot(members *identity.MemberList, n *Node, now time.Time) *Member
 		if g, ok := n.Geo(id); ok {
 			view.GeoRegion, view.GeoCity, view.GeoLat, view.GeoLng = g.Region, g.City, g.Lat, g.Lng
 		}
+		// The same omission rule for the name: an unnamed member keeps
+		// the exact view shape it always had, and every reader falls back
+		// to the device ID on its own.
+		view.DisplayName = n.DisplayName(id)
+		// The same omission rule for the environment: nil keeps the key
+		// out of the view entirely.
+		view.Env = n.Env(id)
+		view.RttMicros = n.Rtt(id)
 		if t, seen := n.LastSeen(id); seen && now.Sub(t) <= MemberTimeout {
 			view.Online = true
 			view.LastSeen = t

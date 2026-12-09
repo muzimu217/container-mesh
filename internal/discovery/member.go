@@ -89,6 +89,33 @@ type MemberAnnounce struct {
 	GeoCity   string  `json:"geo_city,omitempty"`
 	GeoLat    float64 `json:"geo_lat,omitempty"`
 	GeoLng    float64 `json:"geo_lng,omitempty"`
+	// DisplayName is the OPTIONAL human-readable label a device publishes
+	// for itself, for the same reason the geo fields travel in the
+	// announce: the announce is the only channel a member has to publish
+	// anything about itself, and a name that traveled unsigned could be
+	// edited in transit to rename the device. Empty means "not reported":
+	// an old client sends no such key (omitempty), and everyone else falls
+	// back to the device ID — a view never shows a blank label.
+	DisplayName string `json:"display_name,omitempty"`
+	// Env is the OPTIONAL self-report of the device's own runtime
+	// environment — the facts its own process can read without privilege
+	// (build version, container runtime detection, uid, effective
+	// capabilities, cgroup memory limit, working directory). It exists so
+	// the panel's environment block shows MEASURED values instead of rows
+	// of "not collected": a fact the member cannot honestly report has no
+	// key at all, and a member that sends no Env leaves the whole block
+	// out of every view. Like the name, it is part of the signed range: a
+	// captured announce must not be editable to claim the device runs
+	// with fewer privileges than it does.
+	Env *MemberEnv `json:"env,omitempty"`
+	// RttMicros is the member's MEASURED round-trip time to its anchor,
+	// in microseconds: the member times every heartbeat's send→ACK and
+	// reports the PREVIOUS beat's measurement here (one beat stale, which
+	// the panel labels). It is the panel's basic probe datum — a real
+	// number from a real exchange, never a synthesized estimate. Zero (no
+	// key) until the first heartbeat completes; the anchor's own row
+	// carries none (loopback numbers would flatter the map).
+	RttMicros int64 `json:"rtt_micros,omitempty"`
 	// RelayEndpoints are the addresses on which the sender ACCEPTS
 	// RELAYS, as opposed to direct connections.
 	//
@@ -203,12 +230,61 @@ func (a MemberAnnounce) signable() []byte {
 		GeoCity   string  `json:"geo_city,omitempty"`
 		GeoLat    float64 `json:"geo_lat,omitempty"`
 		GeoLng    float64 `json:"geo_lng,omitempty"`
+		// The display name is part of the signed range for the same reason
+		// the geo fields are: a captured announce must not be editable to
+		// rename the device into someone else's.
+		DisplayName string `json:"display_name,omitempty"`
+		// The environment report is part of the signed range too: a
+		// captured announce must not be editable to claim the device runs
+		// with fewer (or more) privileges than it does.
+		Env *MemberEnv `json:"env,omitempty"`
+		// The measured anchor RTT is part of the signed range like the
+		// rest of the self-report: a captured announce must not be
+		// editable to flatter (or slander) a member's latency.
+		RttMicros int64 `json:"rtt_micros,omitempty"`
 		// RelayEndpoints are part of the signed range for the same reason
 		// the departure fields are: a captured announce must not be
 		// edited to point a requester at an attacker's relay endpoint.
 		RelayEndpoints []string `json:"relay_endpoints,omitempty"`
-	}{a.DeviceID, a.Endpoints, a.Timestamp, a.Leave, a.Session, a.View, a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng, a.RelayEndpoints})
+	}{a.DeviceID, a.Endpoints, a.Timestamp, a.Leave, a.Session, a.View, a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng, a.DisplayName, a.Env, a.RttMicros, a.RelayEndpoints})
 	return b
+}
+
+// MemberEnv is what a member can honestly say about its own runtime
+// environment, read once at join startup from files its own process may
+// read. Every field is optional in the JSON sense: a fact the platform
+// cannot provide (cgroup limits on macOS, capabilities on Windows) has no
+// key at all, so the reader can tell "not reported" from "reported false"
+// — the difference between a Mac and a container claiming zero caps.
+type MemberEnv struct {
+	// Version is the client build identity (the short commit SHA the
+	// binary was built from), so the panel can show which build each
+	// member actually runs.
+	Version string `json:"version,omitempty"`
+	// Runtime is the container runtime detection: "docker", "podman",
+	// "containerd" or "" for a bare host. Detection is marker files and
+	// cgroup lines — best effort by nature, and the field says so
+	// downstream rather than claiming certainty.
+	Runtime string `json:"runtime,omitempty"`
+	// Root is true when the process runs as uid 0. Zero privilege is the
+	// product's core claim (N-1): the panel shows this measured instead
+	// of asserted. A pointer because false is a REPORTED fact, not an
+	// absent one — omitempty on a plain bool would erase it.
+	Root *bool `json:"root,omitempty"`
+	// CapNetAdmin reports whether CAP_NET_ADMIN sits in the process's
+	// effective set (Linux only; nil on every other platform — nil means
+	// "not reported here", never false).
+	CapNetAdmin *bool `json:"cap_net_admin,omitempty"`
+	// Tun reports whether /dev/net/tun could be opened (Linux only; nil
+	// elsewhere).
+	Tun *bool `json:"tun,omitempty"`
+	// MemMaxBytes is the cgroup v2 memory.max of the member's cgroup (0 =
+	// no limit readable). The panel renders it in MiB.
+	MemMaxBytes uint64 `json:"mem_max_bytes,omitempty"`
+	// Workdir is the join process's working directory.
+	Workdir string `json:"workdir,omitempty"`
+	// OSArch is the build's GOOS/GOARCH, e.g. "linux/amd64".
+	OSArch string `json:"os_arch,omitempty"`
 }
 
 // Sign produces the signature over signable with the device key.

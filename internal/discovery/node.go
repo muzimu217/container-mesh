@@ -45,6 +45,28 @@ type Node struct {
 	// 未登记 downstream.
 	geoInfo map[identity.DeviceID]GeoInfo
 
+	// displayNames is a member's OPTIONAL self-reported label. Same
+	// announcement-state rules as geoInfo: the newest signed announce
+	// wins, an empty name clears the old one (a device that stops
+	// reporting a name must not keep wearing the previous one forever),
+	// and the node never invents a name — a member without one falls back
+	// to its device ID in every view.
+	displayNames map[identity.DeviceID]string
+
+	// envReports is a member's OPTIONAL self-reported runtime
+	// environment, under the same announcement-state rules: the newest
+	// signed announce wins, nil clears the old one, and the node never
+	// invents a report. Nil means the member never reported (or stopped
+	// reporting) — the panel hides the whole block for such a member
+	// instead of rendering empty rows.
+	envReports map[identity.DeviceID]*MemberEnv
+
+	// rtts is a member's MEASURED round-trip to its anchor (microseconds,
+	// from the signed announce). Same newest-wins rules as everything
+	// else announcement-shaped; the panel renders it only for ONLINE
+	// members so a stale number never masquerades as a live one.
+	rtts map[identity.DeviceID]int64
+
 	// lastSeenAt remembers WHEN a device was last present, and it survives
 	// the device going offline. It is deliberately NOT the same map as
 	// lastSeen: presence (is it reachable right now) and freshness (when
@@ -84,16 +106,19 @@ type Node struct {
 // addresses on top.
 func NewNode(members *identity.MemberList) *Node {
 	return &Node{
-		members:     members,
-		lastSeen:    make(map[identity.DeviceID]time.Time),
-		lastSeenAt:  make(map[identity.DeviceID]time.Time),
-		sessionTS:   make(map[identity.DeviceID]time.Time),
-		endpts:      make(map[identity.DeviceID][]string),
-		relayEndpts: make(map[identity.DeviceID][]string),
-		geoInfo:     make(map[identity.DeviceID]GeoInfo),
-		subs:        make(map[identity.DeviceID]map[chan struct{}]struct{}),
-		streams:     make(map[identity.DeviceID]int),
-		now:         time.Now,
+		members:      members,
+		lastSeen:     make(map[identity.DeviceID]time.Time),
+		lastSeenAt:   make(map[identity.DeviceID]time.Time),
+		sessionTS:    make(map[identity.DeviceID]time.Time),
+		endpts:       make(map[identity.DeviceID][]string),
+		relayEndpts:  make(map[identity.DeviceID][]string),
+		geoInfo:      make(map[identity.DeviceID]GeoInfo),
+		displayNames: make(map[identity.DeviceID]string),
+		envReports:   make(map[identity.DeviceID]*MemberEnv),
+		rtts:         make(map[identity.DeviceID]int64),
+		subs:         make(map[identity.DeviceID]map[chan struct{}]struct{}),
+		streams:      make(map[identity.DeviceID]int),
+		now:          time.Now,
 	}
 }
 
@@ -200,6 +225,18 @@ func (n *Node) Register(a MemberAnnounce, when time.Time) bool {
 	// reports only a location (a box with no inbound path) still deserves
 	// its pin on the map.
 	n.geoInfo[a.DeviceID] = GeoInfo{Region: a.GeoRegion, City: a.GeoCity, Lat: a.GeoLat, Lng: a.GeoLng}
+	// The name claim is recorded BEFORE this return too: a member that
+	// reports only a name (no endpoints yet) still deserves its label.
+	n.displayNames[a.DeviceID] = a.DisplayName
+	// The environment report is recorded before the return as well —
+	// same reason: a member that reports only its environment still
+	// deserves the panel block.
+	n.envReports[a.DeviceID] = a.Env
+	// The measured RTT rides here too: a member that reports only its
+	// latency still deserves the probe row.
+	if a.RttMicros > 0 {
+		n.rtts[a.DeviceID] = a.RttMicros
+	}
 	if len(a.Endpoints) == 0 {
 		n.lastSeen[a.DeviceID] = when
 		n.lastSeenAt[a.DeviceID] = when
@@ -232,6 +269,20 @@ func (n *Node) Register(a MemberAnnounce, when time.Time) bool {
 	// a device that stops reporting a location must not keep the old
 	// one pinned on the map forever.
 	n.geoInfo[a.DeviceID] = GeoInfo{Region: a.GeoRegion, City: a.GeoCity, Lat: a.GeoLat, Lng: a.GeoLng}
+	// The name is announcement state as well: the newest announce's name
+	// wins. An empty name clears the previous one — a device that stops
+	// reporting a name must not keep the old label forever.
+	n.displayNames[a.DeviceID] = a.DisplayName
+	// The environment report follows the same newest-wins rule: a nil
+	// report clears the old one, so a member that stops reporting its
+	// environment loses the panel block instead of keeping stale facts.
+	n.envReports[a.DeviceID] = a.Env
+	// The RTT is announcement state too; zero keeps the last value (a
+	// beat without a number is not a new measurement), but a NEW number
+	// always replaces the old.
+	if a.RttMicros > 0 {
+		n.rtts[a.DeviceID] = a.RttMicros
+	}
 	// The relay endpoints are written AFTER the change test above, so the
 	// test compares the PREVIOUS relay endpoints against the new ones.
 	// Writing first would make the comparison always say "unchanged" —
@@ -355,6 +406,33 @@ func (n *Node) Geo(id identity.DeviceID) (GeoInfo, bool) {
 	defer n.mu.Unlock()
 	g, ok := n.geoInfo[id]
 	return g, ok && g.has()
+}
+
+// DisplayName returns the member's self-reported label, or "" when it
+// never reported one — the caller falls back to the device ID, so a
+// view never shows a blank label.
+func (n *Node) DisplayName(id identity.DeviceID) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.displayNames[id]
+}
+
+// Env returns the member's self-reported runtime environment, or nil
+// when it never reported one — the caller hides the whole environment
+// block instead of rendering empty rows.
+func (n *Node) Env(id identity.DeviceID) *MemberEnv {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.envReports[id]
+}
+
+// Rtt returns the member's measured anchor round-trip in microseconds,
+// or 0 when it never reported one — the caller shows "no measurement"
+// rather than a fabricated number.
+func (n *Node) Rtt(id identity.DeviceID) int64 {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.rtts[id]
 }
 
 // GeoIDs lists every device that reported a location, in stable order.
