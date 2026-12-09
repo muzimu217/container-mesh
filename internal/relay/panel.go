@@ -51,9 +51,17 @@ type PanelMember struct {
 	LastSeen string `json:"last_seen"`
 	IsAnchor bool   `json:"is_anchor"`
 
-	// Name is the display name of the device. The mesh has no naming
-	// service yet, so the device ID is the name.
+	// Name is the label shown for the device: its self-reported display
+	// name when the signed announce carried one, the device ID otherwise.
 	Name string `json:"name"`
+	// Env is the member's OPTIONAL self-reported runtime environment,
+	// passed through from its signed announce. Nil (no key) for a member
+	// that never reported — the panel hides its environment block
+	// instead of rendering empty rows.
+	Env *discovery.MemberEnv `json:"env,omitempty"`
+	// RttMicros is the member's measured anchor round-trip from its
+	// signed announce; 0 (no key) until its first heartbeat completes.
+	RttMicros int64 `json:"rtt_micros,omitempty"`
 	// RoleLabel describes what the device is in this network.
 	RoleLabel string `json:"role_label"`
 	// IsLocal marks the device running this view (the anchor itself).
@@ -96,8 +104,10 @@ type PanelData struct {
 	// RosterVersion is the same counter as Version under the name the
 	// accepted cockpit prototype uses.
 	RosterVersion uint64 `json:"roster_version"`
-	// NetworkName labels the network in the cockpit. The mesh has no
-	// naming service yet, so the account ID is the name.
+	// NetworkName labels the network in the cockpit. It is the
+	// operator-set --network-name when one was given, the account ID
+	// otherwise — the mesh has no naming service, and an operator who
+	// never names the network keeps the exact panel it always had.
 	NetworkName string `json:"network_name"`
 }
 
@@ -117,6 +127,15 @@ func (s *Server) SetAnchorDeviceID(id identity.DeviceID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.anchorDeviceID = id
+}
+
+// SetNetworkName gives the panel's top-bar label its operator-facing
+// text. Empty keeps the account-ID label, which is what the panel showed
+// before the flag existed.
+func (s *Server) SetNetworkName(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.networkName = name
 }
 
 // relativeTime renders a timestamp the way the cockpit shows it.
@@ -211,17 +230,22 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 	members := s.discoMembers
 	disco := s.disco
 	anchorID := s.anchorDeviceID
+	networkName := s.networkName
 	s.mu.Unlock()
 	if members == nil || disco == nil {
 		http.Error(w, "discovery is not enabled on this node", http.StatusNotFound)
 		return
 	}
 
+	nameLabel := networkName
+	if nameLabel == "" {
+		nameLabel = string(members.AccountID)
+	}
 	data := PanelData{
 		AccountID:     members.AccountID,
 		Version:       members.CurrentVersion(),
 		RosterVersion: members.CurrentVersion(),
-		NetworkName:   string(members.AccountID),
+		NetworkName:   nameLabel,
 		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
 	}
 	online := map[identity.DeviceID]bool{}
@@ -272,9 +296,21 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		if row.Endpoints == nil {
 			row.Endpoints = []string{}
 		}
-		// The display name is the device ID: the mesh has no naming
-		// service yet, and a made-up name would be a fiction.
+		// The label is the member's self-reported display name when its
+		// signed announce carried one; the device ID remains the fallback.
+		// The mesh has no naming service, and a made-up name would be a
+		// fiction — but a name the member itself announced is its own.
 		row.Name = id.String()
+		if dn := disco.DisplayName(id); dn != "" {
+			row.Name = dn
+		}
+		// The environment report rides the row when the member announced
+		// one; the panel decides how to render its absence (hide, not
+		// fill with "not collected").
+		row.Env = disco.Env(id)
+		// The probe datum rides with it: the member's own measured
+		// anchor round-trip.
+		row.RttMicros = disco.Rtt(id)
 		switch {
 		case row.IsAnchor:
 			row.RoleLabel = "自托管锚点 / 发现节点"
@@ -330,13 +366,13 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		Version:         data.Version,
 		GeneratedAt:     data.GeneratedAt,
 		Summary:         data.Summary,
-		NetworkName:     string(members.AccountID),
+		NetworkName:     nameLabel,
 		RosterVersion:   data.Version,
 		DiscoveryStatus: "connected",
 		IsCached:        false,
 		LastSyncAt:      data.GeneratedAt,
 	}
-	cockpit := buildCockpitPayload(data.Members, members.AccountID, data.Version, time.Now().UTC(), true, 0)
+	cockpit := buildCockpitPayload(data.Members, members.AccountID, data.Version, time.Now().UTC(), true, 0, nameLabel)
 	response.Zones = cockpit.Zones
 	response.Members = cockpit.Members
 

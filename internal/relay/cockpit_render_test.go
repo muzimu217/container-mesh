@@ -874,7 +874,7 @@ func TestCockpitPayloadNeverSaysRelayWithEndpoints(t *testing.T) {
 	}
 
 	payload := buildCockpitPayload(rows, identity.DeviceID("acct0000000000000000000000000000000000000000000000000000000000"),
-		7, time.Now(), true, 0)
+		7, time.Now(), true, 0, "")
 	if len(payload.Members) != len(rows) {
 		t.Fatalf("the payload carries %d member(s), the roster has %d", len(payload.Members), len(rows))
 	}

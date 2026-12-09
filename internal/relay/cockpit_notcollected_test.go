@@ -3,10 +3,18 @@
 
 package relay
 
-// The payload must say what cmesh does NOT know, and never dress the
-// absence up as a measurement. This is the Go half of acceptance cell D6;
-// the rendering half (what a browser actually shows) is separately and
-// manually verified.
+// The payload must say what cmesh does NOT know by OMITTING it, never by
+// dressing the absence up as a measurement — and never again by printing
+// a row of "未采集" for a fact cmesh never measured. This is the Go half
+// of acceptance cell D6; the rendering half (what a browser actually
+// shows) is separately and manually verified.
+//
+// The contract changed on the owner's 2026-12-09 order (采集+简化): the
+// environment block used to carry twelve hardcoded 未采集 rows for facts
+// cmesh never profiled; now a member's environment block exists ONLY when
+// the member itself announced one (MemberEnv), and the fields that cannot
+// be honestly collected from inside a member process (image name, CPU
+// quota) were deleted from the schema outright.
 
 import (
 	"encoding/json"
@@ -14,26 +22,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/muzimu217/container-mesh/internal/discovery"
 	"github.com/muzimu217/container-mesh/internal/identity"
 )
 
-// TestThePayloadSaysNotCollectedInsteadOfAFakeZero pins the two halves of
-// the honesty contract for the panel payload:
+// TestThePayloadOmitsWhatItNeverMeasured pins the two halves of the
+// honesty contract for the panel payload:
 //
-//  1. Every field the product does not collect carries the exact
-//     "not collected" sentence — never a plausible-looking measurement.
-//     The defect this closes (doubao's find, fixed in
-//     cockpit_model.go but never re-tested) showed a real "0.0 MB/s"
-//     on the aggregate cards: a value that LOOKS measured, for a thing
-//     cmesh has never measured.
-//  2. The whole payload, marshalled, contains no throughput unit at all.
-//     cmesh does not profile bandwidth; a payload that cannot say
-//     "MB/s" cannot show a fake "0.0 MB/s".
+//  1. A member that announced NO environment carries no container_config
+//     key at all — the old shape (twelve hardcoded 未采集 rows) was noise
+//     that drowned the honest answer. The defect this closes: a payload
+//     that LOOKS like it profiled the device.
+//  2. A member that DID announce an environment carries its own values
+//     verbatim, and nothing else — the report is the member's, not the
+//     panel's invention.
 //
-// The loop walks a THREE-SHAPE roster on purpose: an anchor, a reachable
-// member (endpoints announced), and an unreachable one — the falsified
-// value must not be able to hide in any one shape.
-func TestThePayloadSaysNotCollectedInsteadOfAFakeZero(t *testing.T) {
+// The loop walks a FOUR-SHAPE roster on purpose: an anchor without env, a
+// reachable member without env, an unreachable one without env, and one
+// member with a full report — absence must not be able to hide in any
+// shape, and presence must not be swallowed.
+func TestThePayloadOmitsWhatItNeverMeasured(t *testing.T) {
+	no := false
+	reported := &discovery.MemberEnv{
+		Version:     "abc1234",
+		Runtime:     "docker",
+		Root:        &no,
+		CapNetAdmin: &no,
+		Tun:         &no,
+		MemMaxBytes: 4 * 1024 * 1024 * 1024,
+		Workdir:     "/srv/mesh",
+		OSArch:      "linux/amd64",
+	}
 	rows := []PanelMember{
 		{
 			DeviceID: identity.DeviceID("anchor00000000000000000000000000000000000000000000000000000000"),
@@ -50,35 +69,48 @@ func TestThePayloadSaysNotCollectedInsteadOfAFakeZero(t *testing.T) {
 			Name:     "unreachable-member",
 			Online:   false, Transport: "relay", EnvNote: "member",
 		},
+		{
+			DeviceID: identity.DeviceID("report00000000000000000000000000000000000000000000000000000000"),
+			Name:     "env-reporter", Online: true, Transport: "direct",
+			Endpoints: []string{"127.0.0.1:40002"}, EnvNote: "member", Env: reported,
+		},
 	}
 
-	payload := buildCockpitPayload(rows, identity.DeviceID("acct0000000000000000000000000000000000000000000000000000000000"), 7, time.Now(), true, 0)
+	payload := buildCockpitPayload(rows, identity.DeviceID("acct0000000000000000000000000000000000000000000000000000000000"), 7, time.Now(), true, 0, "")
 	if len(payload.Members) != len(rows) {
 		t.Fatalf("the payload carries %d member(s), the roster has %d", len(payload.Members), len(rows))
 	}
 
-	uncollected := []string{
-		"Runtime", "Image", "Privileges", "InboundPorts",
-		"UserSpaceSocket", "OSArch", "CPULimit", "MemoryLimit", "Workdir",
-	}
 	for i := range payload.Members {
 		m := payload.Members[i]
-		cc := m.ContainerConfig
-		for _, field := range uncollected {
-			got := map[string]string{
-				"Runtime": cc.Runtime, "Image": cc.Image, "Privileges": cc.Privileges,
-				"InboundPorts": cc.InboundPorts, "UserSpaceSocket": cc.UserSpaceSocket,
-				"OSArch": cc.OSArch, "CPULimit": cc.CPULimit,
-				"MemoryLimit": cc.MemoryLimit, "Workdir": cc.Workdir,
-			}[field]
-			if got != notCollected {
-				t.Errorf("%s (%s): container_config.%s = %q, want the exact sentence %q — a field cmesh does not collect must SAY so",
-					m.DisplayName, m.DeviceID, field, got, notCollected)
+		if m.DeviceID == "report00000000000000000000000000000000000000000000000000000000" {
+			// The reporting member's block is its OWN report, verbatim.
+			if m.ContainerConfig == nil {
+				t.Fatalf("%s announced an environment but the payload carries none", m.DisplayName)
 			}
+			cc := m.ContainerConfig
+			if cc.Runtime != "docker" || cc.Version != "abc1234" || cc.OSArch != "linux/amd64" || cc.Workdir != "/srv/mesh" {
+				t.Fatalf("%s: container_config drifted from the member's own report: %+v", m.DisplayName, cc)
+			}
+			if (cc.Root != nil && *cc.Root) || (cc.CapNetAdmin != nil && *cc.CapNetAdmin) || (cc.TUNDevice != nil && *cc.TUNDevice) {
+				t.Fatalf("%s: container_config claims privileges the member did not report: %+v", m.DisplayName, cc)
+			}
+			// The reported-false facts must survive serialization: a plain
+			// bool with omitempty would erase them, making "reported no"
+			// indistinguishable from "never reported".
+			if cc.Root == nil || cc.CapNetAdmin == nil || cc.TUNDevice == nil {
+				t.Fatalf("%s: the member reported root/caps/tun but the payload lost some: %+v", m.DisplayName, cc)
+			}
+			if cc.MemoryLimit != "4096 MiB" {
+				t.Fatalf("%s: memory limit %q, want 4096 MiB (the member's own cgroup report)", m.DisplayName, cc.MemoryLimit)
+			}
+			continue
 		}
-		if cc.CapNetAdmin || cc.TUNDevice {
-			t.Errorf("%s: container_config carries capabilities (cap_net_admin=%v, tun=%v) that cmesh never probed",
-				m.DisplayName, cc.CapNetAdmin, cc.TUNDevice)
+		// Every member WITHOUT a report carries no environment block —
+		// the key is omitted, not filled with "not collected" rows.
+		if m.ContainerConfig != nil {
+			t.Errorf("%s (%s) never announced an environment but the payload carries container_config %+v — absence must be an omitted key, not rows of 未采集",
+				m.DisplayName, m.DeviceID, m.ContainerConfig)
 		}
 		if m.GeoCity != notRegistered {
 			t.Errorf("%s: geo_city = %q, want %q — cmesh does not know where a device is",
@@ -98,6 +130,15 @@ func TestThePayloadSaysNotCollectedInsteadOfAFakeZero(t *testing.T) {
 		if strings.Contains(text, unit) {
 			t.Errorf("the payload contains %q — cmesh does not measure throughput, so any rate in the payload is a fabricated number: %s",
 				unit, text)
+		}
+	}
+	// The retired 未采集 rows must not return through a side door: the
+	// environment fields that cannot be honestly collected (image, CPU
+	// quota) were deleted from the schema, so their keys must never
+	// appear in any payload.
+	for _, retired := range []string{"\"image\"", "\"cpu_limit\"", "\"whitelist_cmds\"", "\"inbound_ports\"", "\"userspace_socket\"", "\"privileges\""} {
+		if strings.Contains(text, retired) {
+			t.Errorf("the payload carries retired key %s — the fields cmesh cannot honestly collect were deleted from the schema on the owner's 2026-12-09 order", retired)
 		}
 	}
 }

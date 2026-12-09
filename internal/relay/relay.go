@@ -150,6 +150,9 @@ type Server struct {
 	webRoot string
 	// anchorDeviceID marks the discovery node's own row in the panel.
 	anchorDeviceID identity.DeviceID
+	// networkName is the panel's operator-set top-bar label; empty keeps
+	// the account-ID label. Read under s.mu like every other panel field.
+	networkName string
 	// enrollHook is the credential enrollment handler. Nil means the node
 	// does not admit devices under a team credential, and the route is not
 	// even mounted.

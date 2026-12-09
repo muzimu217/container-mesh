@@ -122,6 +122,14 @@ func TestCockpitFetchesOnlyOurEndpoint(t *testing.T) {
 
 // TestCockpitPayloadCarriesEveryFieldItReads: the page reads these
 // member fields; the API must supply them.
+//
+// container_config is deliberately NOT in the required list: since the
+// env self-report (2026-12-09) it is a CONDITIONAL key — present iff the
+// member announced its own environment, omitted otherwise. Its two
+// contracts live in TestThePayloadOmitsWhatItNeverMeasured (absence for
+// the unreported, verbatim passthrough for the reported). This guard
+// additionally pins the omission side for a member this fixture never
+// gave an env to.
 func TestCockpitPayloadCarriesEveryFieldItReads(t *testing.T) {
 	acc, err := identity.GenerateAccount()
 	if err != nil {
@@ -193,11 +201,15 @@ func TestCockpitPayloadCarriesEveryFieldItReads(t *testing.T) {
 		"container_archetype", "has_public_inbound", "nat_type_label", "in_roster",
 		"online", "endpoints", "last_seen", "transport", "peers_connected",
 		"active_comm_summary", "diagnostic_reason", "diagnostic_suggestion",
-		"container_config",
 	} {
 		if _, ok := row[k]; !ok {
 			t.Errorf("a member row has no %q", k)
 		}
+	}
+	// This fixture's member never announced an environment, so its row
+	// must carry NO container_config key — the conditional-key contract.
+	if _, ok := row["container_config"]; ok {
+		t.Errorf("a member without an env announce carries container_config %+v — the block must be omitted, not filled", row["container_config"])
 	}
 	if row["transport"] != "direct" && row["transport"] != "relay" &&
 		row["transport"] != "pending" && row["transport"] != "unavailable" {

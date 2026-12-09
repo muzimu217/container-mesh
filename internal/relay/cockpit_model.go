@@ -27,6 +27,8 @@ package relay
 import (
 	"fmt"
 	"strings"
+
+	"github.com/muzimu217/container-mesh/internal/discovery"
 	"time"
 
 	"github.com/muzimu217/container-mesh/internal/identity"
@@ -50,9 +52,14 @@ type CockpitZone struct {
 type CockpitMember struct {
 	DeviceID    string `json:"device_id"`
 	DisplayName string `json:"display_name"`
-	Alias       string `json:"alias,omitempty"`
-	ZoneID      string `json:"zone_id"`
-	ZoneName    string `json:"zone_name"`
+	// RttMicros is the member's own measured anchor round-trip from its
+	// signed announce; omitted until its first heartbeat completes. The
+	// panel's probe module renders it (labelled as one beat stale) or
+	// shows "no measurement" for an absent key.
+	RttMicros int64  `json:"rtt_micros,omitempty"`
+	Alias     string `json:"alias,omitempty"`
+	ZoneID    string `json:"zone_id"`
+	ZoneName  string `json:"zone_name"`
 
 	GeoLat        float64 `json:"geo_lat"`
 	GeoLng        float64 `json:"geo_lng"`
@@ -66,32 +73,60 @@ type CockpitMember struct {
 	HasPublicInbound bool   `json:"has_public_inbound"`
 	NATTypeLabel     string `json:"nat_type_label"`
 
-	InRoster             bool                   `json:"in_roster"`
-	Online               bool                   `json:"online"`
-	Endpoints            []string               `json:"endpoints"`
-	LastSeen             string                 `json:"last_seen"`
-	Transport            string                 `json:"transport"` // direct | relay | pending | unavailable
-	PeersConnected       []string               `json:"peers_connected"`
-	ActiveCommSummary    string                 `json:"active_comm_summary"`
-	DiagnosticReason     string                 `json:"diagnostic_reason"`
-	DiagnosticSuggestion string                 `json:"diagnostic_suggestion"`
-	ContainerConfig      CockpitContainerConfig `json:"container_config"`
+	InRoster             bool                    `json:"in_roster"`
+	Online               bool                    `json:"online"`
+	Endpoints            []string                `json:"endpoints"`
+	LastSeen             string                  `json:"last_seen"`
+	Transport            string                  `json:"transport"` // direct | relay | pending | unavailable
+	PeersConnected       []string                `json:"peers_connected"`
+	ActiveCommSummary    string                  `json:"active_comm_summary"`
+	DiagnosticReason     string                  `json:"diagnostic_reason"`
+	DiagnosticSuggestion string                  `json:"diagnostic_suggestion"`
+	ContainerConfig      *CockpitContainerConfig `json:"container_config,omitempty"`
 }
 
-// CockpitContainerConfig is the device's runtime fingerprint.
+// CockpitContainerConfig is the device's runtime fingerprint — the
+// member's OWN signed self-report (MemberEnv), passed through. The key is
+// omitted for a member that never reported, and the fields that cannot be
+// honestly collected from inside a member process no longer exist here:
+// the image name is invisible to the container it runs in, and a CPU
+// quota we do not read has no row. The booleans are pointers like their
+// wire counterparts: false is a REPORTED fact, nil means not reported.
 type CockpitContainerConfig struct {
-	Runtime         string   `json:"runtime"`
-	Image           string   `json:"image"`
-	Privileges      string   `json:"privileges"`
-	CapNetAdmin     bool     `json:"cap_net_admin"`
-	TUNDevice       bool     `json:"tun_device"`
-	InboundPorts    string   `json:"inbound_ports"`
-	UserSpaceSocket string   `json:"userspace_socket"`
-	OSArch          string   `json:"OS_arch"`
-	CPULimit        string   `json:"cpu_limit"`
-	MemoryLimit     string   `json:"memory_limit"`
-	Workdir         string   `json:"workdir"`
-	WhitelistCmds   []string `json:"whitelist_cmds"`
+	Runtime     string `json:"runtime,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Root        *bool  `json:"root,omitempty"`
+	CapNetAdmin *bool  `json:"cap_net_admin,omitempty"`
+	TUNDevice   *bool  `json:"tun_device,omitempty"`
+	OSArch      string `json:"OS_arch,omitempty"`
+	// MemoryLimit renders the cgroup v2 memory.max in MiB, or "未设限"
+	// when the member reported no readable limit.
+	MemoryLimit string `json:"memory_limit,omitempty"`
+	Workdir     string `json:"workdir,omitempty"`
+}
+
+// cockpitEnvFromReport translates the wire env report into the panel's
+// environment block. The translation is the only place "not collected"
+// may still appear — as 未设限, the honest rendering of a member that
+// reports no cgroup memory limit — and never as a stand-in for data.
+func cockpitEnvFromReport(env *discovery.MemberEnv) *CockpitContainerConfig {
+	memLimit := ""
+	if env.MemMaxBytes > 0 {
+		memLimit = fmt.Sprintf("%d MiB", env.MemMaxBytes/(1024*1024))
+	} else {
+		memLimit = "未设限"
+	}
+	priv := &CockpitContainerConfig{
+		Runtime:     env.Runtime,
+		Version:     env.Version,
+		Root:        env.Root,
+		CapNetAdmin: env.CapNetAdmin,
+		TUNDevice:   env.Tun,
+		OSArch:      env.OSArch,
+		MemoryLimit: memLimit,
+		Workdir:     env.Workdir,
+	}
+	return priv
 }
 
 // CockpitPayload is the whole cockpit response.
@@ -127,7 +162,9 @@ func coordLabel(lat, lng float64) string {
 }
 
 // buildCockpitPayload turns the live roster into the cockpit's view model.
-func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, rosterVersion uint64, generatedAt time.Time, connected bool, retrySeconds int) CockpitPayload {
+// networkName is the operator-set label; empty falls back to the account ID
+// here too, so both response shapes agree on the same name.
+func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, rosterVersion uint64, generatedAt time.Time, connected bool, retrySeconds int, networkName string) CockpitPayload {
 	now := generatedAt.UTC()
 	// The zone aggregates its members' geography: when every member has
 	// reported a location, the zone reflects it instead of claiming the
@@ -159,9 +196,13 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 			zoneDesc = "部分成员已上报地理位置；未上报的成员保持未登记。"
 		}
 	}
+	nameLabel := networkName
+	if nameLabel == "" {
+		nameLabel = string(accountID)
+	}
 	payload := CockpitPayload{
 		AccountID:       string(accountID),
-		NetworkName:     string(accountID),
+		NetworkName:     nameLabel,
 		RosterVersion:   rosterVersion,
 		GeneratedAt:     now.Format(time.RFC3339),
 		DiscoveryStatus: "connected",
@@ -189,6 +230,7 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 		m := CockpitMember{
 			DeviceID:    row.DeviceID.String(),
 			DisplayName: row.Name,
+			RttMicros:   row.RttMicros,
 			ZoneID:      cockpitZoneID,
 			ZoneName:    cockpitZoneName,
 			// Geography: what the device's signed announce reported. A
@@ -203,20 +245,16 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 			Endpoints:      row.Endpoints,
 			LastSeen:       row.LastSeen,
 			PeersConnected: []string{},
-			ContainerConfig: CockpitContainerConfig{
-				Runtime:         notCollected,
-				Image:           notCollected,
-				Privileges:      notCollected,
-				CapNetAdmin:     false,
-				TUNDevice:       false,
-				InboundPorts:    notCollected,
-				UserSpaceSocket: notCollected,
-				OSArch:          notCollected,
-				CPULimit:        notCollected,
-				MemoryLimit:     notCollected,
-				Workdir:         notCollected,
-				WhitelistCmds:   []string{},
-			},
+		}
+		// The environment block appears ONLY when the member announced
+		// one. It used to render twelve rows of 未采集 for facts cmesh
+		// never measured — noise that drowned the honest answer. The
+		// fields that cannot be honestly collected from inside a member
+		// process were deleted outright (the image name is invisible to
+		// the container it runs in; CPU quota we do not read), and the
+		// rest carry the member's own signed self-report.
+		if row.Env != nil {
+			m.ContainerConfig = cockpitEnvFromReport(row.Env)
 		}
 		// The device's own location claim, verbatim. When it reported none the
 		// model keeps 未登记, exactly as before geo collection existed — the
