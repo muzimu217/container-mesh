@@ -273,129 +273,100 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
         {/* ================= LEVEL 3: DEEP CONTAINER / NODE INSPECTOR ================= */}
         {selectedDevice && (
           <div className="space-y-4">
-            {/* Primary Device Identity & Liveness Toggle Bar */}
+            {/* Primary Device Identity — minimal surface: name, short ID, one
+                status chip strip. Every detail lives in a hover title, not on
+                the page (owner's 2026-12-09 order: 极简 surface, details on
+                hover). The four former 2×2 cards and the endpoints block each
+                collapsed into one chip whose title carries their sentences. */}
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-md">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <div className="text-xs font-mono text-slate-500">
-                    ID: {selectedDevice.device_id} · {selectedDevice.geo_city} ({selectedDevice.geo_coord_label})
+                  <div
+                    className="text-xs font-mono text-slate-500 cursor-help"
+                    title={`完整设备 ID: ${selectedDevice.device_id} · ${selectedDevice.geo_coord_label}`}
+                  >
+                    ID: {selectedDevice.device_id.slice(0, 8)}… · {selectedDevice.geo_city}
                   </div>
                   <h3 className="text-base font-bold text-slate-900 font-mono mt-0.5">
                     {selectedDevice.display_name}
                   </h3>
-                <div className="text-xs text-slate-600 mt-0.5">{selectedDevice.alias}</div>
+                  <div className="text-xs text-slate-600 mt-0.5">{selectedDevice.alias}</div>
                 </div>
                 <span className="px-2.5 py-1.5 rounded text-xs font-medium border border-slate-200 text-slate-500">
                   只读名册
                 </span>
               </div>
 
-              <div className="mt-2.5 pt-2.5 border-t border-slate-200/80 text-[11px] text-slate-600 space-y-1 font-mono">
-                <div className="flex items-center justify-between">
-                  <span>3D 建模形态:</span>
-                  <span className="text-sky-800 font-semibold">
-                    {selectedDevice.nat_type_label}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-slate-500">
-                  <span>{selectedDevice.zone_name}</span>
-                  <span>最后在线: {selectedDevice.last_seen.replace('T', ' ').slice(0, 19)}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Four-Dimensional Orthogonal State Matrix (Chapter 9 Core Requirement) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-800">
-                  四维正交状态读取 (避免二元状态误导)
+              {/* One-line status strip: four chips, details on hover. */}
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+                <span
+                  className="px-2 py-1 rounded bg-white border border-slate-200 text-sky-700 font-semibold cursor-help"
+                  title="已在网络名册中 · 即使离线或无端点仍属本网"
+                >
+                  ✓ 在册
                 </span>
-                <span className="text-[11px] font-mono text-slate-500">
-                  Roster v{meshData.roster_version}
+                <span
+                  className={`px-2 py-1 rounded bg-white border font-semibold cursor-help ${
+                    selectedDevice.online
+                      ? 'border-emerald-200 text-emerald-700'
+                      : 'border-slate-200 text-slate-500'
+                  }`}
+                  title={
+                    selectedDevice.online
+                      ? '当前在线可达 · 心跳与控制信道正常'
+                      : `当前离线 · 中性灰保留，非安全故障 · 最后在线 ${
+                          selectedDevice.last_seen.replace('T', ' ').slice(0, 19) || '未知'
+                        }`
+                  }
+                >
+                  {selectedDevice.online ? '● 在线' : '○ 离线'}
                 </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                {/* 1. Membership */}
-                <div className="p-2.5 border border-slate-200 rounded bg-white">
-                  <div className="text-[11px] text-slate-500">1. Membership (成员关系)</div>
-                  <div className="font-mono font-semibold text-slate-900 mt-1 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                    <span>已在网络名册中</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    即使离线或无端点仍属本网
-                  </div>
-                </div>
-
-                {/* 2. Liveness */}
-                <div className="p-2.5 border border-slate-200 rounded bg-white">
-                  <div className="text-[11px] text-slate-500">2. Liveness (当前可达)</div>
-                  <div
-                    className={`font-mono font-semibold mt-1 ${
-                      selectedDevice.online ? 'text-emerald-700' : 'text-slate-600'
-                    }`}
-                  >
-                    {selectedDevice.online ? '● 当前在线可达' : '○ 当前离线 (未移除)'}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    {selectedDevice.online ? '心跳与控制信道正常' : '中性灰保留，非安全故障'}
-                  </div>
-                </div>
-
-                {/* 3. Announcement */}
-                <div className="p-2.5 border border-slate-200 rounded bg-white">
-                  <div className="text-[11px] text-slate-500">3. Announcement (公告端点)</div>
-                  <div
-                    className={`font-mono font-semibold mt-1 ${
-                      selectedDevice.endpoints.length > 0 ? 'text-slate-900' : 'text-amber-700'
-                    }`}
-                  >
-                    {selectedDevice.endpoints.length > 0
-                      ? `已公告 ${selectedDevice.endpoints.length} 个可拨地址`
-                      : '◆ 无公告端点 (endpoints: [])'}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    {selectedDevice.endpoints.length > 0
-                      ? '允许其他节点主动发起直连'
-                      : '未开启 --listen 或待首次公告'}
-                  </div>
-                </div>
-
-                {/* 4. Discovery & Transport */}
-                <div className="p-2.5 border border-slate-200 rounded bg-white">
-                  <div className="text-[11px] text-slate-500">4. 连接模式与发现同步</div>
-                  <div
-                    className={`font-mono font-semibold mt-1 ${
-                      meshData.is_cached ? 'text-amber-700' : 'text-sky-700'
-                    }`}
-                  >
-                    {meshData.is_cached
-                      ? '▲ 缓存视图快照'
-                      : renderTransportLabel(selectedDevice).split(' ')[0]}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    {renderTransportLabel(selectedDevice)}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Announced Endpoints & Peer Connections */}
-            <div className="p-3 border border-slate-200 rounded-md bg-white space-y-2 text-xs">
-              <div className="font-semibold text-slate-800 flex items-center justify-between">
-                <span>公告端点清单 (Endpoints) 与连通关系</span>
-                <span className="font-mono text-[11px] text-slate-500">
-                  互通节点: {selectedDevice.peers_connected.length} 台
+                <span
+                  className={`px-2 py-1 rounded bg-white border font-semibold cursor-help ${
+                    selectedDevice.endpoints.length > 0
+                      ? 'border-slate-200 text-slate-800'
+                      : 'border-amber-200 text-amber-700'
+                  }`}
+                  title={
+                    selectedDevice.endpoints.length > 0
+                      ? `已公告 ${selectedDevice.endpoints.length} 个可拨地址（${selectedDevice.endpoints.join('、')}）· 允许其他节点主动发起直连`
+                      : '无公告端点 · 未开启 --listen 或待首次公告 · 其他成员无法直接拨它，经锚点中转可达'
+                  }
+                >
+                  {selectedDevice.endpoints.length > 0
+                    ? `端点 ${selectedDevice.endpoints.length}`
+                    : '无端点'}
+                </span>
+                <span
+                  className="px-2 py-1 rounded bg-white border border-slate-200 text-sky-700 font-semibold cursor-help"
+                  title={`${renderTransportLabel(selectedDevice)} · ${selectedDevice.nat_type_label} · ${selectedDevice.active_comm_summary}`}
+                >
+                  {meshData.is_cached
+                    ? '缓存视图'
+                    : selectedDevice.transport === 'direct'
+                    ? '直连'
+                    : selectedDevice.transport === 'relay'
+                    ? '中转'
+                    : '仅出站'}
+                </span>
+                <span
+                  className="ml-auto text-slate-400 cursor-help"
+                  title={`Roster v${meshData.roster_version} · 最后在线 ${
+                    selectedDevice.last_seen.replace('T', ' ').slice(0, 19) || '未知'
+                  }`}
+                >
+                  v{meshData.roster_version}
                 </span>
               </div>
 
-              {selectedDevice.endpoints.length > 0 ? (
-                <div className="space-y-1 font-mono text-[11px]">
+              {/* Endpoint rows appear only when the member HAS endpoints —
+                  the no-endpoint warning lives on the chip's hover. */}
+              {selectedDevice.endpoints.length > 0 && (
+                <div className="mt-2 space-y-1 font-mono text-[11px]">
                   {selectedDevice.endpoints.map((ep, i) => (
                     <div
                       key={i}
-                      className="px-2 py-1 bg-slate-50 border border-slate-200 rounded text-slate-800 flex items-center justify-between"
+                      className="px-2 py-1 bg-white border border-slate-200 rounded text-slate-800 flex items-center justify-between"
                     >
                       <span>{ep}</span>
                       <span className="text-slate-400">
@@ -404,27 +375,55 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     </div>
                   ))}
                 </div>
-              ) : (
-                <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded text-amber-900 text-xs leading-relaxed">
-                  <div className="font-semibold flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>当前成员没有可拨端点（已属于网络名册）</span>
-                  </div>
-                  <p className="mt-1 text-[11px] text-amber-800">
-                    {selectedDevice.diagnostic_reason}
-                  </p>
-                </div>
               )}
-
-              <div className="pt-1 text-[11px] text-slate-600">
-                <span className="text-slate-500">当前通信状态：</span>
-                <span className="font-medium text-slate-800">
-                  {selectedDevice.active_comm_summary}
-                </span>
-              </div>
             </div>
 
-            {/* Nested Accordion: Deep Container Environment & Zero-Privilege Spec (Hidden from surface until clicked) */}
+            {/* Probe module: the member's OWN measured anchor round-trip.
+                Every online member heartbeats its anchor, so this number
+                exists for every online row — a real measurement from a real
+                exchange (send → ACK, the member's clock), one beat stale by
+                construction and labelled as such. An absent key means the
+                first heartbeat has not finished; the module says so instead
+                of inventing a number. */}
+            {selectedDevice.online && (
+              <div className="p-3 border border-slate-200 rounded-md bg-white">
+                <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
+                  <span>探测 · 到锚点延迟</span>
+                  <span className="text-[10px] font-mono text-slate-400">
+                    上一心跳往返实测
+                  </span>
+                </div>
+                {typeof selectedDevice.rtt_micros === 'number' && selectedDevice.rtt_micros > 0 ? (
+                  <div className="mt-1.5 flex items-baseline gap-2">
+                    <span className="font-mono text-xl font-bold text-slate-900">
+                      {(selectedDevice.rtt_micros / 1000).toFixed(1)}
+                    </span>
+                    <span className="text-xs text-slate-500">ms</span>
+                    <span
+                      className="text-[10px] font-mono text-slate-400 cursor-help"
+                      title={`原始值 ${selectedDevice.rtt_micros} 微秒 · 成员时钟测量 · 逐心跳刷新`}
+                    >
+                      ({selectedDevice.rtt_micros} µs)
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-1.5 text-[11px] text-slate-500">
+                    暂无测量（首个心跳完成后出现）
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Nested Accordion: Deep Container Environment & Zero-Privilege Spec.
+                ★ RENDERS ONLY WHEN THE MEMBER REPORTED ITS ENVIRONMENT. The
+                member's signed announce carries a self-report of the facts its
+                own process can read (build version, runtime detection, uid,
+                capabilities, cgroup memory limit, working directory); a member
+                without one gets NO block at all — never rows of 未采集. The
+                fields that cannot be honestly collected from inside a member
+                (image name, CPU quota) have no row: they were deleted from the
+                schema, not hidden. */}
+            {selectedDevice.container_config && (
             <div className="border border-slate-200 rounded-md overflow-hidden bg-white">
               <button
                 onClick={() => setShowConfigAccordion(!showConfigAccordion)}
@@ -432,7 +431,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               >
                 <span className="flex items-center gap-1.5">
                   <Sliders className="w-3.5 h-3.5 text-sky-600" />
-                  <span>展开嵌套容器底层配置与零特权环境参数</span>
+                  <span>运行环境自报（成员签名 announce 实测）</span>
                 </span>
                 {showConfigAccordion ? (
                   <ChevronUp className="w-4 h-4 text-slate-500" />
@@ -444,50 +443,62 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               {showConfigAccordion && (
                 <div className="p-3 space-y-2 text-xs border-t border-slate-200 font-mono bg-white">
                   <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">容器运行时</span>
-                      <span className="text-slate-800">
-                        {selectedDevice.container_config.runtime}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">镜像 / 客户端版本</span>
-                      <span className="text-slate-800 truncate block">
-                        {selectedDevice.container_config.image}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">进程权限 (零 root)</span>
-                      <span className="text-emerald-700 font-semibold">
-                        {selectedDevice.container_config.privileges}
-                      </span>
-                    </div>
-                    <div>
-                        <span className="text-slate-400 block text-[10px]">内核特权依赖（本面板未采集）</span>
-                        <span className="text-slate-500 font-semibold">
-                          CAP_NET_ADMIN: 未采集 · TUN: 未采集
+                    {selectedDevice.container_config.version && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">客户端构建</span>
+                        <span className="text-slate-800 truncate block">
+                          {selectedDevice.container_config.version}
                         </span>
-                    </div>
+                      </div>
+                    )}
+                    {selectedDevice.container_config.runtime && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">容器运行时（探测）</span>
+                        <span className="text-slate-800">
+                          {selectedDevice.container_config.runtime || '裸机（未检测到容器标记）'}
+                        </span>
+                      </div>
+                    )}
                     <div>
-                      <span className="text-slate-400 block text-[10px]">入站端口策略</span>
-                      <span className="text-slate-800">
-                        {selectedDevice.container_config.inbound_ports}
+                      <span className="text-slate-400 block text-[10px]">进程权限（实测）</span>
+                      <span className={`font-semibold ${selectedDevice.container_config.root ? 'text-amber-700' : 'text-emerald-700'}`}>
+                        {selectedDevice.container_config.root ? 'root 运行' : '非 root（用户态）'}
                       </span>
                     </div>
-                    <div>
-                      <span className="text-slate-400 block text-[10px]">资源配额</span>
-                      <span className="text-slate-800">
-                        {selectedDevice.container_config.cpu_limit} /{' '}
-                        {selectedDevice.container_config.memory_limit}
-                      </span>
+                    {'cap_net_admin' in selectedDevice.container_config && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">内核特权依赖（实测）</span>
+                        <span className={`font-semibold ${selectedDevice.container_config.cap_net_admin ? 'text-amber-700' : 'text-emerald-700'}`}>
+                          CAP_NET_ADMIN: {selectedDevice.container_config.cap_net_admin ? '有' : '无'} · TUN: {selectedDevice.container_config.tun_device ? '可开' : '不可开'}
+                        </span>
+                      </div>
+                    )}
+                    {selectedDevice.container_config.OS_arch && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">构建目标</span>
+                        <span className="text-slate-800">
+                          {selectedDevice.container_config.OS_arch}
+                        </span>
+                      </div>
+                    )}
+                    {selectedDevice.container_config.memory_limit && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">cgroup 内存上限</span>
+                        <span className="text-slate-800">
+                          {selectedDevice.container_config.memory_limit}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {selectedDevice.container_config.workdir && (
+                    <div className="pt-1.5 border-t border-slate-100 text-[11px] text-slate-600">
+                      工作目录: {selectedDevice.container_config.workdir}
                     </div>
-                  </div>
-                  <div className="pt-1.5 border-t border-slate-100 text-[11px] text-slate-600">
-                    工作目录: {selectedDevice.container_config.workdir}
-                  </div>
+                  )}
                 </div>
               )}
             </div>
+            )}
 
             {/* Verified Userspace Operations Workbench (Message, File, RTT, Controlled Command) */}
             <div className="p-3 border border-slate-200 rounded-md bg-white space-y-3">

@@ -7,19 +7,21 @@ export type ScenarioKey =
   | 'discovery_lost'
   | 'all_online';
 
+// The member's OWN runtime-environment self-report, exactly as its signed
+// announce carried it. Absent (undefined) for a member that never
+// reported — the UI hides the whole environment block instead of filling
+// rows with 未采集. The fields the member cannot honestly collect (image
+// name, CPU quota) were deleted from the schema on the owner's
+// 2026-12-09 order: they have no row at all.
 export interface ContainerInternalConfig {
-  runtime: string;
-  image: string;
-  privileges: string;
-  cap_net_admin: boolean;
-  tun_device: boolean;
-  inbound_ports: string;
-  userspace_socket: string;
-  OS_arch: string;
-  cpu_limit: string;
-  memory_limit: string;
-  workdir: string;
-  whitelist_cmds: string[];
+  runtime?: string;
+  version?: string;
+  root?: boolean;
+  cap_net_admin?: boolean;
+  tun_device?: boolean;
+  OS_arch?: string;
+  memory_limit?: string;
+  workdir?: string;
 }
 
 export type ContainerArchetype =
@@ -33,6 +35,10 @@ export interface MeshMember {
   device_id: string;
   display_name: string;
   alias?: string;
+  // The member's own measured anchor round-trip (microseconds, from its
+  // signed announce — one heartbeat stale). Absent until its first
+  // heartbeat completes; the probe module renders it or "no measurement".
+  rtt_micros?: number;
   zone_id: string;
   zone_name: string;
   geo_lat: number;
@@ -54,7 +60,7 @@ export interface MeshMember {
   active_comm_summary: string; // Human-readable communication status
   diagnostic_reason: string;
   diagnostic_suggestion: string;
-  container_config: ContainerInternalConfig;
+  container_config?: ContainerInternalConfig;
 }
 
 export interface MeshZone {

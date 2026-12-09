@@ -753,6 +753,14 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   const st = getDeviceStatusPresentation(member);
                   const t: NodeRuntimeTelemetry = telemetryMap[member.device_id] || {};
                   const isSelected = selectedDeviceId === member.device_id;
+                  // ★ THE COLLAPSE. cmesh collects no runtime telemetry today
+                  // (the map above stays empty by design), so the full
+                  // CPU/RAM/DISK/速度/累计流量 block rendered five 未采集
+                  // labels per card and drowned the facts the card DOES
+                  // have: state, endpoints, RTT. A member with no telemetry
+                  // entry gets ONE honest line instead; the bars come back
+                  // the moment a telemetry entry exists for it.
+                  const hasTelemetry = telemetryMap[member.device_id] != null;
                   // Percentages are only meaningful when both halves exist.
                   const memPct =
                     member.online && t.memUsedGb != null && t.memTotalGb
@@ -842,7 +850,10 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           </div>
                         </div>
 
-                        {/* 2. Core Resource Progress Bars (CPU / RAM / Disk) */}
+                        {/* 2. Core Resource Progress Bars (CPU / RAM / Disk) —
+                            collapsed to one line while the member reports no
+                            telemetry (see THE COLLAPSE above). */}
+                        {hasTelemetry ? (
                         <div className="mt-4 space-y-2.5">
                           {/* CPU Bar */}
                           <div>
@@ -925,11 +936,22 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                             </div>
                           </div>
                         </div>
+                        ) : (
+                          <div
+                            className={`mt-3.5 pt-3 border-t text-[11px] font-mono flex items-center gap-1.5 ${textMutedClass} ${dividerClass}`}
+                          >
+                            <Cpu className="w-3 h-3 shrink-0" />
+                            <span>运行时指标未采集 · cmesh 不采集节点遥测（身份 / 存活 / 端点 / 传输照常上报）</span>
+                          </div>
+                        )}
 
                         {/* 3. Network Speed + Sparkline. Offline, uncollected and
                             zero all read differently on purpose: rendering an
                             absent measurement as "0.0 MB/s" would claim we
-                            measured an idle link. */}
+                            measured an idle link. This section rides the same
+                            collapse: without a telemetry entry there is no
+                            speed, no sparkline and no 累计流量 row to show. */}
+                        {hasTelemetry && (
                         <div
                           className={`mt-3.5 pt-3 border-t flex items-center justify-between gap-2 ${dividerClass}`}
                         >
@@ -989,6 +1011,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                             </span>
                           </div>
                         </div>
+                        )}
                       </div>
 
                       {/* 4. cmesh Networking Footer: Endpoint + Quick Probe Actions */}
@@ -1607,7 +1630,12 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                       </div>
                     </div>
 
-                    {/* Collapsible Container Internal Configuration */}
+                    {/* Collapsible Container Internal Configuration — ★ renders
+                        ONLY when the member announced its environment (signed
+                        MemberEnv); absence hides the whole block. The fields the
+                        member cannot honestly collect (image, CPU quota, inbound
+                        port policy beyond the announced endpoints) have no row. */}
+                    {selectedDevice.container_config && (
                     <div className={`border rounded-xl overflow-hidden ${dividerClass}`}>
                       <button
                         onClick={() => setShowConfigAccordion(!showConfigAccordion)}
@@ -1615,7 +1643,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                       >
                         <span className="flex items-center gap-1.5">
                           <Sliders className="w-3.5 h-3.5 text-sky-500" />
-                          <span>容器内部零特权运行配置</span>
+                          <span>运行环境自报（成员签名 announce 实测）</span>
                         </span>
                         {showConfigAccordion ? (
                           <ChevronUp className="w-4 h-4" />
@@ -1627,41 +1655,63 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                         <div
                           className={`p-3 text-[11px] font-mono space-y-1.5 border-t ${dividerClass}`}
                         >
+                          {selectedDevice.container_config.version && (
+                            <div className="flex justify-between">
+                              <span className={textMutedClass}>客户端构建:</span>
+                              <span className={textPrimaryClass}>
+                                {selectedDevice.container_config.version}
+                              </span>
+                            </div>
+                          )}
                           <div className="flex justify-between">
-                            <span className={textMutedClass}>容器运行时:</span>
-                            <span className={textPrimaryClass}>
-                              {selectedDevice.container_config.runtime}
-                            </span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className={textMutedClass}>进程权限:</span>
+                            <span className={textMutedClass}>进程权限（实测）:</span>
                             <span
                               className={`font-semibold ${
-                                isDark ? 'text-emerald-400' : 'text-emerald-700'
+                                selectedDevice.container_config.root
+                                  ? isDark
+                                    ? 'text-amber-400'
+                                    : 'text-amber-700'
+                                  : isDark
+                                  ? 'text-emerald-400'
+                                  : 'text-emerald-700'
                               }`}
                             >
-                              {selectedDevice.container_config.privileges}
+                              {selectedDevice.container_config.root ? 'root 运行' : '非 root（用户态）'}
                             </span>
                           </div>
-                          <div className="flex justify-between">
-                            <span className={textMutedClass}>CAP_NET_ADMIN / TUN:</span>
-                            <span
-                              className={`font-semibold ${
-                                isDark ? 'text-emerald-400' : 'text-emerald-700'
-                              }`}
-                            >
-                              false / false (纯用户态)
-                            </span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className={textMutedClass}>入站端口要求:</span>
-                            <span className={textPrimaryClass}>
-                              {selectedDevice.container_config.inbound_ports}
-                            </span>
-                          </div>
+                          {'cap_net_admin' in selectedDevice.container_config && (
+                            <div className="flex justify-between">
+                              <span className={textMutedClass}>CAP_NET_ADMIN / TUN:</span>
+                              <span
+                                className={`font-semibold ${
+                                  isDark ? 'text-emerald-400' : 'text-emerald-700'
+                                }`}
+                              >
+                                {selectedDevice.container_config.cap_net_admin ? '有' : '无'} /{' '}
+                                {selectedDevice.container_config.tun_device ? '可开' : '不可开'}
+                              </span>
+                            </div>
+                          )}
+                          {selectedDevice.container_config.memory_limit && (
+                            <div className="flex justify-between">
+                              <span className={textMutedClass}>cgroup 内存上限:</span>
+                              <span className={textPrimaryClass}>
+                                {selectedDevice.container_config.memory_limit}
+                              </span>
+                            </div>
+                          )}
+                          {selectedDevice.container_config.workdir && (
+                            <div className="flex justify-between">
+                              <span className={textMutedClass}>工作目录:</span>
+                              <span className={textPrimaryClass}>
+                                {selectedDevice.container_config.workdir}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
+                    )}
 
                     {/* Collapsible Diagnostic Reason & Actionable Suggestion */}
                     <div className={`border rounded-xl overflow-hidden ${dividerClass}`}>

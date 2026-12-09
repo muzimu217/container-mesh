@@ -2796,7 +2796,12 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                     }`}
                   >
                     {isExpanded ? (
-                      <div className="space-y-0.5">
+                      <div
+                        className="space-y-0.5"
+                        title={`${member.geo_coord_label} · ${
+                          hasEndpoints ? `端点 ${member.endpoints[0]}` : '无入站端点'
+                        }`}
+                      >
                         <div className="flex items-center gap-1.5 text-xs font-mono">
                           <span className="text-sky-400 font-bold">{glyph}</span>
                           <span className="font-bold text-white">{member.display_name}</span>
@@ -2804,11 +2809,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                         </div>
                         <div className="text-[10px] text-slate-300 flex items-center gap-1.5 font-mono">
                           <span className="text-sky-200 font-semibold">📍 {member.geo_city}</span>
-                          <span>({member.geo_coord_label})</span>
-                          <span>·</span>
-                          <span>
-                            {hasEndpoints ? member.endpoints[0] : '无入站端点 (endpoints: [])'}
-                          </span>
+                          <span>· {hasEndpoints ? '有端点' : '无端点'}</span>
                         </div>
                       </div>
                     ) : (
