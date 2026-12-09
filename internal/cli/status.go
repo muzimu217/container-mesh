@@ -95,6 +95,116 @@ type statusMultiDocument struct {
 	Networks []networkStatusReport `json:"networks"`
 }
 
+// statusGatherOptions carries the knobs of one per-network collection pass.
+type statusGatherOptions struct {
+	// Pass is the --device-passphrase value for the per-network device files.
+	Pass string
+	// Timeout is the per-network budget for a verified discovery snapshot.
+	Timeout time.Duration
+	// ProbeID, when valid, runs an authenticated transport probe against
+	// that member inside the network whose view holds it.
+	ProbeID      identity.DeviceID
+	ProbeTimeout time.Duration
+	// SingleNetwork keeps the old single-network contract: the first
+	// failure ends the pass and comes back as the raw error. The
+	// multi-network shape records the failure on that network's own report
+	// and goes on (a network whose anchor is down is a status fact about
+	// that network, not a reason to hide the others).
+	SingleNetwork bool
+}
+
+// gatherStatusReports opens one discovery session per network and returns
+// the per-network reports, whether a probe found its target, and the first
+// error a network reported.
+//
+// It is the ONE collector behind every surface that shows per-network
+// state: `cmesh status` renders it on the terminal, `cmesh overview`
+// renders it as a local web page. Same source, so the two can never
+// disagree about what this machine's networks look like. Views are never
+// merged across networks — each account's snapshot is verified on its own;
+// merging would be the end of the anti-spoofing model.
+func gatherStatusReports(nets []stateNetwork, opts statusGatherOptions) ([]networkStatusReport, bool, error) {
+	reports := make([]networkStatusReport, 0, len(nets))
+	probeBudget := time.Duration(0)
+	if opts.ProbeID.Valid() {
+		probeBudget = opts.ProbeTimeout
+	}
+	var firstErr error
+	probeReported := false
+	for _, n := range nets {
+		rep := networkStatusReport{Network: n.Name}
+		sessCtx, sessCancel := context.WithTimeout(context.Background(), opts.Timeout+probeBudget)
+		snapshotCtx, snapshotCancel := context.WithTimeout(sessCtx, opts.Timeout)
+		sess, err := openMeshSessionWithSnapshotTimeout(snapshotCtx, n.Dir, opts.Pass, nil, opts.Timeout)
+		snapshotCancel()
+		if err != nil {
+			sessCancel()
+			if opts.SingleNetwork {
+				return nil, probeReported, err
+			}
+			rep.Error = err.Error()
+			reports = append(reports, rep)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		snap := sess.cl.Snapshot()
+		if snap == nil {
+			sessCancel()
+			err := errors.New("discovery returned no verified member view")
+			if opts.SingleNetwork {
+				return nil, probeReported, err
+			}
+			rep.Error = err.Error()
+			reports = append(reports, rep)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		rep.AccountID = snap.AccountID
+		rep.Version = snap.Version
+		rep.GeneratedAt = snapVersionTime(snap)
+		rep.CurrentDevice = sess.dev.ID()
+		ids := make([]identity.DeviceID, 0, len(snap.Members))
+		for id := range snap.Members {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+		rep.Members = make([]statusMember, 0, len(ids))
+		for _, id := range ids {
+			mv := snap.Members[id]
+			row := statusMember{
+				DeviceID:     id,
+				Online:       mv.Online,
+				Reachability: statusReachability(mv),
+				Endpoints:    append([]string(nil), mv.Endpoints...),
+			}
+			if !mv.LastSeen.IsZero() {
+				row.LastSeen = mv.LastSeen.UTC().Format(time.RFC3339)
+			}
+			if mv.Online {
+				rep.Online++
+			}
+			if id == opts.ProbeID {
+				// The probe runs in the network whose view holds the
+				// target: one machine holds one identity per network, so
+				// the device is dialed with the identity that network
+				// knows.
+				probeCtx, probeCancel := context.WithTimeout(sessCtx, opts.ProbeTimeout)
+				row.Reachability, row.ProbeError = probeMember(probeCtx, sess, id)
+				probeCancel()
+				probeReported = true
+			}
+			rep.Members = append(rep.Members, row)
+		}
+		reports = append(reports, rep)
+		sessCancel()
+	}
+	return reports, probeReported, firstErr
+}
+
 // runStatus prints the last verified membership view. It is intentionally a
 // snapshot command: it does not announce, mutate the roster, or create a
 // second liveness writer. That keeps `mesh ping` and status observational.
@@ -155,91 +265,22 @@ func runStatus(args []string) error {
 	}
 	multi := hasNetworkLayout(root)
 
-	// Per-network budget: the snapshot budget, plus the probe's when a
-	// probe may run in this network. Each network opens and closes its own
-	// discovery session — views are never merged across networks (each
-	// account's snapshot is verified on its own; merging would be the end
-	// of the anti-spoofing model).
-	probeBudget := time.Duration(0)
-	if probeID.Valid() {
-		probeBudget = *probeTimeout
-	}
-
-	reports := make([]networkStatusReport, 0, len(nets))
-	var firstErr error
-	probeReported := false
-	for _, n := range nets {
-		rep := networkStatusReport{Network: n.Name}
-		sessCtx, sessCancel := context.WithTimeout(context.Background(), *timeout+probeBudget)
-		snapshotCtx, snapshotCancel := context.WithTimeout(sessCtx, *timeout)
-		sess, err := openMeshSessionWithSnapshotTimeout(snapshotCtx, n.Dir, *pass, nil, *timeout)
-		snapshotCancel()
-		if err != nil {
-			sessCancel()
-			// The single-network path fails the command, exactly as it
-			// always has; a multi-network report records the failure per
-			// network and goes on to the next one.
-			if !multi {
-				return ExitError{Code: 1, Err: fmt.Errorf("status: %w", err)}
-			}
-			rep.Error = err.Error()
-			reports = append(reports, rep)
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		snap := sess.cl.Snapshot()
-		if snap == nil {
-			sessCancel()
-			if !multi {
-				return ExitError{Code: 1, Err: errors.New("status: discovery returned no verified member view")}
-			}
-			rep.Error = "discovery returned no verified member view"
-			reports = append(reports, rep)
-			if firstErr == nil {
-				firstErr = errors.New(rep.Error)
-			}
-			continue
-		}
-		rep.AccountID = snap.AccountID
-		rep.Version = snap.Version
-		rep.GeneratedAt = snapVersionTime(snap)
-		rep.CurrentDevice = sess.dev.ID()
-		ids := make([]identity.DeviceID, 0, len(snap.Members))
-		for id := range snap.Members {
-			ids = append(ids, id)
-		}
-		sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-		rep.Members = make([]statusMember, 0, len(ids))
-		for _, id := range ids {
-			mv := snap.Members[id]
-			row := statusMember{
-				DeviceID:     id,
-				Online:       mv.Online,
-				Reachability: statusReachability(mv),
-				Endpoints:    append([]string(nil), mv.Endpoints...),
-			}
-			if !mv.LastSeen.IsZero() {
-				row.LastSeen = mv.LastSeen.UTC().Format(time.RFC3339)
-			}
-			if mv.Online {
-				rep.Online++
-			}
-			if id == probeID {
-				// The probe runs in the network whose view holds the
-				// target: one machine holds one identity per network, so
-				// the device is dialed with the identity that network
-				// knows.
-				probeCtx, probeCancel := context.WithTimeout(sessCtx, *probeTimeout)
-				row.Reachability, row.ProbeError = probeMember(probeCtx, sess, id)
-				probeCancel()
-				probeReported = true
-			}
-			rep.Members = append(rep.Members, row)
-		}
-		reports = append(reports, rep)
-		sessCancel()
+	// Each network opens and closes its own discovery session — views are
+	// never merged across networks (each account's snapshot is verified on
+	// its own; merging would be the end of the anti-spoofing model). The
+	// collector is shared with `cmesh overview`, so the CLI report and the
+	// local web page show the same per-network facts by construction.
+	reports, probeReported, firstErr := gatherStatusReports(nets, statusGatherOptions{
+		Pass:          *pass,
+		Timeout:       *timeout,
+		ProbeID:       probeID,
+		ProbeTimeout:  *probeTimeout,
+		SingleNetwork: !multi,
+	})
+	// The single-network path fails the command, exactly as it always has;
+	// the collector hands back the raw error for that contract.
+	if !multi && firstErr != nil {
+		return ExitError{Code: 1, Err: fmt.Errorf("status: %w", firstErr)}
 	}
 	if probeID.Valid() && !probeReported {
 		return ExitError{Code: 1, Err: fmt.Errorf("status --probe: %s is not a member of this network", probeID)}

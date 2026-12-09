@@ -56,6 +56,8 @@ func Run(args []string) error {
 		return runProbe(args[1:])
 	case "status":
 		return runStatus(args[1:])
+	case "overview":
+		return runOverview(args[1:])
 	case "doctor":
 		return runDoctor(args[1:])
 	case "relay":
@@ -118,6 +120,13 @@ Usage:
         supplies evidence. A state directory that holds several networks
         (one identity per network, see cmesh join --network) reports each
         network separately; --network NAME restricts the report to one.
+
+  cmesh overview [--state DIR] [--addr 127.0.0.1:7899] [--timeout 5s]
+        Serve a small local web page with the same per-network facts
+        status prints: one card per network this machine holds (members,
+        online count, anchor state, errors in red), a switcher on top to
+        focus one network (?net=NAME). Refuses to bind anything but the
+        loopback interface; re-reads the state on every refresh.
 
   cmesh doctor [--json] [--skip-network]
         Check local capability and outbound-network health. Exit codes match
