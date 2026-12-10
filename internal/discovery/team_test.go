@@ -241,3 +241,44 @@ func TestAnnouncedTeamNameValidation(t *testing.T) {
 		}
 	}
 }
+
+// TestTheTeamClaimRidesTheSignedAnnounce pins that the team claim is
+// inside the announce's signed range: editing a captured announce's
+// team_id or team_name breaks the signature. The node separately refuses
+// claims without a verified assignment (recordTeamLocked), but the signed
+// range must still carry what the member actually said — a forged claim
+// must not survive the wire at all.
+//
+// ★ THE MUTATION THAT MAKES THIS RED. In internal/discovery/member.go,
+// drop TeamID/TeamName from signable() — remove the fields from the
+// anonymous signing struct and the conversion literal. Both tampered
+// announces below then validate ("a forged team claim passed the announce
+// signature") and this guard goes red. This was the security review's F1
+// finding (2026-12-10): the fields shipped outside the signed range.
+func TestTheTeamClaimRidesTheSignedAnnounce(t *testing.T) {
+	dev, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	a := discovery.MemberAnnounce{
+		DeviceID:  dev.ID(),
+		Timestamp: now,
+		TeamID:    "team-8nusrctt",
+		TeamName:  "深圳机房组",
+	}
+	sig := a.Sign(dev)
+	if err := a.Validate(dev.PublicKey(), sig, now); err != nil {
+		t.Fatalf("a valid signed announce with a team claim was rejected: %v", err)
+	}
+	a2 := a
+	a2.TeamID = "team-attacker"
+	if err := a2.Validate(dev.PublicKey(), sig, now); err == nil {
+		t.Fatal("a forged team_id passed the announce signature")
+	}
+	a3 := a
+	a3.TeamName = "伪造组名"
+	if err := a3.Validate(dev.PublicKey(), sig, now); err == nil {
+		t.Fatal("a forged team_name passed the announce signature")
+	}
+}

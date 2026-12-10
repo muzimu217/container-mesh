@@ -298,11 +298,18 @@ func (a MemberAnnounce) signable() []byte {
 		// rest of the self-report: a captured announce must not be
 		// editable to flatter (or slander) a member's latency.
 		RttMicros int64 `json:"rtt_micros,omitempty"`
+		// The team claim is part of the signed range too: the node only
+		// HONOURS a claim backed by a verified assignment, but the signed
+		// announce must still carry what the member actually said — a
+		// captured announce must not be editable to move the device into
+		// someone else's team (or to smear a name onto the audit trail).
+		TeamID   string `json:"team_id,omitempty"`
+		TeamName string `json:"team_name,omitempty"`
 		// RelayEndpoints are part of the signed range for the same reason
 		// the departure fields are: a captured announce must not be
 		// edited to point a requester at an attacker's relay endpoint.
 		RelayEndpoints []string `json:"relay_endpoints,omitempty"`
-	}{a.DeviceID, a.Endpoints, a.Timestamp, a.Leave, a.Session, a.View, a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng, a.DisplayName, a.Env, a.RttMicros, a.RelayEndpoints})
+	}{a.DeviceID, a.Endpoints, a.Timestamp, a.Leave, a.Session, a.View, a.GeoRegion, a.GeoCity, a.GeoLat, a.GeoLng, a.DisplayName, a.Env, a.RttMicros, a.TeamID, a.TeamName, a.RelayEndpoints})
 	return b
 }
 
