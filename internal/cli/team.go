@@ -57,6 +57,15 @@ func loadTeamStore(path string) (*TeamStore, error) {
 		if os.IsNotExist(err) {
 			return &TeamStore{}, nil
 		}
+		// An UNREADABLE store is not a tampered one: the real-machine
+		// incident (teams.json written root:root 0600, the anchor running
+		// as User=cmesh) crash-looped the anchor because this loader
+		// refused a permission error with no hint. The refusal stands —
+		// starting with an unreadable store would quietly drop every
+		// team — but the error now carries the exact fix.
+		if os.IsPermission(err) {
+			return nil, fmt.Errorf("%s: %w — fix with: chown <service-user> %s && chmod 0640 %s (the anchor runs as User=cmesh)", path, err, path, path)
+		}
 		return nil, err
 	}
 	var st TeamStore
@@ -71,7 +80,21 @@ func (st *TeamStore) save(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	// Align the file's ownership with the roster sitting next to it. The
+	// real-machine incident this closes: the team CLI ran as root and
+	// wrote root:root 0600, while the anchor service (User=cmesh) could
+	// not read its own team store — the loader refused it as tampering
+	// and the anchor crash-looped. The roster file is the deployment's
+	// source of truth for "who owns the state": same owner, same group,
+	// group-readable. As non-root the chown is a no-op (already the same
+	// user); a chown error is ignored because the WRITE already succeeded
+	// and the anchor can still be fixed by hand — the loader's error now
+	// names that fix exactly.
+	alignOwnerToRoster(path, filepath.Join(filepath.Dir(path), "members.json"))
+	return nil
 }
 
 func (st *TeamStore) findTeam(teamID string) *identity.Team {
