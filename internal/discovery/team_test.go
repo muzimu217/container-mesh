@@ -18,7 +18,7 @@ import (
 	"github.com/muzimu217/container-mesh/internal/identity"
 )
 
-func teamNodeSetup(t *testing.T) (*identity.MemberList, *identity.Device, *discovery.Node) {
+func teamNodeSetup(t *testing.T) (*identity.MemberList, *identity.Device, *discovery.Node, *identity.Account) {
 	t.Helper()
 	acc, err := identity.GenerateAccount()
 	if err != nil {
@@ -36,14 +36,14 @@ func teamNodeSetup(t *testing.T) (*identity.MemberList, *identity.Device, *disco
 	if err := members.Add(*cert); err != nil {
 		t.Fatal(err)
 	}
-	return members, dev, discovery.NewNode(members)
+	return members, dev, discovery.NewNode(members), acc
 }
 
 // TestTeamClaimWithoutAssignmentStaysUnassigned pins the anti-injection
 // rule: an announce that claims a team with NO signed assignment behind it
 // produces a member view with NO team keys — 未归属, not a default group.
 func TestTeamClaimWithoutAssignmentStaysUnassigned(t *testing.T) {
-	members, dev, node := teamNodeSetup(t)
+	members, dev, node, _ := teamNodeSetup(t)
 
 	now := time.Now().UTC()
 	node.Register(discovery.MemberAnnounce{
@@ -65,27 +65,19 @@ func TestTeamClaimWithoutAssignmentStaysUnassigned(t *testing.T) {
 // account-signed assignment installed, the announced claim reaches the
 // member view.
 func TestValidAssignmentCarriesTeamToMemberView(t *testing.T) {
-	members, dev, node := teamNodeSetup(t)
+	members, dev, node, rosterAcc := teamNodeSetup(t)
 
-	acc := members.AccountID // the roster's account
-	_ = acc
-	accKey, err := identity.GenerateAccount()
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The assignment must speak for the roster's account for the node to
-	// honour it. Build one from the account that owns the member list —
-	// here the test account IS the roster account (we generated a fresh
-	// one and set its ID as the member list's, matching the real flow
-	// where the account owner signs assignments).
+	// honour it: build one from the account that owns the member list,
+	// matching the real flow where the account owner signs assignments.
 	ta := &identity.TeamAssignment{
 		Version:    identity.TeamAssignmentVersion,
 		TeamID:     "team-alpha",
-		AccountPub: accKey.PublicKey(),
+		AccountPub: rosterAcc.PublicKey(),
 		DeviceID:   dev.ID(),
 		IssuedAt:   time.Now().UTC(),
 	}
-	if err := accKey.SignTeamAssignment(ta); err != nil {
+	if err := rosterAcc.SignTeamAssignment(ta); err != nil {
 		t.Fatal(err)
 	}
 
@@ -126,7 +118,7 @@ func TestValidAssignmentCarriesTeamToMemberView(t *testing.T) {
 // TestTeamAssignmentsSignaturesAreVerified pins that SetTeamMembership
 // refuses a tampered assignment outright — all-or-nothing.
 func TestTeamAssignmentsSignaturesAreVerified(t *testing.T) {
-	_, dev, node := teamNodeSetup(t)
+	_, dev, node, _ := teamNodeSetup(t)
 	acc, err := identity.GenerateAccount()
 	if err != nil {
 		t.Fatal(err)
@@ -152,23 +144,22 @@ func TestTeamAssignmentsSignaturesAreVerified(t *testing.T) {
 // TestTeamCapRefusesExcess pins the per-team device cap: an assignment set
 // exceeding MaxDevicesPerTeam is refused and changes nothing.
 func TestTeamCapRefusesExcess(t *testing.T) {
-	_, dev, node := teamNodeSetup(t)
-	acc, err := identity.GenerateAccount()
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, dev, node, rosterAcc := teamNodeSetup(t)
 	team := &identity.Team{TeamID: "team-full", Name: "FULL", CreatedAt: time.Now().UTC()}
 	var assigns []*identity.TeamAssignment
-	// MaxDevicesPerTeam real assignments, then one over the line.
+	// MaxDevicesPerTeam real assignments, then one over the line. The
+	// assignments are signed by the ROSTER account: with the F3 account
+	// binding in place, a foreign signature is refused before the cap
+	// check runs, and this test is about the CAP.
 	for i := 0; i < discovery.MaxDevicesPerTeam; i++ {
 		ta := &identity.TeamAssignment{
 			Version:    identity.TeamAssignmentVersion,
 			TeamID:     "team-full",
-			AccountPub: acc.PublicKey(),
+			AccountPub: rosterAcc.PublicKey(),
 			DeviceID:   dev.ID(),
 			IssuedAt:   time.Now().UTC(),
 		}
-		if err := acc.SignTeamAssignment(ta); err != nil {
+		if err := rosterAcc.SignTeamAssignment(ta); err != nil {
 			t.Fatal(err)
 		}
 		assigns = append(assigns, ta)
@@ -180,11 +171,11 @@ func TestTeamCapRefusesExcess(t *testing.T) {
 	ta := &identity.TeamAssignment{
 		Version:    identity.TeamAssignmentVersion,
 		TeamID:     "team-full",
-		AccountPub: acc.PublicKey(),
+		AccountPub: rosterAcc.PublicKey(),
 		DeviceID:   dev.ID(),
 		IssuedAt:   time.Now().UTC(),
 	}
-	if err := acc.SignTeamAssignment(ta); err != nil {
+	if err := rosterAcc.SignTeamAssignment(ta); err != nil {
 		t.Fatal(err)
 	}
 	if err := node.SetTeamMembership([]*identity.Team{team}, append(assigns, ta)); err == nil {
