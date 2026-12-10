@@ -504,10 +504,18 @@ func (n *Node) SetTeamMembership(teams []*identity.Team, assignments []*identity
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	// Verify every assignment BEFORE mutating state: a bad one must not
-	// leave half a registry behind.
+	// leave half a registry behind. The account binding is checked HERE,
+	// at the node, because Verify cannot do it: an assignment carries the
+	// signer's AccountPub inline, so it verifies fine in isolation — but
+	// an assignment signed by ACCOUNT B must never grant membership in
+	// ACCOUNT A's network (the security review's F3: the whole load path
+	// relied on callers to check this and none did).
 	for _, a := range assignments {
 		if err := a.Verify(); err != nil {
 			return err
+		}
+		if a.AccountID != n.members.AccountID {
+			return fmt.Errorf("discovery: team assignment for device %s is signed by account %s, not this network's account %s", a.DeviceID, a.AccountID, n.members.AccountID)
 		}
 	}
 	teamsByID := make(map[string]*identity.Team, len(teams))

@@ -282,3 +282,53 @@ func TestTheTeamClaimRidesTheSignedAnnounce(t *testing.T) {
 		t.Fatal("a forged team_name passed the announce signature")
 	}
 }
+
+// TestATeamAssignmentFromAnotherAccountIsRefused pins the F3 fix: an
+// assignment signed by a DIFFERENT account verifies fine in isolation
+// (its AccountPub travels inline), but the node must refuse it — team
+// membership is account-scoped. Before the fix the whole load path
+// accepted a foreign assignment (the security review's EXP3).
+func TestATeamAssignmentFromAnotherAccountIsRefused(t *testing.T) {
+	accA, err := identity.GenerateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := identity.NewMemberList(accA.ID())
+	dev, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := accA.IssueCert(dev, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := members.Add(*cert); err != nil {
+		t.Fatal(err)
+	}
+	node := discovery.NewNode(members)
+
+	// Account B signs the assignment.
+	accB, err := identity.GenerateAccount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ta := &identity.TeamAssignment{
+		TeamID:     "team-of-b",
+		DeviceID:   dev.ID(),
+		AccountID:  accB.ID(),
+		AccountPub: accB.PublicKey(),
+		IssuedAt:   time.Now(),
+	}
+	if err := accB.SignTeamAssignment(ta); err != nil {
+		t.Fatal(err)
+	}
+	team := &identity.Team{TeamID: "team-of-b", Name: "B 的组"}
+
+	// The node must refuse: B's signature does not speak for A's network.
+	if err := node.SetTeamMembership([]*identity.Team{team}, []*identity.TeamAssignment{ta}); err == nil {
+		t.Fatal("a foreign account's assignment was accepted — team membership is account-scoped")
+	}
+	if tm, ok := node.TeamOf(dev.ID()); ok {
+		t.Fatalf("the foreign assignment still granted membership: %+v", tm)
+	}
+}
