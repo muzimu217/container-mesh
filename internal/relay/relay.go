@@ -150,6 +150,13 @@ type Server struct {
 	webRoot string
 	// anchorDeviceID marks the discovery node's own row in the panel.
 	anchorDeviceID identity.DeviceID
+	// probeDev is the anchor's own member identity, installed by
+	// SetProbeDevice (probe_api.go). It is the dialing end of the panel's
+	// on-demand probe: without it POST /api/probe refuses to run, because
+	// a direct-link dial must present a member certificate and the panel
+	// token is not one. Read PER REQUEST under s.mu like every other panel
+	// field.
+	probeDev *identity.Device
 	// networkName is the panel's operator-set top-bar label; empty keeps
 	// the account-ID label. Read under s.mu like every other panel field.
 	networkName string
@@ -330,6 +337,9 @@ func (s *Server) Handler() http.Handler {
 			mux.HandleFunc("/panel/", s.handleCockpit)
 			mux.HandleFunc("/panel-lite", s.handlePanelLite)
 			mux.HandleFunc("/api/mesh", s.handleAPIMesh)
+			// The on-demand probe rides the panel's gate (same token, same
+			// header rule): a node without a panel has no probe either.
+			mux.HandleFunc("/api/probe", s.handleAPIProbe)
 		}
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
