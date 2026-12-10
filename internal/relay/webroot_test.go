@@ -112,8 +112,9 @@ type webUINotInstalledDoc struct {
 
 // assertWebUINotInstalled checks one response against the honest-404
 // contract: 404 (never 308, never 500), no-store, JSON naming
-// web_ui_not_installed, the --with-web hint, the api pointer, and no host
-// path anywhere in the body.
+// web_ui_not_installed, a hint naming the REAL --web-root install path
+// (never the phantom --with-web flag that does not exist), the api
+// pointer, and no host path anywhere in the body.
 func assertWebUINotInstalled(t *testing.T, resp *http.Response, forbiddenPaths ...string) {
 	t.Helper()
 	defer resp.Body.Close()
@@ -139,8 +140,9 @@ func assertWebUINotInstalled(t *testing.T, resp *http.Response, forbiddenPaths .
 	if doc.Error != "web_ui_not_installed" {
 		t.Errorf("error = %q, want web_ui_not_installed", doc.Error)
 	}
-	if !strings.Contains(doc.Hint, "Web 界面未安装") || !strings.Contains(doc.Hint, "--with-web") {
-		t.Errorf("hint = %q, want the --with-web install hint (「Web 界面未安装，使用 --with-web 安装」)", doc.Hint)
+	if !strings.Contains(doc.Hint, "Web 界面未安装") || !strings.Contains(doc.Hint, "--web-root") || strings.Contains(doc.Hint, "--with-web") {
+		t.Errorf("hint = %q, want the --web-root install hint (「Web 界面未安装…--web-root…」) — "+
+			"a --with-web reference is the retired phantom flag that never existed", doc.Hint)
 	}
 	if doc.API != "/api/mesh" {
 		t.Errorf("api = %q, want /api/mesh — the 404 must point at the interface that IS there", doc.API)

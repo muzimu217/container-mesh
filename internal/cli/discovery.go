@@ -363,9 +363,10 @@ func portOf(addr string) string {
 // always matches the running binary's version.
 //
 // A path that does not exist (yet) is returned as-is: a missing Web layer
-// must NOT block startup — /panel answers an honest 404 JSON until
-// --with-web installs one, and the relay re-checks the disk per request, so
-// a late install takes effect without a restart.
+// must NOT block startup — /panel answers an honest 404 JSON until the
+// operator points --web-root (or CMESH_WEB_ROOT / <exe-dir>/web) at a Web
+// layer, and the relay re-checks the disk per request, so a late install
+// takes effect without a restart.
 func resolveWebRoot(flagValue string) string {
 	if flagValue != "" {
 		return flagValue
@@ -1597,9 +1598,9 @@ func runServeDiscovery(args []string) error {
 	// The Web layer (TWO-LAYER-INSTALL §①): the panel's built assets live
 	// on DISK, not in the binary — the core binary embeds no frontend
 	// (PM-1). A missing Web layer must NOT block startup: /panel answers an
-	// honest 404 JSON until the operator installs one with --with-web, and
+	// honest 404 JSON until the operator points --web-root at one, and
 	// everything else (mesh, relay, /api/mesh) works unchanged.
-	webRootFlag := fs.String("web-root", "", "directory of the Web UI layer on disk (index.html + panel-lite.html + assets/); empty = CMESH_WEB_ROOT, then <executable-dir>/web. Missing does not block startup: /panel returns 404 until installed with --with-web")
+	webRootFlag := fs.String("web-root", "", "directory of the Web UI layer on disk (index.html + panel-lite.html + assets/); empty = CMESH_WEB_ROOT, then <executable-dir>/web. Missing does not block startup: /panel returns 404 until a Web layer is present")
 	// The relay trunk: this node carries relays between two OTHER members
 	// when somebody asks it to (D73). It is off unless it is asked for —
 	// an anchor that relays for the whole network without being told is a
@@ -1755,6 +1756,10 @@ func runServeDiscovery(args []string) error {
 		}
 		srv.SetPanelToken(tok)
 		srv.SetAnchorDeviceID(dev.ID())
+		// The on-demand probe dials members as THIS node (its member
+		// certificate is what a direct-link handshake presents), so the
+		// anchor's own device must be installed on the relay.
+		srv.SetProbeDevice(dev)
 		// The token is NOT put in the URL: a query string lands in the
 		// browser history and in referrer headers. The page has a field
 		// for it.
@@ -1778,7 +1783,7 @@ func runServeDiscovery(args []string) error {
 			fmt.Fprintf(os.Stderr, "  web root %s is not readable: %v (real error, not reported as \"not installed\")\n", webRoot, statErr)
 			fmt.Fprintf(os.Stderr, "  api: %s   (the data surface works; /panel answers 500 until this is fixed)\n", apiURL)
 		default:
-			fmt.Fprintf(os.Stderr, "  web UI not installed: /panel returns 404 until installed with --with-web\n")
+			fmt.Fprintf(os.Stderr, "  web UI not installed: /panel returns 404 until --web-root points at a Web layer\n")
 			fmt.Fprintf(os.Stderr, "  api: %s\n", apiURL)
 		}
 		if !generated {

@@ -81,7 +81,7 @@ func writeWebUIError(w http.ResponseWriter, status int, code, hint string) {
 // is nothing to redirect INTO) and never a 500 (nothing is broken).
 func writeWebUINotInstalled(w http.ResponseWriter) {
 	writeWebUIError(w, http.StatusNotFound, "web_ui_not_installed",
-		"Web 界面未安装，使用 --with-web 安装")
+		"Web 界面未安装：将 Web 层（index.html + assets/）放到 --web-root 指向的目录（或 CMESH_WEB_ROOT / 可执行文件旁的 web/），无需重启即生效")
 }
 
 // openWebRoot opens the Web layer for ONE request and returns the

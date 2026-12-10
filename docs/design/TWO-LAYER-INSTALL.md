@@ -1,6 +1,11 @@
 # 两层安装设计 · CLI 层 + 可选 Web 层（TWO-LAYER-INSTALL）
 
-> 状态：设计稿（网主 2026-12-08 拍板形态），对应 `develop@2009e80`，**待审定开工**。
+> 状态：设计稿（网主 2026-12-08 拍板形态），对应 `develop@2009e80`。
+> **落地进度（2026-12-10 核对 develop tip）：§① 二进制侧已落地**——`//go:embed`
+> 全部拆除、`relay.Config.WebRoot` + 按请求 `os.OpenRoot`、`serve-discovery --web-root`
+> 与缺失时 404 JSON 都已上线；**§②–§④（打包资产、安装器、systemd 联动）尚未开工**，
+> 本文余下部分仍是设计，安装器旗标在现网不存在。当前装 Web 层的途径：
+> `--web-root` 旗标 / `CMESH_WEB_ROOT` 环境变量 / 可执行文件旁 `web/` 目录。
 > 落实原则：PLAN §10 **PM-1**（界面是可选展示层，核心二进制不含前端资源；第三方界面只依赖带版本号的 /api/mesh 契约）与 **PM-R2**（诚实行为，缺失不伪造）。
 > 已拍板形态：**第一类 = 纯 CLI 层安装（默认）**；**第二类 = 可选 Web 层加装**；可单装 CLI、可齐装 CLI+Web、可在已装 CLI 上后装 Web；**禁止脱离 CLI 单独安装 Web**（它伺服的是锚点的 /api/mesh）。
 
@@ -22,21 +27,21 @@
    - OS 层禁 `..` 穿越与 symlink 逃逸；
    - webRoot 允许是 symlink（如 current/web）⇒ 先装 CLI 后补 Web **无需重启锚点**即时生效；
    - 防御：拒目录条目、单文件 ≤16 MiB、fs.ValidPath 清洗。
-4. **serve-discovery 加 --web-root**，优先级：旗标 > `CMESH_WEB_ROOT` 环境变量 > 默认 `<exe-dir>/web` 自动探测（EvalSymlinks；托管布局下自动命中同版本 `versions/<v>/web`）。**缺失不阻断启动**，stderr 诚实打印两态之一（有 index.html → panel URL + web root；无 → 「Web UI not installed … /panel returns 404 until installed with --with-web」+ API URL）；EACCES 打真实权限错误，不伪装「未安装」。
+4. **serve-discovery 加 --web-root**（已落地），优先级：旗标 > `CMESH_WEB_ROOT` 环境变量 > 默认 `<exe-dir>/web` 自动探测（EvalSymlinks；托管布局下自动命中同版本 `versions/<v>/web`）。**缺失不阻断启动**，stderr 诚实打印两态之一（有 index.html → panel URL + web root；无 → 「Web UI not installed … /panel returns 404」+ 一句安装提示 + API URL；该提示当前指向的安装器旗标尚未实现，见文件头状态）；EACCES 打真实权限错误，不伪装「未安装」。
 
 ### 无 Web 层时 /panel 行为（PM-R2）
 
 | 场景 | 行为 |
 |---|---|
 | 未传 --panel | 404（未挂载，现状） |
-| --panel + 无 Web 层 | /panel、/panel/、/panel-lite、/panel/* ⇒ **404 + JSON**（`error=web_ui_not_installed`、提示 --with-web；**不含宿主机路径**，守 R-2.4；不发 308）；/api/mesh **完全不受影响**（401/200 照常） |
+| --panel + 无 Web 层 | /panel、/panel/、/panel-lite、/panel/* ⇒ **404 + JSON**（`error=web_ui_not_installed`、附安装提示；**不含宿主机路径**，守 R-2.4；不发 308）；/api/mesh **完全不受影响**（401/200 照常） |
 | --panel + 有 Web 层 | /panel → 308 → /panel/ → 200（CSP/MIME/no-store 现状保持）；缺失资产 404 不回 index.html；未知子路径 SPA 回退 |
 | index.html 存在但不可读 | 500 + `web_ui_unreadable` + stderr 真错误（不掩盖成未安装） |
 
 ### 向后兼容：**不保留内嵌后备、不引入 -tags embedweb**
 
-理由：① PM-1 红线（docs/PLAN.md:441 定为不再讨论的产品边界）；② D79 教训否决 build-tag 双轨休眠代码；③ 诚实 404 + `--web-only` 原地补装零成本；④ 需要面板的锚点升级时直接带 `--with-web`，`current` 原子切换零空白窗。
-升级文档（rc4 Release Notes/README/packaging+deploy README）：纯成员机按原命令升级（二进制瘦身 ~1 MB 零动作）；`--panel` 锚点升级追加 `--with-web`；已纯 CLI 升级导致 404 的，原地补 `--web-only` 即刻恢复；/var/lib/cmesh 身份与令牌逐字节保留。
+理由：① PM-1 红线（docs/PLAN.md:441 定为不再讨论的产品边界）；② D79 教训否决 build-tag 双轨休眠代码；③ 诚实 404 + `--web-only`（设计，未实现）原地补装零成本；④ 需要面板的锚点升级时直接带上 Web 层加装旗标（§③ 设计，未实现），`current` 原子切换零空白窗。
+升级文档（rc4 Release Notes/README/packaging+deploy README）：纯成员机按原命令升级（二进制瘦身 ~1 MB 零动作）；`--panel` 锚点升级追加 Web 层加装旗标（未实现前用 `--web-root` 指向磁盘 Web 层）；已纯 CLI 升级导致 404 的，补上 Web 层即刻恢复；/var/lib/cmesh 身份与令牌逐字节保留。
 
 ## ② Web 层资产与 SHA256SUMS
 
@@ -51,7 +56,7 @@
 | 场景 | 行为 |
 |---|---|
 | 默认 | 仅装 CLI；不建 web/ |
-| --with-web / CMESH_WITH_WEB=1 | CLI+Web 双摘要校验 → 同一 stage 原子提交 → current 切换 |
+| 加装 Web 层旗标（未实现，命名见 §③ 设计）/ CMESH_WITH_WEB=1 | CLI+Web 双摘要校验 → 同一 stage 原子提交 → current 切换 |
 | --web-only（已装 CLI） | 只补同版本 web/；`CMESH_VERSION=latest` 时自动沿用 current 所指版本 |
 | --web-only 无 CLI | **拒绝 rc=1**：零网络请求、不建安装根、不留半成品 |
 | 互斥/非法组合 | rc=2 用法错误 |
@@ -86,7 +91,7 @@
 |---|---|---|
 | 1 | 二进制侧（去 embed、OpenRoot、404 JSON、--web-root、守卫重构） | 1–1.5 |
 | 2 | mkrelease --web-dir + 打包 + 守卫（7→9 行）+ 变异；build-release.sh 与静态审计兼容 | 1 |
-| 3 | 双安装器两层闭环（--with-web/--web-only/安全解包/权限/回滚/卸载）+ 两套单测 + mutation 表 | 1.5–2 |
+| 3 | 双安装器两层闭环（两层加装/补装旗标、安全解包/权限/回滚/卸载）+ 两套单测 + mutation 表 | 1.5–2 |
 | 4 | systemd + 地板四处联动 + CI Node 构建 + 文档 + decisions 记 D + 授权主机两层实测 | 1–1.5 |
 
 ## ⑧ 风险与缓解

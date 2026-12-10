@@ -6,7 +6,7 @@
 组成一张私有 mesh。装上之后设备之间互相发现、互传文件、互发消息、互测延迟，
 如同插进同一台交换机：
 
-- **零 root**：纯用户态，不碰 TUN，不需要 `CAP_NET_ADMIN`
+- **零 root**：产品进程自身纯用户态——不碰 TUN、不需要 `CAP_NET_ADMIN`
 - **零入站端口**：客户端只出站连到发现节点，不需要安全组、不需要端口映射
 - **零第三方**：没有云端注册、没有 CA、没有账号中心；身份就是设备自己的密钥
 
@@ -23,33 +23,34 @@
 
 发布页提供各平台静态二进制与 SHA256SUMS 校验清单。安装三步（下载 → 校验 → 落盘）：
 
-> **当前只有 prerelease `v1.0.0-rc1`**（仓库里没有正式 release）。
+> **当前只有 prerelease（最新 `v1.0.0-rc3`）**，仓库里没有正式 release。
 > 所以下面用**版本化地址**——`releases/latest/download/...` 只有在存在正式
-> release 时才可用，现在指过去是 404。
-> **darwin/amd64 与 windows 资产尚未上传**，linux/amd64、linux/arm64、
-> darwin/arm64 可用；下文按你的平台选对应文件名。
+> release 时才可用，现在指过去是 404。六个平台的资产都已上传；下文按你的
+> 平台选对应文件名。
 
 ```bash
 # ① 下载（按你的系统与架构选一个）
 #    linux/amd64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc1/cmesh-v1.0.0-rc1-linux-amd64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-linux-amd64
 #    linux/arm64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc1/cmesh-v1.0.0-rc1-linux-arm64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-linux-arm64
+#    darwin/amd64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-darwin-amd64
 #    darwin/arm64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc1/cmesh-v1.0.0-rc1-darwin-arm64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc1/SHA256SUMS
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-darwin-arm64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/SHA256SUMS
 
 # ② 校验完整性——不匹配就不要装
-sha256sum -c SHA256SUMS --ignore-missing
+sha256sum -c SHA256SUMS --ignore-missing      # macOS 用 shasum -a 256 -c SHA256SUMS --ignore-missing
 
 # ③ 安装到 PATH 上的目录
-install -m 0755 cmesh-v1.0.0-rc1-linux-amd64 ~/.local/bin/cmesh
+install -m 0755 cmesh-v1.0.0-rc3-linux-amd64 ~/.local/bin/cmesh
 ```
 
-> `--ignore-missing` 是必要的：当前 `SHA256SUMS` 里还列着几个**尚未上传**的
-> 文件（darwin/amd64、windows 等），没有它这一条校验会直接报错中断。
-> 但也请注意——它同时意味着「清单里有、实际没有」不会被发现。请确认你
-> 下载的那一行在校验输出里显示为 `OK`。
+> `--ignore-missing` 是必要的：你只下载了**一个**平台的二进制，而 `SHA256SUMS`
+> 覆盖除自身外的全部产物，没有它这一条校验会报「No such file」中断。但它同时
+> 意味着「清单里有、实际没有」不会被发现——请确认你**下载的那一行**在输出里
+> 显示为 `OK`。
 
 也可以自行构建（无 CGO、单静态二进制）：
 
@@ -78,7 +79,7 @@ go run ./tools/mkrelease --in dist/bin --out dist/release --version v1.0.0
 > 副本——GitHub 的 `releases/latest/download/<name>` 只认名字里带 `latest` 的资产，
 > 有了这个副本，等正式 release 发布后 `latest` 地址就能直取。
 > **注意**：该地址只在**存在非 prerelease 的正式 release** 时才可用；
-> 当前只有 prerelease `v1.0.0-rc1`，所以 §1 走的是版本化地址。
+> 当前只有 prerelease（最新 `v1.0.0-rc3`），所以 §1 走的是版本化地址。
 
 
 ## 2. 三步组网
@@ -96,7 +97,8 @@ cmesh account device-add --device-passphrase <口令> --account-passphrase <口�
 cmesh serve-discovery --addr 0.0.0.0:18090 --announce <公网IP>:18090 \
     --device-passphrase <口令> --account-pub <账号公钥> --panel
 #   --account-pub：让锚点能验证成员证书与团队凭证（`cmesh account show` 打印）
-#   --panel：开启可视化面板（终端会打印面板地址与令牌）
+#   --panel：开启可视化面板（终端会打印面板地址与令牌）；页面本身是磁盘上的
+#     Web 层，要能打开 /panel 还需装好它——见下方「面板与 Web 层」
 
 # ② 另一台机器（容器、受限沙箱都行）—— 方式 A：团队凭证，一条命令入网
 cmesh join --cred <凭证串> --device-passphrase <口令> --listen 0.0.0.0:18090
@@ -120,6 +122,8 @@ cmesh account authorize --pub <对端公钥> --account-passphrase <口令>
 cmesh join --listen 0.0.0.0:18090 --device-passphrase <口令> <invite-string>
 #   邀请串由 `cmesh invite --state <目录> --disc 127.0.0.1:18090 \
 #     --account-passphrase <口令>` 打印；它必须放在旗标之后
+#   （锚点地址是私网/回环地址时，这条 join 还要带上下文里的
+#     CMESH_ALLOW_PRIVATE_DISCOVERY=1——见下方「私网 / 回环锚点」）
 ```
 
 `cmesh join` 加入并常驻，持续打印实时成员视图。
@@ -127,6 +131,75 @@ cmesh join --listen 0.0.0.0:18090 --device-passphrase <口令> <invite-string>
 > **状态目录**：以上命令默认用 `~/.cmesh`；想放别处，每个命令都要带 `--state <目录>`
 >（`cmesh account show` 用 `--state`，`cmesh invite` 也用——漏一个就会去读默认目录，
 > 报「account.json not found」）。
+
+### 私网 / 回环锚点：`CMESH_ALLOW_PRIVATE_DISCOVERY`
+
+发现地址默认只接受公网 IP——解析到回环、私网（10/8、172.16/12、192.168/16）、
+链路本地的发现源一律被拒。这是一条 SSRF 防线：发现地址是操作员敲进命令行的，
+默认不许它指向本机或内网。锚点跑在私网或本机上时，成员会在第一关就死掉：
+
+```
+cmesh: could not enroll at the discovery node: disallowed host "127.0.0.1"
+```
+
+唯一的开关是**环境变量**（不是旗标——join、msg、send-to、run、mesh ping 每
+条命令各自解析旗标，而这个开关要对所有拨锚点的命令生效）：
+
+```bash
+CMESH_ALLOW_PRIVATE_DISCOVERY=1 cmesh join --cred <凭证串> --device-passphrase <口令> --listen 0.0.0.0:18090
+```
+
+取值 `1` / `true` / `yes` / `on`（大小写不敏感）；只放在**拨锚点的那一侧**
+（成员进程），锚点自己不需要。实测：
+
+| 写法 | 结果 |
+|---|---|
+| 不设开关，发现地址 `127.0.0.1:18090` | rc=1，`disallowed host "127.0.0.1"` |
+| 设开关，发现地址 `127.0.0.1:18090` | 正常入网，成员视图上线 |
+| 设开关，发现地址写 `localhost` | 仍被拒（`disallowed host "localhost"`）——写 IP，别写这个名字 |
+
+把开关想成「这张网就跑在私网里」的总闸：开着它，解析到回环/私网/链路本地的
+发现地址都会被接受，**同网段的任何一台机器都可以是那个地址背后的锚点**。
+保留段与文档段地址（TEST-NET、240.0.0.0/4、100.64.0.0/10 等）即使开了开关
+也依旧被拒。不要在一台同时要连公网锚点的机器上全局导出它。
+
+### 面板与 Web 层（`--panel` + `--web-root`）
+
+`--panel` 打开两样东西：面板的数据端点 `/api/mesh`（令牌鉴权），和 `/panel`
+这个页面路由。页面本身不在二进制里——Web 层是磁盘上的一个目录
+（`index.html` + `panel-lite.html` + `assets/`），锚点按这个优先级找它：
+
+1. `--web-root <目录>`（旗标）
+2. `CMESH_WEB_ROOT` 环境变量（systemd 场景：路径、令牌都不进命令行）
+3. 可执行文件同目录下的 `web/`（自动探测）
+
+三个都没有也能启动：`/panel` 会回一张诚实的 404 JSON
+（`web_ui_not_installed`），组网与 `/api/mesh` 照常。补装 Web 层**不需要重启**
+（伺服层按请求重读磁盘）。注意：404 文案会提示用一个安装旗标装 Web 层，**那个
+旗标目前并不存在**（两层安装器还在设计稿阶段，见
+`docs/design/TWO-LAYER-INSTALL.md`）；现在装 Web 层的途径就是上面三个来源之一。
+
+发布页目前没有打包好的 Web 层资产，自己构建一份：
+
+```bash
+git clone https://github.com/muzimu217/container-mesh
+cd container-mesh/web && npm ci && npm run build     # 产物在 web/dist/
+# 然后把锚点命令加上： --web-root /路径/container-mesh/web/dist
+```
+
+装好后的验收（在锚点本机）：
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -L http://127.0.0.1:18090/panel      # 200（308 → /panel/）
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18090/panel-lite    # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18090/api/mesh      # 401（无令牌）
+curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Panel-Token: <令牌>' \
+    http://127.0.0.1:18090/api/mesh                                            # 200
+```
+
+令牌来源：`--panel` 不带 `--panel-token` 时生成一个并在 stderr 打印**一次**；
+正式部署用 `--panel-token-file` 或 `CMESH_PANEL_TOKEN`——别把令牌放进命令行，
+同机任何用户都能从 `/proc/<pid>/cmdline` 读到它。
 
 ## 3. 网里能做什么
 
@@ -137,10 +210,10 @@ cmesh join --listen 0.0.0.0:18090 --device-passphrase <口令> <invite-string>
 |---|---|---|
 | 看全网 | `cmesh serve-discovery --panel` | 驾驶舱面板（3D 名册视图、成员名册、四维状态核验）；离线设备**保留在名册里**，不除名。极简版在 `/panel-lite` |
 | 看状态 | `cmesh status --json --device-passphrase <口令>` | 读取已验证名册；默认 reachability 为 `unknown`，不会把端点候选当成已拨通。加 `--probe <deviceID>` 才执行一次真实 mTLS/QUIC 直连探针，输出 `direct` 或 `degraded` 与失败原因；当前不伪造 `relay-only` |
-| 测延迟 | `cmesh mesh ping --device-passphrase <口令> --count 10 --interval 100ms <deviceID>` | QUIC echo RTT，最小 100ms 间隔，最多 1000 包，输出丢包与 p50/p95；非 ICMP；当前仅 direct QUIC |
-| 测吞吐 | `cmesh bench --device-passphrase <口令> --size 100MB --rate 0 <deviceID>` | 独立 direct QUIC 测试流，双向吞吐；不写业务文件，QUIC 重传计数不可观测时明确输出 `n/a`；当前无 mesh relay bench |
+| 测延迟 | `cmesh mesh ping --device-passphrase <口令> --count 10 --interval 100ms <deviceID>` | QUIC echo RTT，最小 100ms 间隔，最多 1000 包，输出丢包与 p50/p95；非 ICMP；直连优先，直连不可达自动走中继干道（末尾标明 `link=direct` / `link=relay via=<设备ID>`） |
+| 测吞吐 | `cmesh bench --device-passphrase <口令> --size 100MB --rate 0 <deviceID>` | 独立吞吐测试流，双向；不写业务文件，QUIC 重传计数不可观测时明确输出 `n/a`；与 ping 同一套直连优先路由，经中继时输出 `link=relay` |
 | 发消息 | `cmesh msg --device-passphrase <口令> --text "…" <deviceID>` | 对端常驻进程实时打印 |
-| 传文件 | `cmesh send-to --device-passphrase <口令> --file PATH <deviceID>` | 直连流式传输，sha256 校验；**仅常规文件** |
+| 传文件 | `cmesh send-to --device-passphrase <口令> --file PATH <deviceID>` | 流式传输（直连优先，不通走中继），sha256 校验；**仅常规文件** |
 | 传目录 | `cmesh send --relay ws://<锚点>:18090/ws --code <配对码> --file DIR` / `cmesh recv --relay ws://<锚点>:18090/ws --code <配对码> --out DIR` | 走 relay 配对通道：目录按 tar 打包，权限逐位保留（0700 不会被放宽成 0755） |
 | 远程诊断 | `cmesh run <deviceID> @info` | 内置只读动词（`@info/@disk/@mem/@cat/@ls`），退出码透传 |
 
@@ -152,13 +225,16 @@ cmesh join --listen 0.0.0.0:18090 --device-passphrase <口令> <invite-string>
 
 - 端到端组网：三台设备互相可见、互拨、互传（100 MB 实测 72.3 MB/s）
 - 成员离线/上线可见性：秒级收敛（实测下线 0.01–1.12s、恢复 0.25–3.09s，含慢消费者形态）
-- 面板：401/200 鉴权正确、**零外部引用**（外壳 + 已入库的构建产物：JS ~996 KB / CSS ~64 KB）、上下线跟随秒级
+- 中继兜底：直连不可达的成员经干道中转——锚点 `--relay-trunk` 开启，成员
+  `--relay-trunk <地址> --relay-trunk-id <干道设备ID>` 挂载；`mesh ping`/`bench`
+  /`send-to` 都能在中继路径上工作（ping 标 `link=relay via=<干道设备ID>`，
+  bench 标 `link=relay`；真机两跳记录见 `docs/ROUND-LOG.md`）
+- 面板：401/200 鉴权正确、**零外部引用**（构建产物在磁盘 Web 层，二进制零内嵌）、上下线跟随秒级
 - 目录传输权限语义：0755/0750/0700/0600/0400 与目录模式逐位保留
 - 429 限流退避、握手错误文案、面板令牌鉴权：均已闭环
 
 **明确未做到**（不藏着）：
 
-- 中继路由（R-3.2/R-3.3）与增量视图：**尚未实现**，S3 全受限场景暂靠人工转发兜底
 - 组网内的**断点续传**仍待实现（`docs/REQUIREMENTS.md` R-4.2 记录为「待 PR-M5」）；断点续传目前只在 relay 配对通道可用
 
 ### ★ 本地跑全量测试：`-p 4`，不要照抄 CI 的命令行
@@ -204,6 +280,10 @@ CI 跑的是 `go test ./... -race -count=1`（全并行）。**CI runner 只有 
 - 发现节点**受信任在线，但不被信任诚实**：它可以拒绝服务，但不能伪造成员
   （证书由账号私钥签发，客户端逐个校验）
 - 成员视图里的「在线」「有端点」「已拨号成功」是三件不同的事，UI 不会混为一谈
+- 面板与名册里关于成员环境的信息（是否 root、能否开 TUN、容器运行时等）是
+  成员进程对**自身环境**的自报（随签名的 announce 传播）；网络无法核验一台
+  成员自述的权限——把它当成员自证，不是事实核验。「零 root」说的是产品进程
+  自身以普通用户权限运行，不依赖成员的自述
 - 加密分两层：每跳会话 TLS + 端到端签名帧，中转节点看不到内容
 - 面板的数据接口需要令牌；**未配置令牌的节点根本不会挂载面板路由**
 
