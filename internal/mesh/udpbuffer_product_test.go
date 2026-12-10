@@ -61,9 +61,16 @@ func TestTheProductAsksForTheBufferOnItsOwnSocket(t *testing.T) {
 
 	granted, shortfall := requestUDPReceiveBuffer(conn)
 
-	// ★ THE PRODUCT MUST HAVE ASKED. If it did not, the grant is the
-	// default one and the socket cannot hold a burst.
-	if granted <= before {
+	// ★ THE PRODUCT MUST HAVE ASKED. The discriminating case is a kernel
+	// whose default grant sits BELOW the target: there, not-asking leaves
+	// the default and asking escalates. On a kernel whose autotuning
+	// already grew the buffer past the target (some sandboxes ship 13-25
+	// MiB defaults), asking for the target can only SHRINK the number and
+	// the two states are indistinguishable by size — there the floor and
+	// read-back assertions below carry the check, and the escalation is
+	// not required (asking for less than autotuning already gives is
+	// semantically a no-op, not a defect).
+	if before < udpBufferTargetBytes && granted <= before {
 		t.Fatalf("★ THE DEFECT: the product asked for %d bytes and the kernel granted "+
 			"%d — the same as the %d it granted before the request. The socket never "+
 			"asked for the buffer this path needs", udpBufferTargetBytes, granted, before)

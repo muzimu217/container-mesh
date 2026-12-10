@@ -286,7 +286,11 @@ func TestTheRelaySocketsAskForTheBufferTheRelayNeeds(t *testing.T) {
 	t.Logf("the product's socket got %d bytes of receive buffer (without the request it would have got %d)",
 		granted, before)
 
-	if granted <= before {
+	// The discriminating case needs a default grant BELOW the target (see
+	// the same reasoning in udpbuffer_product_test.go): on autotuned
+	// kernels the ask cannot change the number, and the floor below is
+	// the assertion that carries the check there.
+	if before < udpBufferTargetBytes && granted <= before {
 		t.Fatalf("★ THE DEFECT: the product asked for %d bytes and the kernel granted "+
 			"%d — the same as the %d it granted WITHOUT the request. The socket "+
 			"never asked for the buffer this path needs", udpBufferTargetBytes,
