@@ -232,8 +232,11 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             {/* Container Roster List with Interactive Filter Tabs */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-700">
-                  {selectedZone ? '区域内嵌容器节点 (点击定位地球坐标)' : '全球在册节点列表 (点击旋转地球定位)'}
+                <span
+                  className="text-xs font-medium text-slate-700 cursor-help"
+                  title={selectedZone ? '点击定位地球坐标' : '点击旋转地球定位'}
+                >
+                  {selectedZone ? '区域内嵌容器节点' : '全球在册节点列表'}
                 </span>
                 <span className="text-[11px] font-mono text-slate-500 tabular-nums">
                   {filteredMembers.length} / {meshData.members.length}
@@ -480,8 +483,11 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     </span>
                   </div>
                 ) : (
-                  <div className="mt-1.5 text-[11px] text-slate-500">
-                    暂无测量（首个心跳完成后出现）
+                  <div
+                    className="mt-1.5 text-[11px] text-slate-500 cursor-help"
+                    title="首个心跳完成后出现"
+                  >
+                    暂无测量
                   </div>
                 )}
 
@@ -656,17 +662,18 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             {/* Verified Userspace Operations Workbench (Message, File, RTT, Controlled Command) */}
             <div className="p-3 border border-slate-200 rounded-md bg-white space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <span
+                  className="text-xs font-semibold text-slate-800 flex items-center gap-1.5 cursor-help"
+                  title={
+                    selectedDevice.online
+                      ? '该面板只读展示实时名册。RTT、消息、文件和远程命令请使用对应的 CLI；浏览器动作接口尚未提供。'
+                      : '当前容器处于离线状态（仍在名册中），面板只读；需要操作时请在设备上使用 CLI。'
+                  }
+                >
                   <ShieldCheck className="w-4 h-4 text-sky-600" />
                   <span>容器间直接操作 (已完成底层能力)</span>
                 </span>
                 <span className="text-[11px] font-mono text-slate-400">Userspace Data Plane</span>
-              </div>
-
-              <div className="p-2.5 bg-slate-100 rounded text-xs text-slate-600">
-                {selectedDevice.online
-                  ? '该面板只读展示实时名册。RTT、消息、文件和远程命令请使用对应的 CLI；浏览器动作接口尚未提供。'
-                  : '当前容器处于离线状态（仍在名册中），面板只读；需要操作时请在设备上使用 CLI。'}
               </div>
             </div>
           </div>
@@ -680,7 +687,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
           className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <span>网络诊断与同步状态抽屉 (按需展开)</span>
+            <span title="按需展开" className="cursor-help">
+              网络诊断与同步状态抽屉
+            </span>
             {meshData.is_cached && (
               <span className="text-amber-700 font-mono font-semibold">▲ 缓存快照模式</span>
             )}

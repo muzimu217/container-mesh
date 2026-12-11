@@ -505,10 +505,12 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           </div>
 
           {/* Hero Stat 2: Real-Time Up/Down Bandwidth */}
-          <div className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}>
+          <div
+            className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}
+            title="用户态加密流 · 零 root / 零 TUN · 纯用户态直连与中继聚合"
+          >
             <div className="flex items-center justify-between text-xs">
               <span className={textMutedClass}>全网实时上下行速率</span>
-              <span className={`font-mono text-[11px] ${textMutedClass}`}>用户态加密流</span>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2 font-mono tabular-nums">
               <div>
@@ -557,9 +559,6 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   )}
                 </div>
               </div>
-            </div>
-            <div className={`mt-2 text-[11px] font-mono tabular-nums ${textMutedClass}`}>
-              零 root / 零 TUN · 纯用户态直连与中继聚合
             </div>
           </div>
 
@@ -810,8 +809,11 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
             >
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-sky-500" />
-                <span className={`font-semibold ${textPrimaryClass}`}>
-                  2D 组网连通关系简图（点击任意节点可展开右侧下钻详情）
+                <span
+                  className={`font-semibold ${textPrimaryClass} cursor-help`}
+                  title="点击任意节点可展开右侧下钻详情"
+                >
+                  2D 组网连通关系简图
                 </span>
               </div>
               <div
@@ -1052,11 +1054,14 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           </div>
                         </div>
                         ) : (
-                          <div
-                            className={`mt-3.5 pt-3 border-t text-[11px] font-mono flex items-center gap-1.5 ${textMutedClass} ${dividerClass}`}
-                          >
-                            <Cpu className="w-3 h-3 shrink-0" />
-                            <span>运行时指标未采集 · cmesh 不采集节点遥测（身份 / 存活 / 端点 / 传输照常上报）</span>
+                          <div className={`mt-3.5 pt-3 border-t ${dividerClass}`}>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-mono ${subtleBgClass} ${textMutedClass} cursor-help`}
+                              title="运行时指标未采集 · cmesh 不采集节点遥测（身份 / 存活 / 端点 / 传输照常上报）"
+                            >
+                              <Cpu className="w-3 h-3 shrink-0" />
+                              <span>{NOT_COLLECTED}</span>
+                            </span>
                           </div>
                         )}
 
@@ -1388,42 +1393,54 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                               />
                             );
                           })}
-                          {(t.pingSeriesDirect ?? []).length === 0 && (
-                            <span className={`text-[10px] font-mono ${textMutedClass}`}>
-                              RTT 序列 {NOT_COLLECTED}
-                            </span>
-                          )}
                         </div>
 
                         <div className="flex items-center gap-4 font-mono text-xs tabular-nums shrink-0">
-                          <div>
-                            <span className={textMutedClass}>SLA: </span>
-                            <span className={textMutedClass}>
-                              {t.slaPercent != null ? `${t.slaPercent}%` : NOT_COLLECTED}
-                            </span>
-                          </div>
-                          <div>
-                            <span className={textMutedClass}>丢包: </span>
+                          {t.slaPercent == null &&
+                          t.packetLossPercent == null &&
+                          avgRtt == null ? (
                             <span
-                              className={
-                                t.packetLossPercent != null && t.packetLossPercent > 0.5
-                                  ? 'text-amber-500'
-                                  : textPrimaryClass
-                              }
+                              className={`text-[10px] font-mono ${textMutedClass} cursor-help`}
+                              title="SLA / 丢包 / RTT 序列均未采集 · cmesh 不采集节点遥测（身份 / 存活 / 端点 / 传输照常上报）"
                             >
-                              {!m.online
-                                ? '—'
-                                : t.packetLossPercent != null
-                                ? `${t.packetLossPercent}%`
-                                : NOT_COLLECTED}
+                              SLA / 丢包 / RTT {NOT_COLLECTED}
                             </span>
-                          </div>
-                          <div className="w-20 text-right">
-                            <span className={textMutedClass}>RTT: </span>
-                            <span className={`font-bold ${textPrimaryClass}`}>
-                              {!m.online ? '离线' : avgRtt != null ? `${avgRtt}ms` : NOT_COLLECTED}
-                            </span>
-                          </div>
+                          ) : (
+                            <>
+                              <div>
+                                <span className={textMutedClass}>SLA: </span>
+                                <span className={textMutedClass}>
+                                  {t.slaPercent != null ? `${t.slaPercent}%` : NOT_COLLECTED}
+                                </span>
+                              </div>
+                              <div>
+                                <span className={textMutedClass}>丢包: </span>
+                                <span
+                                  className={
+                                    t.packetLossPercent != null && t.packetLossPercent > 0.5
+                                      ? 'text-amber-500'
+                                      : textPrimaryClass
+                                  }
+                                >
+                                  {!m.online
+                                    ? '—'
+                                    : t.packetLossPercent != null
+                                    ? `${t.packetLossPercent}%`
+                                    : NOT_COLLECTED}
+                                </span>
+                              </div>
+                              <div className="w-20 text-right">
+                                <span className={textMutedClass}>RTT: </span>
+                                <span className={`font-bold ${textPrimaryClass}`}>
+                                  {!m.online
+                                    ? '离线'
+                                    : avgRtt != null
+                                    ? `${avgRtt}ms`
+                                    : NOT_COLLECTED}
+                                </span>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
                     );
@@ -1489,7 +1506,10 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           {t.osDistro && t.kernelArch ? `${t.osDistro} (${t.kernelArch})` : NOT_COLLECTED}
                         </div>
                       </div>
-                      <span className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${subtleBgClass} ${textMutedClass}`}>
+                      <span
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${subtleBgClass} ${textMutedClass} cursor-help`}
+                        title="此面板只读展示实时名册与连接状态。RTT、消息、文件和远程命令请使用 cmesh CLI；浏览器动作接口尚未提供。"
+                      >
                         只读名册
                       </span>
                     </div>
@@ -1611,10 +1631,12 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                   中继通道" — names from the prototype's fictional
                                   topology, shown for real devices that may be
                                   none of those things. */}
-                              <span className={textMutedClass}>
+                              <span
+                                className={`${textMutedClass} cursor-help`}
+                                title="cmesh 只测 RTT，不采集运行时指标"
+                              >
                                 延迟序列：{t.pingSeriesDirect?.length ? '有样本' : NOT_COLLECTED}
                               </span>
-                              <span className={textMutedClass}>cmesh 只测 RTT，不采集运行时指标</span>
                             </div>
                           </div>
                         ) : (
@@ -1738,12 +1760,8 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                       </div>
                     </div>
 
-                    {/* Browser dashboard is read-only; operations use CLI. */}
-                    <div className={`p-3 rounded-xl space-y-2.5 ${subtleBgClass}`}>
-                      <div className={`text-xs ${textMutedClass}`}>
-                        此面板只读展示实时名册与连接状态。RTT、消息、文件和远程命令请使用 cmesh CLI；浏览器动作接口尚未提供。
-                      </div>
-                    </div>
+                    {/* Browser dashboard is read-only; operations use CLI.
+                        The sentence lives on the 只读名册 chip's hover title. */}
 
                     {/* Collapsible Container Internal Configuration — ★ renders
                         ONLY when the member announced its environment (signed
