@@ -20,13 +20,22 @@ import (
 // this platform", never a fabricated false.
 //
 // Called ONCE at join startup: every fact here is static for the life of
-// the process (the build does not change, the cgroup does not move), so
-// the announce can ride the cached report on every heartbeat.
+// the process (the build does not change, the cgroup does not move, and
+// the machine's hardware spec — hostname, core count, total memory, the
+// state directory's disk — does not either), so the announce can ride the
+// cached report on every heartbeat.
 func CollectEnvReport(version string) *MemberEnv {
 	env := &MemberEnv{Version: version, OSArch: runtime.GOOS + "/" + runtime.GOARCH}
 	env.Runtime = detectContainerRuntime()
 	root := os.Geteuid() == 0
 	env.Root = &root
+	// Static hardware spec. hostname and the core count exist on every
+	// platform; the memory total and the disk total have a readable source
+	// on Linux and macOS only. A helper returning 0/"" means "not readable
+	// here" and omitempty drops the key — absence, never a fabricated zero.
+	env.Hostname, _ = os.Hostname()
+	env.CPUCores = runtime.NumCPU()
+	env.MemTotalBytes = memTotalBytes()
 	if runtime.GOOS == "linux" {
 		capNetAdmin := hasCapNetAdmin()
 		env.CapNetAdmin = &capNetAdmin
@@ -37,6 +46,7 @@ func CollectEnvReport(version string) *MemberEnv {
 	if wd, err := os.Getwd(); err == nil {
 		env.Workdir = wd
 	}
+	env.DiskTotalBytes = diskTotalBytes(env.Workdir)
 	return env
 }
 

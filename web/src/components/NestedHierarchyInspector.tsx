@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MeshApiResponse, MeshMember } from '../data/meshSnapshots';
+import { panelToken } from '../data/liveMesh';
 import {
   Layers,
   Server,
@@ -13,6 +14,23 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
+
+// The body of POST /api/probe (internal/relay/probe_api.go). reachable=false
+// carries the dial's failure text in error — the sentence is displayed
+// verbatim, never turned into a number.
+interface ProbeApiResponse {
+  device_id: string;
+  reachable: boolean;
+  rtt_ms: number;
+  measured_at: string;
+  error?: string;
+}
+
+// formatGiB renders a byte count from the static hardware spec in GiB
+// with one decimal. The spec rows only render when the member reported
+// them, so this runs on real measurements only — never as filler.
+const formatGiB = (bytes: number): string =>
+  `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
 
 interface NestedHierarchyInspectorProps {
   meshData: MeshApiResponse;
@@ -35,8 +53,58 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
   const [showConfigAccordion, setShowConfigAccordion] = useState<boolean>(false);
   const [showDiagnosticsDrawer, setShowDiagnosticsDrawer] = useState<boolean>(false);
 
+  // On-demand probe state. Result and error belong to ONE click on ONE
+  // device: selecting another member clears them, so a stale number is
+  // never displayed next to the wrong row.
+  const [probing, setProbing] = useState<boolean>(false);
+  const [probeResult, setProbeResult] = useState<ProbeApiResponse | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setProbing(false);
+    setProbeResult(null);
+    setProbeError(null);
+  }, [selectedDeviceId]);
+
   const selectedZone = meshData.zones.find((z) => z.zone_id === selectedZoneId) || null;
   const selectedDevice = meshData.members.find((m) => m.device_id === selectedDeviceId) || null;
+
+  // runProbe fires one real measurement: the anchor dials this member's
+  // announced endpoint over QUIC and times it. A failure is shown as the
+  // server's own sentence — the refusal for an endpointless member and a
+  // dead endpoint's dial error are both real answers, and inventing a
+  // number for either is exactly what this panel must not do.
+  const runProbe = async () => {
+    if (!selectedDevice || probing) return;
+    setProbing(true);
+    setProbeResult(null);
+    setProbeError(null);
+    try {
+      const headers: Record<string, string> = {};
+      const token = panelToken();
+      if (token) headers['X-Panel-Token'] = token;
+      const res = await fetch(`/api/probe?device=${encodeURIComponent(selectedDevice.device_id)}`, {
+        method: 'POST',
+        headers,
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as ProbeApiResponse;
+        if (data.reachable) {
+          setProbeResult(data);
+        } else {
+          setProbeError(data.error || '拨号失败（服务端未给出原因）');
+        }
+      } else {
+        const text = (await res.text()).trim();
+        setProbeError(text || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      setProbeError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setProbing(false);
+    }
+  };
 
   const filteredMembers = meshData.members.filter((m) => {
     if (selectedZoneId && m.zone_id !== selectedZoneId) return false;
@@ -384,7 +452,12 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                 exchange (send → ACK, the member's clock), one beat stale by
                 construction and labelled as such. An absent key means the
                 first heartbeat has not finished; the module says so instead
-                of inventing a number. */}
+                of inventing a number.
+                The 立即探测 button is the operator's "measure it again NOW,
+                from HERE": POST /api/probe makes the anchor dial this
+                member's announced endpoint over QUIC and time it. A refused
+                probe (endpointless member, dead endpoint) shows the
+                server's own sentence — never a substitute number. */}
             {selectedDevice.online && (
               <div className="p-3 border border-slate-200 rounded-md bg-white">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
@@ -411,6 +484,51 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     暂无测量（首个心跳完成后出现）
                   </div>
                 )}
+
+                {/* On-demand probe: one click, one real anchor-side dial.
+                    Disabled while a probe is in flight — one measurement at
+                    a time, on the server as well (it refuses a second
+                    concurrent probe). */}
+                <div className="mt-2.5 pt-2.5 border-t border-slate-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      onClick={runProbe}
+                      disabled={probing}
+                      title="锚点本机向该成员已公告端点发起一次 QUIC 直连拨号并计时；无公告端点的成员会被明确拒绝，不产生编造数值"
+                      className={`px-2.5 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
+                        probing
+                          ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                          : 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
+                      }`}
+                    >
+                      {probing ? '探测中…' : '立即探测'}
+                    </button>
+                    {probeResult && (
+                      <span className="text-[10px] font-mono text-slate-400 cursor-help truncate">
+                        锚点实拨 · {probeResult.measured_at.replace('T', ' ').slice(0, 19)}
+                      </span>
+                    )}
+                  </div>
+                  {probeResult && (
+                    <div className="mt-1.5 flex items-baseline gap-2">
+                      <span className="font-mono text-xl font-bold text-slate-900">
+                        {probeResult.rtt_ms.toFixed(1)}
+                      </span>
+                      <span className="text-xs text-slate-500">ms</span>
+                      <span
+                        className="text-[10px] font-mono text-slate-400 cursor-help"
+                        title="锚点 → 该成员已公告端点的 QUIC 直连拨号实测耗时（握手 + hello/ack 往返）"
+                      >
+                        锚点本次实拨
+                      </span>
+                    </div>
+                  )}
+                  {probeError && (
+                    <div className="mt-1.5 text-[11px] text-amber-700 break-words">
+                      {probeError}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -418,11 +536,14 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                 ★ RENDERS ONLY WHEN THE MEMBER REPORTED ITS ENVIRONMENT. The
                 member's signed announce carries a self-report of the facts its
                 own process can read (build version, runtime detection, uid,
-                capabilities, cgroup memory limit, working directory); a member
+                capabilities, cgroup memory limit, working directory, and the
+                machine's static hardware spec: hostname, cores, total memory,
+                state-directory disk — read once at join); a member
                 without one gets NO block at all — never rows of 未采集. The
                 fields that cannot be honestly collected from inside a member
                 (image name, CPU quota) have no row: they were deleted from the
-                schema, not hidden. */}
+                schema, not hidden. Every row below renders only when its key
+                arrived. */}
             {selectedDevice.container_config && (
             <div className="border border-slate-200 rounded-md overflow-hidden bg-white">
               <button
@@ -486,6 +607,38 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                         <span className="text-slate-400 block text-[10px]">cgroup 内存上限</span>
                         <span className="text-slate-800">
                           {selectedDevice.container_config.memory_limit}
+                        </span>
+                      </div>
+                    )}
+                    {selectedDevice.container_config.hostname && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">主机名</span>
+                        <span className="text-slate-800 truncate block">
+                          {selectedDevice.container_config.hostname}
+                        </span>
+                      </div>
+                    )}
+                    {selectedDevice.container_config.cpu_cores !== undefined && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">逻辑核数</span>
+                        <span className="text-slate-800">
+                          {selectedDevice.container_config.cpu_cores} 核
+                        </span>
+                      </div>
+                    )}
+                    {selectedDevice.container_config.mem_total_bytes !== undefined && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">内存总量</span>
+                        <span className="text-slate-800">
+                          {formatGiB(selectedDevice.container_config.mem_total_bytes)}
+                        </span>
+                      </div>
+                    )}
+                    {selectedDevice.container_config.disk_total_bytes !== undefined && (
+                      <div>
+                        <span className="text-slate-400 block text-[10px]">磁盘总量（状态目录所在盘）</span>
+                        <span className="text-slate-800">
+                          {formatGiB(selectedDevice.container_config.disk_total_bytes)}
                         </span>
                       </div>
                     )}

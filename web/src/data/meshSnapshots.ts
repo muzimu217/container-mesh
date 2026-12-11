@@ -20,6 +20,13 @@ export interface ContainerInternalConfig {
   cap_net_admin?: boolean;
   tun_device?: boolean;
   OS_arch?: string;
+  // Static hardware spec from the member's signed self-report, read once
+  // at join. Each field is absent (undefined) when the member's platform
+  // could not read it — the row is hidden, never shown as a fake zero.
+  hostname?: string;
+  cpu_cores?: number;
+  mem_total_bytes?: number;
+  disk_total_bytes?: number;
   memory_limit?: string;
   workdir?: string;
 }

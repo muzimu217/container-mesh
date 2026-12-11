@@ -44,14 +44,18 @@ import (
 func TestThePayloadOmitsWhatItNeverMeasured(t *testing.T) {
 	no := false
 	reported := &discovery.MemberEnv{
-		Version:     "abc1234",
-		Runtime:     "docker",
-		Root:        &no,
-		CapNetAdmin: &no,
-		Tun:         &no,
-		MemMaxBytes: 4 * 1024 * 1024 * 1024,
-		Workdir:     "/srv/mesh",
-		OSArch:      "linux/amd64",
+		Version:        "abc1234",
+		Runtime:        "docker",
+		Root:           &no,
+		CapNetAdmin:    &no,
+		Tun:            &no,
+		MemMaxBytes:    4 * 1024 * 1024 * 1024,
+		Workdir:        "/srv/mesh",
+		OSArch:         "linux/amd64",
+		Hostname:       "mesh-node-1",
+		CPUCores:       8,
+		MemTotalBytes:  16 * 1024 * 1024 * 1024,
+		DiskTotalBytes: 512 * 1024 * 1024 * 1024,
 	}
 	rows := []PanelMember{
 		{
@@ -91,6 +95,12 @@ func TestThePayloadOmitsWhatItNeverMeasured(t *testing.T) {
 			cc := m.ContainerConfig
 			if cc.Runtime != "docker" || cc.Version != "abc1234" || cc.OSArch != "linux/amd64" || cc.Workdir != "/srv/mesh" {
 				t.Fatalf("%s: container_config drifted from the member's own report: %+v", m.DisplayName, cc)
+			}
+			// The static hardware spec passes through verbatim too: the
+			// member measured it once at join; the panel must not lose or
+			// round it.
+			if cc.Hostname != "mesh-node-1" || cc.CPUCores != 8 || cc.MemTotalBytes != 16*1024*1024*1024 || cc.DiskTotalBytes != 512*1024*1024*1024 {
+				t.Fatalf("%s: container_config lost the static spec: %+v", m.DisplayName, cc)
 			}
 			if (cc.Root != nil && *cc.Root) || (cc.CapNetAdmin != nil && *cc.CapNetAdmin) || (cc.TUNDevice != nil && *cc.TUNDevice) {
 				t.Fatalf("%s: container_config claims privileges the member did not report: %+v", m.DisplayName, cc)

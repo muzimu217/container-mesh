@@ -101,7 +101,9 @@ type MemberAnnounce struct {
 	// Env is the OPTIONAL self-report of the device's own runtime
 	// environment — the facts its own process can read without privilege
 	// (build version, container runtime detection, uid, effective
-	// capabilities, cgroup memory limit, working directory). It exists so
+	// capabilities, cgroup memory limit, working directory, and the
+	// machine's static hardware spec: hostname, cores, total memory and
+	// the state directory's disk). It exists so
 	// the panel's environment block shows MEASURED values instead of rows
 	// of "not collected": a fact the member cannot honestly report has no
 	// key at all, and a member that sends no Env leaves the whole block
@@ -348,6 +350,30 @@ type MemberEnv struct {
 	Workdir string `json:"workdir,omitempty"`
 	// OSArch is the build's GOOS/GOARCH, e.g. "linux/amd64".
 	OSArch string `json:"os_arch,omitempty"`
+	// The four fields below are the STATIC hardware spec — facts that do
+	// not change for the life of the process (the machine, not its current
+	// load). Like everything else in the report they are read once at join
+	// and cached, and a fact the platform cannot provide has no key: an
+	// unreadable hostname/memory source leaves the field empty/zero, which
+	// omitempty turns into an absent key — never a fabricated value.
+	//
+	// They are part of the signed range automatically: the env block
+	// travels as one pointer and is marshalled wholesale into signable(),
+	// so a spec claim is as unforgeable as a privilege claim.
+	// Hostname is the machine name the OS reports (os.Hostname).
+	Hostname string `json:"hostname,omitempty"`
+	// CPUCores is the number of logical CPUs visible to the process
+	// (runtime.NumCPU). Every platform provides it.
+	CPUCores int `json:"cpu_cores,omitempty"`
+	// MemTotalBytes is the machine's TOTAL physical memory (Linux:
+	// /proc/meminfo MemTotal; macOS: sysctl hw.memsize). This is the
+	// host's spec, deliberately distinct from MemMaxBytes above, which is
+	// the cgroup limit. Absent where no source is readable (Windows).
+	MemTotalBytes uint64 `json:"mem_total_bytes,omitempty"`
+	// DiskTotalBytes is the total capacity of the filesystem holding the
+	// member's working directory (statfs; Linux and macOS). Absent on
+	// Windows.
+	DiskTotalBytes uint64 `json:"disk_total_bytes,omitempty"`
 }
 
 // Sign produces the signature over signable with the device key.

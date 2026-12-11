@@ -105,6 +105,16 @@ type CockpitContainerConfig struct {
 	CapNetAdmin *bool  `json:"cap_net_admin,omitempty"`
 	TUNDevice   *bool  `json:"tun_device,omitempty"`
 	OSArch      string `json:"OS_arch,omitempty"`
+	// The static hardware spec, passed through from the member's own
+	// signed report verbatim: machine hostname, logical core count, total
+	// physical memory and the state directory's disk capacity. All four
+	// are spec readings taken once at join, and each is absent from the
+	// JSON when the member's platform could not read it — the same
+	// absence-is-an-omitted-key rule as the rest of the block.
+	Hostname       string `json:"hostname,omitempty"`
+	CPUCores       int    `json:"cpu_cores,omitempty"`
+	MemTotalBytes  uint64 `json:"mem_total_bytes,omitempty"`
+	DiskTotalBytes uint64 `json:"disk_total_bytes,omitempty"`
 	// MemoryLimit renders the cgroup v2 memory.max in MiB, or "未设限"
 	// when the member reported no readable limit.
 	MemoryLimit string `json:"memory_limit,omitempty"`
@@ -123,14 +133,18 @@ func cockpitEnvFromReport(env *discovery.MemberEnv) *CockpitContainerConfig {
 		memLimit = "未设限"
 	}
 	priv := &CockpitContainerConfig{
-		Runtime:     env.Runtime,
-		Version:     env.Version,
-		Root:        env.Root,
-		CapNetAdmin: env.CapNetAdmin,
-		TUNDevice:   env.Tun,
-		OSArch:      env.OSArch,
-		MemoryLimit: memLimit,
-		Workdir:     env.Workdir,
+		Runtime:        env.Runtime,
+		Version:        env.Version,
+		Root:           env.Root,
+		CapNetAdmin:    env.CapNetAdmin,
+		TUNDevice:      env.Tun,
+		OSArch:         env.OSArch,
+		Hostname:       env.Hostname,
+		CPUCores:       env.CPUCores,
+		MemTotalBytes:  env.MemTotalBytes,
+		DiskTotalBytes: env.DiskTotalBytes,
+		MemoryLimit:    memLimit,
+		Workdir:        env.Workdir,
 	}
 	return priv
 }
