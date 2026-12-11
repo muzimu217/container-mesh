@@ -46,8 +46,68 @@ import {
   Monitor,
   Menu,
   Info,
+  KeyRound,
   X,
 } from 'lucide-react';
+
+/**
+ * The skeleton painted in place of the data workspaces while no panel key
+ * has been accepted yet.
+ *
+ * The shell (top bar, nav, status strip) renders around it unconditionally —
+ * the key lives in a slim strip inside the header, never a fullscreen
+ * overlay, and every slot here says plainly that data loads after the key
+ * is entered, instead of printing zeros that were never measured.
+ */
+function PanelKeySkeleton({ isDark }: { isDark: boolean }) {
+  const cardClass = isDark
+    ? 'bg-slate-900/60 border border-white/[0.08]'
+    : 'bg-white/80 border border-slate-200/80';
+  const textMuted = isDark ? 'text-slate-400' : 'text-slate-500';
+  const textTitle = isDark ? 'text-slate-100' : 'text-slate-900';
+  const pulseBlock = isDark ? 'bg-slate-700/60' : 'bg-slate-200';
+  // Same four slots as the live dashboard's bento hero row, so the page
+  // keeps its shape when the real cards take over.
+  const slots = [
+    '在线节点 / 名册总数',
+    '全网实时上下行速率',
+    '累计总流量 & 通道结构',
+    '自托管信任锚点',
+  ];
+  return (
+    <div className="space-y-4" aria-live="polite">
+      <div className={`p-4 rounded-xl ${cardClass}`}>
+        <div
+          className={`text-[11px] font-mono tracking-[0.12em] mb-1.5 ${
+            isDark ? 'text-sky-400' : 'text-sky-700'
+          }`}
+        >
+          CMESH · PANEL
+        </div>
+        <div className={`text-base font-bold ${textTitle}`}>看板未连接</div>
+        <p className={`text-xs ${textMuted} leading-relaxed mt-1`}>
+          输入顶栏的看板钥匙后载入数据。钥匙在启动发现节点的终端里打印（
+          <span className="font-mono">panel token</span>
+          ），只用于读取本网络的状态，请勿外传。
+        </p>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {slots.map((label) => (
+          <div key={label} className={`p-4 rounded-xl ${cardClass}`}>
+            <div className={`text-xs ${textMuted}`}>{label}</div>
+            <div className={`mt-3 h-7 w-20 rounded ${pulseBlock} animate-pulse`} />
+            <div className={`mt-3 text-[11px] font-mono ${textMuted}`}>
+              输入看板钥匙后载入数据
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className={`p-6 rounded-xl border text-center text-xs font-mono ${cardClass} ${textMuted}`}>
+        设备名册待载入 — 输入看板钥匙后显示分区与成员
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   const [activeWorkspace, setActiveWorkspace] = useState<
@@ -56,7 +116,12 @@ export default function App() {
   // the first answer arrives, and never paints the prototype's demo
   // numbers in the meantime.
   const [meshData, setMeshData] = useState<MeshApiResponse>(EMPTY_ROSTER);
-  const [needsToken, setNeedsToken] = useState<boolean>(false);
+  // Seeded from storage: whether this browser holds a 看板钥匙 at all. The
+  // 401 flag alone is not enough to drive the UI — a connection-refused
+  // poll never sets needsToken, and the strip would flap away while no
+  // data can load either way.
+  const [hasPanelKey, setHasPanelKey] = useState<boolean>(() => panelToken() !== '');
+  const [needsToken, setNeedsToken] = useState<boolean>(() => panelToken() === '');
   const [liveError, setLiveError] = useState<string | null>(null);
   const [tokenInput, setTokenInput] = useState<string>('');
   const meshDataRef = useRef<MeshApiResponse>(EMPTY_ROSTER);
@@ -136,6 +201,16 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [fetchMeshFromBackend]);
 
+  // Store the 看板钥匙 from the header strip and immediately retry the
+  // roster. On success the strip removes itself (needsToken false, key
+  // present); on rejection the strip stays and shows why.
+  const submitPanelKey = useCallback(() => {
+    const key = tokenInput.trim();
+    savePanelToken(key);
+    setHasPanelKey(key !== '');
+    fetchMeshFromBackend();
+  }, [tokenInput, fetchMeshFromBackend]);
+
   // Automatic retry countdown when the discovery node is unreachable.
   useEffect(() => {
     if (!meshData || meshData.discovery_status !== 'disconnected_cached') return;
@@ -154,6 +229,17 @@ export default function App() {
 
   const onlineCount = meshData.members.filter((m) => m.online).length;
   const totalCount = meshData.members.length;
+  // The header strip asks for the key whenever this browser has none, the
+  // node refused the one it has, or nothing ever loaded and the last fetch
+  // failed (so the page can say why it is empty). Once a roster is on
+  // screen, ordinary errors fall back to the cached banner instead.
+  const showKeyStrip =
+    !hasPanelKey || needsToken || (liveError !== null && totalCount === 0);
+  // True only when the strip condition holds AND no roster ever arrived.
+  // With a last-good roster in hand (key revoked mid-session) the
+  // dashboards stay visible behind the cached banner instead of being
+  // swapped for the skeleton — the strip carries the "needs key" message.
+  const panelLocked = showKeyStrip && totalCount === 0;
 
   const normalizedIntensity = Math.max(0, Math.min(1, ambientIntensity / 100));
   const speedMultiplier = Math.max(0.25, 0.4 + normalizedIntensity * 1.1);
@@ -214,12 +300,13 @@ export default function App() {
 
       {/* ================= 1. TOP BAR: slim single-line header ================= */}
       <header
-        className={`px-3 sm:px-6 py-2 flex items-center justify-between gap-2 sticky top-0 z-30 border-b transition-colors duration-300 backdrop-blur-xl ${
+        className={`sticky top-0 z-30 border-b transition-colors duration-300 backdrop-blur-xl ${
           isGlassDarkShell
             ? 'bg-slate-950/75 border-white/[0.10] text-slate-100'
             : 'bg-white/80 border-white/90 shadow-2xs text-slate-900'
         }`}
       >
+        <div className="px-3 sm:px-6 py-2 flex items-center justify-between gap-2">
         {/* Zone 1: Brand */}
         <a
           href="#top"
@@ -394,6 +481,60 @@ export default function App() {
             <RefreshCw className={`w-4 h-4 ${isFetchingApi ? 'animate-spin' : ''}`} />
           </button>
         </div>
+        </div>
+
+        {/* Key strip: a slim, non-blocking row INSIDE the top bar. The page
+            below stays fully interactive; data loads once the key is
+            accepted and the strip disappears on its own. It deliberately
+            names the two different secrets: the 看板钥匙 (X-Panel-Token)
+            only reads this dashboard, and joining the network is a separate
+            加群邀请码 that never appears here. */}
+        {showKeyStrip && (
+          <div
+            className={`px-3 sm:px-6 py-2 border-t flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs ${
+              isGlassDarkShell
+                ? 'border-white/[0.08] bg-amber-400/[0.06]'
+                : 'border-slate-200/70 bg-amber-50/70'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5 shrink-0 text-sky-500" />
+            <span className={isGlassDarkShell ? 'text-slate-300' : 'text-slate-600'}>
+              输入看板钥匙后载入数据 — 钥匙在启动发现节点的终端里打印（
+              <span className="font-mono">panel token</span>
+              ），只用于读取本网络状态，请勿外传
+            </span>
+            {liveError && (
+              <span
+                className={`${
+                  isGlassDarkShell ? 'text-amber-300' : 'text-amber-700'
+                } font-medium`}
+              >
+                {liveError}
+              </span>
+            )}
+            <div className="flex items-center gap-2 ml-auto">
+              <input
+                type="password"
+                autoComplete="off"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    submitPanelKey();
+                  }
+                }}
+                placeholder="粘贴看板钥匙"
+                className="w-52 sm:w-64 min-w-0 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-slate-100"
+              />
+              <button
+                onClick={submitPanelKey}
+                className="rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3.5 py-1.5 cursor-pointer whitespace-nowrap"
+              >
+                载入数据
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       {/* ================= 2. SLIM STATUS STRIP (single row; duplicate mode switcher removed) ================= */}
@@ -411,7 +552,7 @@ export default function App() {
                 isGlassDarkShell ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              {meshData.network_name}
+              {panelLocked ? '看板未连接' : meshData.network_name || '—'}
             </span>
             <span
               aria-hidden="true"
@@ -420,17 +561,21 @@ export default function App() {
               ·
             </span>
             <span
-              className={`shrink-0 ${
-                meshData.is_cached
+              className={`shrink-0 font-semibold ${
+                panelLocked
                   ? isGlassDarkShell
-                    ? 'text-amber-400 font-semibold'
-                    : 'text-amber-700 font-semibold'
+                    ? 'text-slate-400'
+                    : 'text-slate-500'
+                  : meshData.is_cached
+                  ? isGlassDarkShell
+                    ? 'text-amber-400'
+                    : 'text-amber-700'
                   : isGlassDarkShell
-                  ? 'text-emerald-400 font-semibold'
-                  : 'text-emerald-700 font-semibold'
+                  ? 'text-emerald-400'
+                  : 'text-emerald-700'
               }`}
             >
-              {meshData.is_cached ? '▲ 缓存' : '● 实时'}
+              {panelLocked ? '○ 未连接' : meshData.is_cached ? '▲ 缓存' : '● 实时'}
             </span>
           </div>
           <div className="flex items-baseline gap-2 shrink-0">
@@ -439,7 +584,7 @@ export default function App() {
                 isGlassDarkShell ? 'text-white' : 'text-slate-900'
               }`}
             >
-              {onlineCount} / {totalCount}
+              {panelLocked ? '— / —' : `${onlineCount} / ${totalCount}`}
             </span>
             <span
               className={`text-[11px] ${
@@ -453,7 +598,11 @@ export default function App() {
       </section>
 
       {/* ================= 3. DISCOVERY NODE LOST / CACHED SNAPSHOT WARNING BANNER ================= */}
-      {meshData.is_cached && (        <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 text-amber-950">
+      {/* Gated on members.length: a 401 with no roster ever loaded also
+          produces is_cached=true, but "cached data" would be a lie when
+          there is nothing cached — the key strip covers that case. */}
+      {meshData.is_cached && meshData.members.length > 0 && (
+        <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 text-amber-950">
           <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
@@ -473,58 +622,17 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= TOKEN GATE =================
-          The roster endpoint is protected by the panel token, so the cockpit
-          asks for it once and keeps it in this browser. */}
-      {needsToken && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm">
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-white/10 shadow-2xl p-6 max-w-md w-full mx-4">
-            <div className="text-[11px] font-mono tracking-[0.12em] text-sky-600 dark:text-sky-400 mb-2">
-              CMESH · PANEL
-            </div>
-            <div className="text-base font-bold text-slate-900 dark:text-slate-100 mb-1.5">
-              需要面板令牌
-            </div>
-            <div className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-4">
-              令牌在启动发现节点的终端里打印（<span className="font-mono">panel token</span>）。
-              它只用于读取本网络的状态，请勿外传。
-            </div>
-            {liveError && (
-              <div className="text-xs text-amber-700 dark:text-amber-300 mb-3">{liveError}</div>
-            )}
-            <div className="flex gap-2">
-              <input
-                type="password"
-                autoComplete="off"
-                value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    savePanelToken(tokenInput.trim());
-                    fetchMeshFromBackend();
-                  }
-                }}
-                placeholder="粘贴面板令牌"
-                className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-xs text-slate-900 dark:text-slate-100"
-              />
-              <button
-                onClick={() => {
-                  savePanelToken(tokenInput.trim());
-                  fetchMeshFromBackend();
-                }}
-                className="rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-4 py-2 cursor-pointer whitespace-nowrap"
-              >
-                连接
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* ================= 4. MAIN WORKSPACE CONTENT ================= */}
+      {/* The key strip lives in the header; the workspace below renders
+          unconditionally. While no key has been accepted (and no roster ever
+          arrived) the data workspaces are replaced by the skeleton with its
+          honest per-slot copy — the page never locks. */}
       <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-6 py-5">
         {/* MODE 1: STANDARD MINIMALIST PROBE DASHBOARD (UNIFIED GLASSMORPHISM) */}
-        {activeWorkspace === 'standard' && (
+        {activeWorkspace === 'standard' && panelLocked && (
+          <PanelKeySkeleton isDark={isGlassDarkShell} />
+        )}
+        {activeWorkspace === 'standard' && !panelLocked && (
           <MinimalistProbeDashboard
             meshData={meshData}
             selectedTeamId={selectedTeamId}
@@ -547,7 +655,10 @@ export default function App() {
         )}
 
         {/* MODE 2: 3D HOLOGRAPHIC EARTH & ISOMETRIC LAB COCKPIT */}
-        {activeWorkspace === 'cockpit' && (
+        {activeWorkspace === 'cockpit' && panelLocked && (
+          <PanelKeySkeleton isDark={isGlassDarkShell} />
+        )}
+        {activeWorkspace === 'cockpit' && !panelLocked && (
           <div className="flex flex-col lg:flex-row items-stretch gap-5 min-h-[640px]">
             <div className="flex-1 flex flex-col min-w-0">
               <IsometricMeshCockpit
@@ -668,7 +779,7 @@ export default function App() {
                       <span>第二部分：后续产品化扩展能力（界面仅做预留，绝不伪造）</span>
                     </div>
                     <ul className="space-y-1 text-amber-900 pl-2">
-                      <li>· <strong>统一凭证生命周期</strong>：一键入网凭证、过期时间与吊销管理（已预留槽位）</li>
+                      <li>· <strong>加群邀请码生命周期</strong>：一键入网、过期时间与吊销管理（已预留槽位）</li>
                       <li>· <strong>一机多网与多租网切换</strong>：单客户端同时挂载多个隔离网络（见顶栏预留入口）</li>
                       <li>· <strong>单文件零外部依赖内嵌分发</strong>：通过 Go `go:embed` 将前端编译进单一二进制可执行文件</li>
                     </ul>
@@ -687,10 +798,10 @@ export default function App() {
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <div className="text-[11px] font-mono text-sky-700 font-semibold">
-                  FUTURE EXTENSION SLOT · MULTI-MESH & UNIFIED CREDENTIAL
+                  FUTURE EXTENSION SLOT · MULTI-MESH & GROUP INVITE CODE
                 </div>
                 <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                  多租网切换（一机多网）与统一凭证扩展预留说明
+                  多租网切换（一机多网）与加群邀请码扩展预留说明
                 </h3>
               </div>
               <button
@@ -703,7 +814,7 @@ export default function App() {
 
             <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
               <p>
-                根据产品设计边界规范（第十一章与第十五章），<strong>一机多网切换</strong>与<strong>统一凭证自动入网</strong>属于后续产品化阶段能力，当前版本明确标注为预留扩展槽位，不伪装成已上线功能：
+                根据产品设计边界规范（第十一章与第十五章），<strong>一机多网切换</strong>与<strong>加群邀请码自动入网</strong>属于后续产品化阶段能力，当前版本明确标注为预留扩展槽位，不伪装成已上线功能：
               </p>
               <div className="p-3 bg-slate-50 border border-slate-200 rounded font-mono space-y-1.5">
                 <div className="text-slate-900 font-semibold">
@@ -713,7 +824,7 @@ export default function App() {
                   ○ [未来预留槽位] 多网挂载（同一客户端同时挂载多张私有网）
                 </div>
                 <div className="text-slate-400">
-                  ○ [未来预留槽位] 统一凭证一键加入与吊销管理
+                  ○ [未来预留槽位] 加群邀请码一键加入与吊销管理
                 </div>
               </div>
             </div>

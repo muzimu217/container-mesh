@@ -65,7 +65,7 @@ export async function fetchLiveRoster(
       return {
         data: staleCopy(previous),
         needsToken: true,
-        error: '面板令牌未被接受',
+        error: '看板钥匙未被接受',
       };
     }
     if (!res.ok) {
