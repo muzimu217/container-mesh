@@ -11911,6 +11911,14 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 **⑲ Tier-1 硬件规格采集入库（f32654f）**：MemberEnv 增 hostname/cpu_cores/mem_total_bytes/disk_total_bytes（进签名范围——Env 指针整体 marshal 自动覆盖）；CollectEnvReport join 时一次采集（Linux /proc/meminfo+statfs、macOS sysctl hw.memsize+statfs、其他平台键缺席）；守卫三态（平台诚实性/透传/签名覆盖四字段逐一篡改）。面板透传 + 运行环境自报块四行（有键才渲染）。
 **⑳ 界面先行+命名分离入库（974ff6e，网主 UX 裁定）**：①令牌弹框→顶栏非阻塞横条（钥匙图标+输入框+内联错误），骨架无条件先渲染（PanelKeySkeleton 镜像四统计卡），未连接时状态条诚实「看板未连接」而非 0/0 假空态，琥珀缓存横幅加 members>0 门；②命名分离：「面板令牌」→「看板钥匙」（查看钥匙），入网凭证 UI 文案→「加群邀请码」（线协议名 X-Panel-Token/cmesh1. 不动），web/src「面板令牌」0 处残留；③演示锚点令牌落盘固定（--panel-token 旗标，修掉重启重生成 wart——网主浏览器 localStorage 令牌失效的根因）。
 
+#### 七十八、Round 168（2026-12-11 晚）：面板面板链路推送闭环 + 界面预览包交付
+
+**① 推送**：网主放行后四笔提交（cb35c46 relay CORS/CSP/守卫 · 593008f web 双语多网面板 · f8dec0e docs 日志 · 2ecf9e1 看板真话修正）推上 origin/develop；本地 authoritative 门禁九步全绿（race/large/xbuild 六平台）；远端 CI run 48930126879 **success**。tip 同步 = **2ecf9e1**，差 0 笔。
+**② 过程插曲（如实）**：提交后门禁唯一红 = 「看板声称本地=远端」诚实守卫——第一屏 stamp 与状态条还留着 Round 149 时代 aa9fa9d 旧话（Round 163 那次 line166 编辑因脚本断言中断未写入，如实报备）；已修真话并复验绿，该守卫承重一次。
+**③ 界面预览包**：/Users/blackevil/Documents/Projects/container-mesh-preview/preview.md + screens/ 8 张全尺寸截图（首屏/弹层/探针台/切换器单双网/3D 拓扑/亮色/英文），隔离浏览器真实点击+真实数据走查，逐张亲验；视频版可按需再录。
+**④ 协调**：alpha 无新消息（游标 401）；贴图链补丁催办 id=400/401 仍待 oh-no 回应（网主唤醒）。
+**⑤ 状态**：远端 = 本地 = 2ecf9e1；面板链路闭环（交付→门禁→推送→CI 绿→预览交付）。
+
 #### 七十七、Round 166（2026-12-11 下午）：并发轮询压测 + 审计遗留决策简报 + 二次催办升级
 
 **① 性能（轮询并发度）**：/api/mesh **20 并发轮询 × 10s = 800 请求**：p50 0.7ms / p95 1.7ms / p99 2.1ms / max 2.7ms，healthz 200——20 个面板标签页同轮询无压力（单发 p50 0.3ms → 并发 p50 0.7ms，翻倍仍在毫秒内）。负载 4.34。
