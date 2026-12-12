@@ -679,3 +679,103 @@ func runDial(args []string) error {
 	}
 	return nil
 }
+
+// runExec implements `cmesh exec [flags] <deviceID> -- <program> [args…]`:
+// run a program on a member and stream its output back, the way ssh runs a
+// command. There is no shell on the other side — the program is started with
+// exactly the words given — and its exit code is this command's.
+func runExec(args []string) error {
+	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	state := fs.String("state", "", "state directory (default ~/.cmesh)")
+	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
+	// The budget is for GETTING CONNECTED. A command may legitimately run
+	// for hours, so the clock stops once its session is open: a timeout
+	// that also cut the command would be a limit nobody asked for.
+	timeout := fs.Duration("timeout", 30*time.Second, "budget for discovery and opening the session; it does not limit how long the command runs (0 = none)")
+	if err := fs.Parse(args); err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	rest := fs.Args()
+	if len(rest) < 2 {
+		return ExitError{Code: 2, Err: errors.New(
+			"usage: cmesh exec [flags] <deviceID> -- <program> [args…]  (flags go first: parsing stops at the device ID)")}
+	}
+	target := identity.DeviceID(rest[0])
+	if !target.Valid() {
+		return ExitError{Code: 2, Err: fmt.Errorf("%q is not a valid device ID", rest[0])}
+	}
+	argv := rest[1:]
+	if argv[0] == "--" {
+		argv = argv[1:]
+	}
+	if len(argv) == 0 || argv[0] == "" {
+		return ExitError{Code: 2, Err: errors.New(
+			"usage: cmesh exec [flags] <deviceID> -- <program> [args…]: no program was given")}
+	}
+	if *timeout < 0 {
+		return ExitError{Code: 2, Err: errors.New("--timeout cannot be negative (0 = none)")}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// The clock runs until the session is open, then stops. It is a
+	// clock and not a deadline on the context because a deadline cannot be
+	// taken back (see connectClock).
+	clock := newConnectClock(*timeout, cancel)
+	connected := clock.stop
+
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(sctx, dir, *pass, nil)
+	if err != nil {
+		return execConnectError(clock, ctx.Err(), target, *timeout, err)
+	}
+	eps, err := sess.resolveTarget(sctx, target)
+	if err != nil {
+		return execConnectError(clock, ctx.Err(), target, *timeout, err)
+	}
+	code, err := mesh.SendExec(sctx, mesh.DialConfig{
+		Device:    sess.dev,
+		Resolver:  sess.resolver,
+		Target:    target,
+		Endpoints: eps,
+		Picker:    sess.picker(),
+	}, argv, os.Stdout, os.Stderr, connected)
+	if err != nil {
+		if clock.ranOut() {
+			return ExitError{Code: 1, Err: fmt.Errorf(
+				"opening a session to %s took longer than %s (the command was not started)", target, *timeout)}
+		}
+		if ctx.Err() != nil {
+			// 128 + SIGINT, the code a shell reports for a command it
+			// interrupted. Closing the session is what stops the command
+			// on the member.
+			return ExitError{Code: 130, Err: errors.New("interrupted; the remote command was stopped with it")}
+		}
+		// 2 is the caller's own bad request; 255 is that the command could
+		// not be run at all (no session, a stream that broke). Both come
+		// from SendExec, which knows which of the two it was.
+		return ExitError{Code: code, Err: err}
+	}
+	// Propagate the remote exit code, ssh-style.
+	return ExitError{Code: code}
+}
+
+// execConnectError names why connecting did not happen: the budget ran out,
+// or the command was interrupted while it was still trying.
+func execConnectError(clock *connectClock, interrupted error, target identity.DeviceID, timeout time.Duration, err error) error {
+	if clock.ranOut() {
+		return ExitError{Code: 1, Err: fmt.Errorf(
+			"opening a session to %s took longer than %s", target, timeout)}
+	}
+	if interrupted != nil {
+		return ExitError{Code: 130, Err: errors.New("interrupted while connecting")}
+	}
+	return ExitError{Code: 1, Err: err}
+}

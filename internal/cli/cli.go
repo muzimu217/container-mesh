@@ -98,6 +98,8 @@ func Run(args []string) error {
 		return runBench(args[1:])
 	case "run":
 		return runRun(args[1:])
+	case "exec":
+		return runExec(args[1:])
 	case "version", "-v", "--version":
 		fmt.Printf("cmesh %s\n", Version)
 		return nil
@@ -282,8 +284,20 @@ Usage:
 
   cmesh run <deviceID> @info | @disk [PATH] | @mem | @cat FILE | @ls [DIR]
         Run a built-in read-only verb on a member and print the result.
-        Remote exit code propagates. (Arbitrary command execution is a
-        separate, operator-gated feature.)
+        Remote exit code propagates.
+
+  cmesh exec [--timeout 30s] <deviceID> -- <program> [args…]
+        Run a program on a member, the way ssh runs a command: stdout,
+        stderr and the exit code come back. The program is started with
+        exactly the words given — there is no shell on the other side —
+        in the member's own environment, minus its cmesh secrets.
+        --timeout bounds connecting only; the command may run as long as
+        it likes, and Ctrl-C here stops it there.
+        A background process that keeps the command's output open keeps
+        the session open until it exits — point its output somewhere else.
+        Exit codes: the program's own; 126 a member started with --no-exec
+        (join, serve-discovery); 127 no such program; 2 bad request;
+        255 the command could not be run; 130 interrupted.
 
   cmesh version
 

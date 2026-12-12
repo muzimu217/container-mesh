@@ -93,11 +93,16 @@ wait_log() {
 
 TMP="$(mktemp -d)"
 RELAY_PID=""
+# Every anchor the exec section starts, so an interrupted run leaves none.
+EXEC_PIDS=""
 cleanup() {
     if [ -n "$RELAY_PID" ]; then
         kill "$RELAY_PID" 2>/dev/null
         wait "$RELAY_PID" 2>/dev/null
     fi
+    for exec_pid in $EXEC_PIDS; do
+        kill "$exec_pid" 2>/dev/null
+    done
     # A FAILED RUN KEEPS ITS EVIDENCE.
     #
     # The temp directory used to be removed unconditionally, which meant
@@ -663,6 +668,200 @@ else
     bad "Go integration test（附加检查）" "测试失败"
     cat "$CRED_TEST_LOG"
 fi
+
+# ---------------------------------------------------------------
+section "12. 端到端: 远程执行 (cmesh exec)"
+# A member runs a program on another member and gets stdout, stderr and the
+# exit code back. The real CLI child processes again, on the shape section 11
+# uses: a cmeshtest build, a credential, a one-command join.
+#
+# The program the far side runs is cmesh itself — it exists wherever this
+# script runs, and its output is known.
+#
+# --no-exec is checked at the two places a DIRECT command can reach a member:
+# the anchor's own listener, and the listener of a member that joined with
+# --listen. The third place, a relayed session through a trunk, is pinned by
+# TestExecOverATrunk and TestExecIsRefusedOverATrunkByANoExecMember in
+# internal/cli, with the same real binary.
+EXECPASS="e2e-exec-passphrase"
+
+# exec_start_anchor STATE_DIR LOG [flags…] — starts one anchor on a fresh
+# port and leaves EPORT, EANCHOR_PID and EPUB set. Returns 1 if the anchor
+# never answers /healthz.
+exec_start_anchor() {
+    local state="$1" log="$2"
+    shift 2
+    EPORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1]);s.close()')
+    "$BIN" init --state "$state" --passphrase "$EXECPASS" >/dev/null 2>&1
+    "$BIN" account create --state "$state" --passphrase "$EXECPASS" >/dev/null 2>&1
+    "$BIN" account device-add --state "$state" --device-passphrase "$EXECPASS" --account-passphrase "$EXECPASS" >/dev/null 2>&1
+    EPUB=$("$BIN" account show --state "$state" --account-passphrase "$EXECPASS" 2>/dev/null | sed -n 's/^pubkey.hex //p')
+    "$BIN" serve-discovery --state "$state" --addr "127.0.0.1:$EPORT" --announce "127.0.0.1:$EPORT" \
+        --account-pub "$EPUB" --device-passphrase "$EXECPASS" "$@" > "$log" 2>&1 &
+    EANCHOR_PID=$!
+    EXEC_PIDS="$EXEC_PIDS $EANCHOR_PID"
+    # Twenty seconds, the same budget as the relay's health check.
+    local i
+    for i in $(seq 1 200); do
+        if curl -sf "http://127.0.0.1:$EPORT/healthz" >/dev/null 2>&1; then return 0; fi
+        sleep 0.1
+    done
+    return 1
+}
+
+# exec_until_rc WANT_RC STATE_DIR DEVICE_ID PROGRAM… — runs the command until
+# it exits with WANT_RC. A member that just joined is not in the caller's
+# verified view for a moment, so the first attempts are allowed to miss. The
+# last attempt's streams are left in exec-out.txt / exec-err.txt.
+exec_until_rc() {
+    local want="$1" state="$2" device="$3"
+    shift 3
+    local i rc
+    rc=1
+    for i in $(seq 1 20); do
+        "$BIN" exec --state "$state" --device-passphrase "$EXECPASS" "$device" -- "$@" \
+            > "$TMP/exec-out.txt" 2> "$TMP/exec-err.txt"
+        rc=$?
+        if [ "$rc" = "$want" ]; then return 0; fi
+        sleep 0.5
+    done
+    return 1
+}
+
+# exec_anchor_device STATE_DIR — the anchor's device ID, read from a member's
+# view while the anchor is the only other member in it.
+exec_anchor_device() {
+    "$BIN" status --state "$1" --device-passphrase "$EXECPASS" --json 2>/dev/null | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+me = d["current_device_id"]
+others = [m["device_id"] for m in d["members"] if m["device_id"] != me]
+print(others[0] if len(others) == 1 else "")'
+}
+
+if exec_start_anchor "$TMP/exec-owner" "$TMP/exec-anchor.log"; then
+    ok "锚点启动（默认接受远程命令）"
+    ECRED=$("$BIN" cred create --state "$TMP/exec-owner" --account-passphrase "$EXECPASS" \
+        --disc "$CPHOST:$EPORT" --ttl 1h --max-devices 8 2>/dev/null | tail -1)
+    "$BIN" join --state "$TMP/exec-joiner" --device-passphrase "$EXECPASS" --cred "$ECRED" --once --timeout 15s \
+        > "$TMP/exec-join.log" 2>&1
+    assert_eq "调用方入网" "0" "$?"
+    EANCHOR_DEV=$(exec_anchor_device "$TMP/exec-joiner")
+
+    # ① The command runs on the anchor, and what it prints comes back.
+    if [ -n "$EANCHOR_DEV" ] && exec_until_rc 0 "$TMP/exec-joiner" "$EANCHOR_DEV" "$BIN" version; then
+        ok "在锚点上执行程序"
+    else
+        bad "在锚点上执行程序" "设备 [$EANCHOR_DEV]，stdout [$(cat "$TMP/exec-out.txt")]，stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+    case "$(cat "$TMP/exec-out.txt")" in
+        cmesh\ *) ok "远端 stdout 原样返回" ;;
+        *) bad "远端 stdout 原样返回" "得到 [$(cat "$TMP/exec-out.txt")]" ;;
+    esac
+
+    # ② The program's own exit code is the command's. `cmesh exec` with no
+    #    arguments is a usage error THERE, and that is what comes back.
+    if exec_until_rc 2 "$TMP/exec-joiner" "$EANCHOR_DEV" "$BIN" exec; then
+        ok "远端退出码透传 (2)"
+    else
+        bad "远端退出码透传 (2)" "stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+    if grep -q "usage: cmesh exec" "$TMP/exec-err.txt"; then
+        ok "远端 stderr 原样返回"
+    else
+        bad "远端 stderr 原样返回" "stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+    if exec_until_rc 127 "$TMP/exec-joiner" "$EANCHOR_DEV" cmesh-no-such-program-0000; then
+        ok "不存在的程序 = 127"
+    else
+        bad "不存在的程序 = 127" "stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+
+    # ③ The member that was asked keeps a record of who ran what.
+    if grep -q "⚡ from" "$TMP/exec-anchor.log"; then
+        ok "被执行的一方记录了执行"
+    else
+        bad "被执行的一方记录了执行" "锚点日志没有执行记录"
+    fi
+
+    # ④ A member with a listener of its own is reachable for a direct command.
+    "$BIN" join --state "$TMP/exec-target" --device-passphrase "$EXECPASS" --cred "$ECRED" \
+        --listen 127.0.0.1:0 --timeout 15s > "$TMP/exec-target.log" 2>&1 &
+    ETARGET_PID=$!
+    EXEC_PIDS="$EXEC_PIDS $ETARGET_PID"
+    if wait_log "$TMP/exec-target.log" "approved: this device is now a member" 20; then
+        ok "带监听的成员入网"
+    else
+        bad "带监听的成员入网" "成员未在 20s 内获批"
+    fi
+    ETARGET_DEV=$(awk '/\(this device\)/{print $1; exit}' "$TMP/exec-target.log")
+    if [ -n "$ETARGET_DEV" ] && exec_until_rc 0 "$TMP/exec-joiner" "$ETARGET_DEV" "$BIN" version; then
+        ok "在成员上执行程序（直连）"
+    else
+        bad "在成员上执行程序（直连）" "设备 [$ETARGET_DEV]，stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+
+    # ⑤ The same member with --no-exec: refused with 126, nothing run, and
+    #    the reason names the flag.
+    "$BIN" join --state "$TMP/exec-locked" --device-passphrase "$EXECPASS" --cred "$ECRED" \
+        --no-exec --listen 127.0.0.1:0 --timeout 15s > "$TMP/exec-locked.log" 2>&1 &
+    ELOCKED_PID=$!
+    EXEC_PIDS="$EXEC_PIDS $ELOCKED_PID"
+    if wait_log "$TMP/exec-locked.log" "approved: this device is now a member" 20; then
+        ok "--no-exec 的成员入网"
+    else
+        bad "--no-exec 的成员入网" "成员未在 20s 内获批"
+    fi
+    ELOCKED_DEV=$(awk '/\(this device\)/{print $1; exit}' "$TMP/exec-locked.log")
+    if [ -n "$ELOCKED_DEV" ] && exec_until_rc 126 "$TMP/exec-joiner" "$ELOCKED_DEV" "$BIN" version; then
+        ok "--no-exec 的成员拒绝执行 (126)"
+    else
+        bad "--no-exec 的成员拒绝执行 (126)" "设备 [$ELOCKED_DEV]，stdout [$(cat "$TMP/exec-out.txt")]，stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+    if grep -q -- "--no-exec" "$TMP/exec-err.txt"; then
+        ok "拒绝原因点名旗标"
+    else
+        bad "拒绝原因点名旗标" "stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+    if [ ! -s "$TMP/exec-out.txt" ]; then
+        ok "被拒绝的请求没有 stdout"
+    else
+        bad "被拒绝的请求没有 stdout" "stdout [$(cat "$TMP/exec-out.txt")]"
+    fi
+else
+    bad "锚点启动" "锚点未在 20s 内就绪"
+    cat "$TMP/exec-anchor.log"
+fi
+
+# ⑥ An anchor started with --no-exec refuses too.
+if exec_start_anchor "$TMP/exec-noexec-owner" "$TMP/exec-noexec-anchor.log" --no-exec; then
+    ok "锚点启动（--no-exec）"
+    ENOEXEC_CRED=$("$BIN" cred create --state "$TMP/exec-noexec-owner" --account-passphrase "$EXECPASS" \
+        --disc "$CPHOST:$EPORT" --ttl 1h --max-devices 2 2>/dev/null | tail -1)
+    "$BIN" join --state "$TMP/exec-noexec-joiner" --device-passphrase "$EXECPASS" --cred "$ENOEXEC_CRED" --once --timeout 15s \
+        > "$TMP/exec-noexec-join.log" 2>&1
+    assert_eq "--no-exec 锚点的调用方入网" "0" "$?"
+    ENOEXEC_DEV=$(exec_anchor_device "$TMP/exec-noexec-joiner")
+    if [ -n "$ENOEXEC_DEV" ] && exec_until_rc 126 "$TMP/exec-noexec-joiner" "$ENOEXEC_DEV" "$BIN" version; then
+        ok "--no-exec 的锚点拒绝执行 (126)"
+    else
+        bad "--no-exec 的锚点拒绝执行 (126)" "设备 [$ENOEXEC_DEV]，stdout [$(cat "$TMP/exec-out.txt")]，stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+    if grep -q -- "--no-exec" "$TMP/exec-err.txt"; then
+        ok "锚点的拒绝原因点名旗标"
+    else
+        bad "锚点的拒绝原因点名旗标" "stderr [$(cat "$TMP/exec-err.txt")]"
+    fi
+else
+    bad "锚点启动（--no-exec）" "锚点未在 20s 内就绪"
+    cat "$TMP/exec-noexec-anchor.log"
+fi
+
+for exec_pid in $EXEC_PIDS; do
+    kill "$exec_pid" 2>/dev/null
+    wait "$exec_pid" 2>/dev/null
+done
+EXEC_PIDS=""
 
 # ---------------------------------------------------------------
 section "结果"

@@ -799,6 +799,12 @@ func runJoin(args []string) error {
 	var listen stringSlice
 	fs.Var(&listen, "listen", "bind UDP endpoint(s) for direct links and answer them, repeatable host:port (port 0 = auto; the bound ports are what gets announced)")
 	once := fs.Bool("once", false, "exit as soon as this device is a member")
+	// Remote command execution comes with being a member (ListenerConfig
+	// .ExecDisabled says why). --no-exec is how a member opts out while
+	// keeping messages and files. It has to cover both ways a command can
+	// reach this device — its own listener, and the relayed sessions it
+	// serves through a trunk — so it is passed to both below.
+	noExec := fs.Bool("no-exec", false, "refuse remote commands (cmesh exec) from other members; messages and files are still accepted")
 	// The timeout bounds the APPROVAL WAIT and nothing else. It used to be
 	// wrapped onto the signal context, which is the whole member process's
 	// lifetime — so an approved member was torn down by the deadline and
@@ -1126,6 +1132,8 @@ func runJoin(args []string) error {
 				fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 					from, h.Name, savedPath, h.SHA256[:12], h.Size)
 			},
+			ExecDisabled: *noExec,
+			OnExec:       remoteExecNotice,
 		})
 		if err != nil {
 			return ExitError{Code: 1, Err: err}
@@ -1348,7 +1356,7 @@ func runJoin(args []string) error {
 				"--relay-trunk needs --relay-trunk-id: the join is pinned against the trunk's device ID, " +
 					"and a member that does not know which anchor it is joining must not join an arbitrary one")}
 		}
-		go joinRelayTrunk(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"))
+		go joinRelayTrunk(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"), *noExec)
 	}
 
 	// gracefulLeave is the single exit path of a member that is in the
@@ -1633,6 +1641,9 @@ func runServeDiscovery(args []string) error {
 	teamID := fs.String("team-id", "", "this node's team (用户组) identifier; honoured only with a valid account-signed team assignment, otherwise the node shows it as 未归属")
 	teamName := fs.String("team-name", "", "this node's team display name (with --team-id; display-only)")
 	verbose := fs.Bool("v", false, "verbose (debug) logging")
+	// The anchor is a member too: without this it accepts remote commands
+	// from every member, like any other.
+	noExec := fs.Bool("no-exec", false, "refuse remote commands (cmesh exec) from members; messages and files are still accepted")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
 	}
@@ -2026,6 +2037,8 @@ func runServeDiscovery(args []string) error {
 			//
 			// The relay endpoints are nil here: the SAME address serves
 			// both, so the member view's direct endpoints are enough.
+			ExecDisabled: *noExec,
+			OnExec:       remoteExecNotice,
 			RelayTrunk:   relayTrunkInst,
 			RelayJoiners: relayJoiners,
 			// The discovery node is a full member: it receives messages and
@@ -2510,7 +2523,21 @@ func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identi
 // SILENTLY (defect G of the round-61 real-machine report). The retry is
 // the caller's job: it has the log line, and it can decide whether a
 // failure is worth retrying.
-func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string) {
+// remoteExecNotice is what a member prints when another member starts a
+// remote command on it: who, and which program. The arguments are counted
+// and not printed — a command line is where passwords travel (`mysql -p…`,
+// `curl -u …`), and this line ends up in a log. The program is quoted for
+// the same reason: it is chosen by the caller, and an unquoted one could
+// put its own lines into that log.
+func remoteExecNotice(from identity.DeviceID, argv []string) {
+	fmt.Fprintf(stderrSink(), "⚡ from %s: running %q (%d argument(s))\n", from, argv[0], len(argv)-1)
+}
+
+// joinRelayTrunk keeps this member connected to a trunk so relayed sessions
+// can reach it. execDisabled travels with the member's own --no-exec: a
+// relayed command is served by the same dispatch as a direct one, so a flag
+// that covered only the listener would leave this door open.
+func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, execDisabled bool) {
 	joinRelayTrunkLoop(ctx, relayTrunkRetryInitial,
 		func() error {
 			return mesh.JoinRelayTrunk(ctx, mesh.RelayJoinConfig{
@@ -2534,7 +2561,9 @@ func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveVie
 						OnMessage: func(from identity.DeviceID, text string) {
 							fmt.Fprintf(stderrSink(), "📩 from %s: %s\n", from, text)
 						},
-						InboxDir: inboxDir,
+						InboxDir:     inboxDir,
+						ExecDisabled: execDisabled,
+						OnExec:       remoteExecNotice,
 						OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
 							fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 								from, h.Name, savedPath, h.SHA256[:12], h.Size)
