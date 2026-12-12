@@ -110,8 +110,11 @@ func runInit(args []string) error {
 // runAccount implements the `cmesh account` subcommands.
 func runAccount(args []string) error {
 	if len(args) == 0 {
+		// The known-list must match the unknown-subcommand error below
+		// (and `account --help`): a bare invocation that omits authorize
+		// hides the one subcommand an account owner most often needs.
 		return ExitError{Code: 2, Err: errors.New(
-			"account needs a subcommand: create | device-add | show")}
+			"account needs a subcommand: create | device-add | authorize | show")}
 	}
 	switch args[0] {
 	case "create":

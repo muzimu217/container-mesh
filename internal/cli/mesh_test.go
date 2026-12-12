@@ -6,6 +6,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -197,6 +198,43 @@ func TestCLIInitNeverWritesDefaultHome(t *testing.T) {
 			// Only a failure if it was created just now by this test; check
 			// mtime would overreach — asserting the fake-home write is enough.
 			_ = real
+		}
+	}
+}
+
+// TestTheBareAccountErrorListsEverySubcommand pins the consistency between
+// the two self-describing error faces of `cmesh account`: the bare
+// invocation's "needs a subcommand" line and the unknown-subcommand line's
+// known-list.
+//
+// ★ muse-licheng-test1's 1A retest (2026-12-12, alpha id 409) caught the
+// bare error omitting authorize while `account --help` and the unknown-sub
+// error both named it — the one subcommand an account owner most often
+// needs was invisible exactly when the operator had typed nothing.
+// The known-list is parsed from the unknown-subcommand error itself, so a
+// future subcommand that forgets the bare line turns this red.
+func TestTheBareAccountErrorListsEverySubcommand(t *testing.T) {
+	_, bareErr := runCLI(t, t.TempDir(), "test-passphrase", runAccount)
+	if bareErr == nil {
+		t.Fatal("bare `account` must exit 2 with a self-describing error")
+	}
+	_, unknownErr := runCLI(t, t.TempDir(), "test-passphrase", runAccount, "bogus-subcommand")
+	if unknownErr == nil {
+		t.Fatal("unknown account subcommand must exit 2 with a known-list")
+	}
+	m := regexp.MustCompile(`known: ([^)]+)`)
+	subs := m.FindStringSubmatch(unknownErr.Error())
+	if subs == nil {
+		t.Fatalf("unknown-subcommand error has no known-list: %v", unknownErr)
+	}
+	for _, name := range strings.Split(subs[1], " | ") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !strings.Contains(bareErr.Error(), name) {
+			t.Errorf("bare `account` error omits subcommand %q (bare: %v; known: %q)",
+				name, bareErr, subs[1])
 		}
 	}
 }
