@@ -1002,7 +1002,7 @@ rc=2 是用法错误（命令写错了），rc=1 是运行时失败（环境或�
 <!-- ledger:begin -->
 | 格 | 状态 | 被测 SHA | 证据 | 复测人 | 日期 |
 |---|---|---|---|---|---|
-| A1 | ✔ | 1f7c12e | internal/cli/mesh_test.go:TestCLIInitCreatesIdentity; mutation:internal/cli/mesh_test.go:55（★ Round 135 补齐：★ 记录就是这条守卫自己的注释。★ 变异：★ 删掉 runInit 里那行「device identity created」的打印 ⇒ 身份文件照样写、退出码照样 0、★ 而操作员什么也没看见、★ 这条红） | CI | 2026-10-23 |
+| A1 | ✔ | 1f7c12e | internal/cli/mesh_test.go:TestCLIInitCreatesIdentity; mutation:internal/cli/mesh_test.go:56（★ Round 135 补齐：★ 记录就是这条守卫自己的注释。★ 变异：★ 删掉 runInit 里那行「device identity created」的打印 ⇒ 身份文件照样写、退出码照样 0、★ 而操作员什么也没看见、★ 这条红。指针 2026-12-12 重锚 55→56：mesh_test.go 新增 regexp import 使行号整体 +1，指针钉在 func 声明行随注释块整段带出） | CI | 2026-10-23 |
 | A2 | ✔ | 1f7c12e | internal/cli/mesh_test.go:TestCLIAccountWorkflow; mutation:internal/cli/mesh_test.go:117（★ Round 135 补齐：★ 记录就是这条守卫自己的注释。★ 变异：★ 跳过 runAccountCreate 里的 acc.Save ⇒ 账号生成却从不落盘、★ 下一步 device-add 报「account.json not found」、★ 这条红） | CI | 2026-10-23 |
 | A3 | ✔ | 8e72672b399f6a6e2ecb060fac53a01748f8a4a5 | TestAccountShowPrintsBothPublicKeyForms; mutation:internal/cli/acceptance_more_test.go:422（★ 记录就是这条守卫自己的文档注释：★ 删掉 mesh.go 里的 pubkey.hex 打印 ⇒ 旧守卫绿、这条红） | CI | 2026-11-27 |
 | A4 | ✔ | 1f7c12e | internal/cli/mesh_test.go:TestCLIAccountWorkflow; mutation:internal/cli/mesh_test.go:117（★ Round 135 补齐：★ 记录就是这条守卫自己的注释。★ 变异：★ 把 device-add 写的证书名从 <deviceID>.cert.json 改成 <deviceID>.certificate.json ⇒ 退出码照样 0、★ 而判据要的那个文件不存在、★ 这条红。★ ★ 而 A2 与 A4 共用这条守卫，★ ★ 所以注释里写明了各对应哪一条变异） | CI | 2026-10-23 |
