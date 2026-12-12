@@ -5,10 +5,15 @@ import {
 } from './data/meshSnapshots';
 import {
   fetchLiveRoster,
-  panelToken,
-  savePanelToken,
   LIVE_POLL_MS,
 } from './data/liveMesh';
+import {
+  KeyringEntry,
+  loadKeyring,
+  makeEntry,
+  persistKeyring,
+} from './data/keyring';
+import { OnboardingRoom, RoomKeyForm, RoomSwitcher, type RoomKeySubmit } from './components/KeyringUI';
 import { IsometricMeshCockpit } from './components/IsometricMeshCockpit';
 import { NestedHierarchyInspector } from './components/NestedHierarchyInspector';
 import {
@@ -47,19 +52,24 @@ import {
   Menu,
   Info,
   KeyRound,
+  Settings as SettingsIcon,
   X,
 } from 'lucide-react';
+import { useLang } from './i18n';
+import { SettingsPanel } from './components/SettingsPanel';
 
 /**
- * The skeleton painted in place of the data workspaces while no panel key
- * has been accepted yet.
+ * The skeleton painted in place of the data workspaces while no panel
+ * credential has been accepted yet.
  *
  * The shell (top bar, nav, status strip) renders around it unconditionally —
- * the key lives in a slim strip inside the header, never a fullscreen
- * overlay, and every slot here says plainly that data loads after the key
- * is entered, instead of printing zeros that were never measured.
+ * the credential lives in a slim strip inside the header, never a fullscreen
+ * overlay. Where to find the credential is stated once, in the strip; this
+ * skeleton only points at it, and never prints zeros that were never
+ * measured.
  */
 function PanelKeySkeleton({ isDark }: { isDark: boolean }) {
+  const { t } = useLang();
   const cardClass = isDark
     ? 'bg-slate-900/60 border border-white/[0.08]'
     : 'bg-white/80 border border-slate-200/80';
@@ -69,10 +79,10 @@ function PanelKeySkeleton({ isDark }: { isDark: boolean }) {
   // Same four slots as the live dashboard's bento hero row, so the page
   // keeps its shape when the real cards take over.
   const slots = [
-    '在线节点 / 名册总数',
-    '全网实时上下行速率',
-    '累计总流量 & 通道结构',
-    '自托管信任锚点',
+    t('skeleton.slot1'),
+    t('skeleton.slot2'),
+    t('skeleton.slot3'),
+    t('skeleton.slot4'),
   ];
   return (
     <div className="space-y-4" aria-live="polite">
@@ -84,11 +94,9 @@ function PanelKeySkeleton({ isDark }: { isDark: boolean }) {
         >
           CMESH · PANEL
         </div>
-        <div className={`text-base font-bold ${textTitle}`}>看板未连接</div>
+        <div className={`text-base font-bold ${textTitle}`}>{t('skeleton.title')}</div>
         <p className={`text-xs ${textMuted} leading-relaxed mt-1`}>
-          输入顶栏的看板钥匙后载入数据。钥匙在启动发现节点的终端里打印（
-          <span className="font-mono">panel token</span>
-          ），只用于读取本网络的状态，请勿外传。
+          {t('skeleton.hint')}
         </p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -96,34 +104,104 @@ function PanelKeySkeleton({ isDark }: { isDark: boolean }) {
           <div key={label} className={`p-4 rounded-xl ${cardClass}`}>
             <div className={`text-xs ${textMuted}`}>{label}</div>
             <div className={`mt-3 h-7 w-20 rounded ${pulseBlock} animate-pulse`} />
-            <div className={`mt-3 text-[11px] font-mono ${textMuted}`}>
-              输入看板钥匙后载入数据
-            </div>
+            <div className={`mt-3 text-[11px] font-mono ${textMuted}`}>{t('skeleton.pending')}</div>
           </div>
         ))}
       </div>
       <div className={`p-6 rounded-xl border text-center text-xs font-mono ${cardClass} ${textMuted}`}>
-        设备名册待载入 — 输入看板钥匙后显示分区与成员
+        {t('skeleton.rosterPending')}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 添加网络弹层：首屏圆钮与顶栏切换器的「添加网络」共用一张表单。
+ * 只负责外壳与标题，表单本体在 RoomKeyForm。
+ */
+function AddNetworkModal({
+  isDark,
+  onSubmit,
+  onClose,
+}: {
+  isDark: boolean;
+  onSubmit: RoomKeySubmit;
+  onClose: () => void;
+}) {
+  const { t } = useLang();
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="w-full max-w-md space-y-3">
+        <div className="flex items-center justify-between">
+          <h3
+            className={`text-base font-bold ${
+              isDark ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            {t('modal.title')}
+          </h3>
+          <button
+            onClick={onClose}
+            aria-label={t('common.close')}
+            className={`p-1 rounded cursor-pointer ${
+              isDark
+                ? 'text-slate-400 hover:text-slate-100'
+                : 'text-slate-400 hover:text-slate-700'
+            }`}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <RoomKeyForm
+          isDark={isDark}
+          submitLabel={t('common.saveAndConnect')}
+          onSubmit={onSubmit}
+          onCancel={onClose}
+        />
       </div>
     </div>
   );
 }
 
 export default function App() {
+  const { t } = useLang();
   const [activeWorkspace, setActiveWorkspace] = useState<
     'standard' | 'cockpit' | 'spec' | 'boundary'
   >('standard');  // The roster starts EMPTY: the cockpit shows the real devices as soon as
   // the first answer arrives, and never paints the prototype's demo
   // numbers in the meantime.
   const [meshData, setMeshData] = useState<MeshApiResponse>(EMPTY_ROSTER);
-  // Seeded from storage: whether this browser holds a 看板钥匙 at all. The
-  // 401 flag alone is not enough to drive the UI — a connection-refused
-  // poll never sets needsToken, and the strip would flap away while no
-  // data can load either way.
-  const [hasPanelKey, setHasPanelKey] = useState<boolean>(() => panelToken() !== '');
-  const [needsToken, setNeedsToken] = useState<boolean>(() => panelToken() === '');
+  // 网络列表：本浏览器保存的各网络接入凭证（每条 = 接入点地址 + 面板凭证）。
+  // 还没有任何凭证时，整个页面就是「添加网络」首屏。
+  const [keyring, setKeyring] = useState<{ entries: KeyringEntry[]; activeId: string | null }>(
+    () => loadKeyring()
+  );
+  const activeEntry = keyring.entries.find((e) => e.id === keyring.activeId) ?? null;
+  // 取数与切换都经 ref 读当前网络：切换的同一拍就能对新网络发起取数，
+  // 不必等一次渲染。
+  const activeEntryRef = useRef<KeyringEntry | null>(activeEntry);
+  useEffect(() => {
+    activeEntryRef.current = activeEntry;
+  }, [activeEntry]);
+  // 401 旗标只属于当前网络：切换时清零重测。
+  const [needsToken, setNeedsToken] = useState<boolean>(false);
   const [liveError, setLiveError] = useState<string | null>(null);
   const [tokenInput, setTokenInput] = useState<string>('');
+  const [showAddRoomModal, setShowAddRoomModal] = useState<boolean>(false);
+  // 设置弹层（顶栏齿轮）：语言 / 主题 / 使用指引。首屏时由 OnboardingRoom
+  // 直接展开同一块面板，不经弹层。
+  const [showSettings, setShowSettings] = useState<boolean>(false);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!showSettings) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setShowSettings(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showSettings]);
   const meshDataRef = useRef<MeshApiResponse>(EMPTY_ROSTER);
   useEffect(() => {
     meshDataRef.current = meshData;
@@ -142,7 +220,6 @@ export default function App() {
   });
   const [isFetchingApi, setIsFetchingApi] = useState<boolean>(false);
   const [retryCountdown, setRetryCountdown] = useState<number>(8);
-  const [showFutureMultiMeshModal, setShowFutureMultiMeshModal] = useState<boolean>(false);
   const [showMobileNavMenu, setShowMobileNavMenu] = useState<boolean>(false);
   const [activeCommEvent, setActiveCommEvent] = useState<{
     fromId: string;
@@ -179,18 +256,27 @@ export default function App() {
   // Live roster. The prototype fetched a mock endpoint and fell back to
   // canned scenarios; the product has one source of truth — the discovery
   // node — and a failed fetch keeps the last good roster behind the
-  // "node unreachable" banner instead of painting demo data.
-  const fetchMeshFromBackend = useCallback(async () => {
+  // "node unreachable" banner instead of painting demo data. The roster is
+  // fetched for ONE network entry (the one active when the call starts).
+  const fetchMeshFromBackend = useCallback(async (explicit?: KeyringEntry) => {
+    const entry = explicit ?? activeEntryRef.current;
+    if (!entry) return;
+    const roomId = entry.id;
     setIsFetchingApi(true);
-    const previous = meshDataRef.current;
-    const { data, needsToken, error } = await fetchLiveRoster(previous);
+    const { data, needsToken, error } = await fetchLiveRoster(meshDataRef.current, {
+      baseUrl: entry.baseUrl,
+      token: entry.token,
+    });
+    setIsFetchingApi(false);
+    // 网络可能在请求飞行中被切走：迟到的回包直接丢弃——旧网络的
+    // 数据永远不会挂在新网络的名字下面。
+    if (activeEntryRef.current?.id !== roomId) return;
     setMeshData(data);
     setNeedsToken(needsToken);
     setLiveError(error);
     if (data.retry_in_seconds) {
       setRetryCountdown(data.retry_in_seconds);
     }
-    setIsFetchingApi(false);
   }, []);
 
   useEffect(() => {
@@ -201,15 +287,73 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [fetchMeshFromBackend]);
 
-  // Store the 看板钥匙 from the header strip and immediately retry the
-  // roster. On success the strip removes itself (needsToken false, key
-  // present); on rejection the strip stays and shows why.
+  // Store the panel credential from the header strip into the ACTIVE
+  // network's entry and immediately retry that network's roster. On success
+  // the strip removes itself (needsToken false, credential accepted); on
+  // rejection the strip stays and shows why.
   const submitPanelKey = useCallback(() => {
     const key = tokenInput.trim();
-    savePanelToken(key);
-    setHasPanelKey(key !== '');
-    fetchMeshFromBackend();
-  }, [tokenInput, fetchMeshFromBackend]);
+    // 空提交直接忽略：把好凭证误存成空串等于自己拔钥匙。
+    if (!key) return;
+    const current = activeEntryRef.current;
+    if (!current) return;
+    const updated = { ...current, token: key };
+    const entries = keyring.entries.map((e) => (e.id === current.id ? updated : e));
+    activeEntryRef.current = updated;
+    setKeyring({ entries, activeId: current.id });
+    persistKeyring(entries, current.id);
+    setTokenInput('');
+    fetchMeshFromBackend(updated);
+  }, [keyring.entries, tokenInput, fetchMeshFromBackend]);
+
+  // 接入一张网络：数据、分区/设备/团队选择、错误与 401 旗标全部清零——
+  // 切换即离开旧网络，两者数据互不混用。
+  const enterRoom = useCallback(
+    (entries: KeyringEntry[], activeId: string | null) => {
+      activeEntryRef.current = entries.find((e) => e.id === activeId) ?? null;
+      setKeyring({ entries, activeId });
+      persistKeyring(entries, activeId);
+      setMeshData(EMPTY_ROSTER);
+      meshDataRef.current = EMPTY_ROSTER;
+      setSelectedZoneId(null);
+      setSelectedDeviceId(null);
+      setSelectedTeamId(null);
+      // 团队筛选是会话级残留（sessionStorage）：换网络清掉，旧网络的
+      // 筛选选择不该默认套在新网络上。
+      try {
+        window.sessionStorage.removeItem('cmesh.teamfilter');
+      } catch {
+        /* 私密模式 */
+      }
+      setNeedsToken(false);
+      setLiveError(null);
+      if (activeEntryRef.current) fetchMeshFromBackend(activeEntryRef.current);
+    },
+    [fetchMeshFromBackend]
+  );
+
+  const addRoom = useCallback(
+    (name: string, baseUrl: string, token: string) => {
+      const entry = makeEntry(name, baseUrl, token);
+      enterRoom([...keyring.entries, entry], entry.id);
+      setShowAddRoomModal(false);
+    },
+    [keyring.entries, enterRoom]
+  );
+
+  const removeRoom = useCallback(
+    (id: string) => {
+      const entries = keyring.entries.filter((e) => e.id !== id);
+      if (id === keyring.activeId) {
+        // 移除当前网络 → 落到剩余第一个；清空后回到添加网络首屏。
+        enterRoom(entries, entries[0]?.id ?? null);
+      } else {
+        setKeyring({ entries, activeId: keyring.activeId });
+        persistKeyring(entries, keyring.activeId);
+      }
+    },
+    [keyring, enterRoom]
+  );
 
   // Automatic retry countdown when the discovery node is unreachable.
   useEffect(() => {
@@ -229,12 +373,16 @@ export default function App() {
 
   const onlineCount = meshData.members.filter((m) => m.online).length;
   const totalCount = meshData.members.length;
-  // The header strip asks for the key whenever this browser has none, the
-  // node refused the one it has, or nothing ever loaded and the last fetch
-  // failed (so the page can say why it is empty). Once a roster is on
-  // screen, ordinary errors fall back to the cached banner instead.
+  const hasRooms = keyring.entries.length > 0;
+  // The header strip asks for the key whenever the ACTIVE room's key is
+  // missing or refused, or nothing ever loaded and the last fetch failed
+  // (so the page can say why it is empty). Once a roster is on screen,
+  // ordinary errors fall back to the cached banner instead.
   const showKeyStrip =
-    !hasPanelKey || needsToken || (liveError !== null && totalCount === 0);
+    hasRooms &&
+    (needsToken ||
+      (activeEntry !== null && activeEntry.token === '') ||
+      (liveError !== null && totalCount === 0));
   // True only when the strip condition holds AND no roster ever arrived.
   // With a last-good roster in hand (key revoked mid-session) the
   // dashboards stay visible behind the cached banner instead of being
@@ -243,6 +391,52 @@ export default function App() {
 
   const normalizedIntensity = Math.max(0, Math.min(1, ambientIntensity / 100));
   const speedMultiplier = Math.max(0.25, 0.4 + normalizedIntensity * 1.1);
+
+  // 还没有任何凭证：整页即「添加网络」首屏——打开系统先添加凭证
+  // （网主裁定 2026-12-11）。页壳与数据区一概不渲染；保存第一条
+  // 凭证后立即接入该网络。
+  if (!hasRooms) {
+    return (
+      <div
+        style={
+          {
+            '--cmesh-orb-intensity': normalizedIntensity,
+            '--cmesh-orb-speed': speedMultiplier,
+          } as React.CSSProperties
+        }
+        className={`min-h-screen flex flex-col transition-colors duration-500 relative overflow-x-hidden ${
+          resolvedDark ? 'bg-[#050912] text-slate-100' : 'bg-[#EEF4FA] text-slate-900'
+        }`}
+      >
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+          <div
+            className={`absolute inset-0 ${
+              resolvedDark ? 'cmesh-fluid-gradient-dark' : 'cmesh-fluid-gradient-light'
+            }`}
+            style={{
+              opacity: Math.max(0.2, normalizedIntensity * 0.85),
+              animationPlayState: ambientIntensity === 0 ? 'paused' : 'running',
+            }}
+          />
+        </div>
+        <main className="relative z-10 flex-1 flex items-center justify-center max-w-[1440px] w-full mx-auto px-6 py-10">
+          <OnboardingRoom
+            isDark={resolvedDark}
+            onAdd={() => setShowAddRoomModal(true)}
+            colorSchemePref={colorSchemePref}
+            onChangeColorSchemePref={setColorSchemePref}
+          />
+          {showAddRoomModal && (
+            <AddNetworkModal
+              isDark={resolvedDark}
+              onSubmit={addRoom}
+              onClose={() => setShowAddRoomModal(false)}
+            />
+          )}
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -330,8 +524,8 @@ export default function App() {
           }`}
         >
           {[
-            { key: 'standard' as const, label: '探针台' },
-            { key: 'cockpit' as const, label: '3D 驾驶舱' },
+            { key: 'standard' as const, label: t('nav.standard') },
+            { key: 'cockpit' as const, label: t('nav.topology') },
           ].map((item) => (
             <button
               key={item.key}
@@ -355,7 +549,7 @@ export default function App() {
         <div className="sm:hidden relative">
           <button
             onClick={() => setShowMobileNavMenu(!showMobileNavMenu)}
-            aria-label="打开导航菜单"
+            aria-label={t('nav.menu')}
             className={`p-1.5 rounded-lg border cursor-pointer ${
               isGlassDarkShell
                 ? 'bg-slate-900/80 border-white/10 text-slate-300'
@@ -379,7 +573,7 @@ export default function App() {
                 }}
                 className="block w-full text-left px-3 py-2 text-xs cursor-pointer hover:bg-sky-500/10"
               >
-                探针台
+                {t('nav.standard')}
               </button>
               <button
                 onClick={() => {
@@ -388,7 +582,7 @@ export default function App() {
                 }}
                 className="block w-full text-left px-3 py-2 text-xs cursor-pointer hover:bg-sky-500/10"
               >
-                3D 驾驶舱
+                {t('nav.topology')}
               </button>
               {/* Secondary controls parked in the mobile drawer */}
               <div
@@ -396,7 +590,7 @@ export default function App() {
                   isGlassDarkShell ? 'border-white/10' : 'border-slate-200'
                 }`}
               >
-                <div className="text-[11px] font-mono opacity-75">流光强度</div>
+                <div className="text-[11px] font-mono opacity-75">{t('nav.intensity')}</div>
                 <input
                   type="range"
                   min={0}
@@ -411,8 +605,19 @@ export default function App() {
           )}
         </div>
 
-        {/* Zone 3: Icon-only theme switch (single control, right side) */}
+        {/* Zone 3: Room switcher (keyring) + icon controls */}
         <div className="flex items-center gap-2 shrink-0">
+          {/* 多网络切换器：点击即切换——切换即离开旧网络，旧网络数据
+              清空后载入新网络。 */}
+          <RoomSwitcher
+            isDark={isGlassDarkShell}
+            entries={keyring.entries}
+            activeId={keyring.activeId}
+            onSelect={(id) => enterRoom(keyring.entries, id)}
+            onAdd={() => setShowAddRoomModal(true)}
+            onRemove={removeRoom}
+          />
+
           {/* Fluid intensity: settings/gear-adjacent popover, desktop only (out of top bar on mobile — lives in the mobile menu) */}
           <div
             className={`hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs ${
@@ -420,7 +625,7 @@ export default function App() {
                 ? 'bg-slate-900/80 border-white/10 text-slate-300'
                 : 'bg-slate-100/90 border-slate-200/80 text-slate-600'
             }`}
-            title="调整流光背景动画强度"
+            title={t('nav.intensityHover')}
           >
             <input
               type="range"
@@ -430,7 +635,7 @@ export default function App() {
               value={ambientIntensity}
               onChange={(e) => setAmbientIntensity(parseInt(e.target.value, 10))}
               className="w-16 accent-sky-500 cursor-pointer"
-              aria-label="流光强度"
+              aria-label={t('nav.intensity')}
             />
             <span className="font-mono text-[11px] tabular-nums w-8 text-right">
               {ambientIntensity}%
@@ -446,12 +651,12 @@ export default function App() {
             }
             title={
               colorSchemePref === 'light'
-                ? '主题：亮色（点击切换到暗黑）'
+                ? t('theme.titleLight')
                 : colorSchemePref === 'dark'
-                ? '主题：暗黑（点击切换到自动跟随系统）'
-                : '主题：自动跟随系统（点击切换到亮色）'
+                ? t('theme.titleDark')
+                : t('theme.titleAuto')
             }
-            aria-label="切换主题"
+            aria-label={t('theme.toggleAria')}
             className={`p-1.5 rounded-lg border cursor-pointer ${
               isGlassDarkShell
                 ? 'bg-slate-900/80 border-white/10 text-slate-300'
@@ -467,11 +672,54 @@ export default function App() {
             )}
           </button>
 
+          {/* Settings (gear): language first, then theme, then the guide —
+              same panel the first screen shows by default. */}
+          <div className="relative" ref={settingsRef}>
+            <button
+              onClick={() => setShowSettings(!showSettings)}
+              title={t('settings.title')}
+              aria-label={t('settings.title')}
+              className={`p-1.5 rounded-lg border cursor-pointer ${
+                isGlassDarkShell
+                  ? 'bg-slate-900/80 border-white/10 text-slate-300'
+                  : 'bg-slate-100/90 border-slate-200/80 text-slate-600'
+              }`}
+            >
+              <SettingsIcon className="w-4 h-4" />
+            </button>
+            {showSettings && (
+              <div
+                className={`absolute right-0 top-full mt-2 w-80 rounded-xl border shadow-xl z-50 ${
+                  isGlassDarkShell
+                    ? 'bg-slate-900 border-white/10 text-slate-200'
+                    : 'bg-white border-slate-200 text-slate-900'
+                }`}
+              >
+                <div
+                  className={`px-4 py-2.5 border-b text-xs font-semibold ${
+                    isGlassDarkShell
+                      ? 'border-white/10 text-slate-100'
+                      : 'border-slate-200 text-slate-900'
+                  }`}
+                >
+                  {t('settings.title')}
+                </div>
+                <div className="p-4">
+                  <SettingsPanel
+                    isDark={isGlassDarkShell}
+                    colorSchemePref={colorSchemePref}
+                    onChangeColorSchemePref={setColorSchemePref}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Sync: icon button with accessible title */}
           <button
             onClick={() => fetchMeshFromBackend()}
-            title="同步 /api/mesh"
-            aria-label="同步 /api/mesh"
+            title={t('sync.title')}
+            aria-label={t('sync.title')}
             className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
               isGlassDarkShell
                 ? 'bg-sky-600 hover:bg-sky-500 text-white'
@@ -484,11 +732,11 @@ export default function App() {
         </div>
 
         {/* Key strip: a slim, non-blocking row INSIDE the top bar. The page
-            below stays fully interactive; data loads once the key is
-            accepted and the strip disappears on its own. It deliberately
-            names the two different secrets: the 看板钥匙 (X-Panel-Token)
-            only reads this dashboard, and joining the network is a separate
-            加群邀请码 that never appears here. */}
+            below stays fully interactive; data loads once the credential is
+            accepted and the strip disappears on its own. It names only the
+            panel credential (X-Panel-Token), which reads this dashboard;
+            joining the network is a separate invite code that never appears
+            here. */}
         {showKeyStrip && (
           <div
             className={`px-3 sm:px-6 py-2 border-t flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs ${
@@ -499,9 +747,9 @@ export default function App() {
           >
             <KeyRound className="w-3.5 h-3.5 shrink-0 text-sky-500" />
             <span className={isGlassDarkShell ? 'text-slate-300' : 'text-slate-600'}>
-              输入看板钥匙后载入数据 — 钥匙在启动发现节点的终端里打印（
+              {t('strip.prompt1')}
               <span className="font-mono">panel token</span>
-              ），只用于读取本网络状态，请勿外传
+              {t('strip.prompt2')}
             </span>
             {liveError && (
               <span
@@ -523,14 +771,18 @@ export default function App() {
                     submitPanelKey();
                   }
                 }}
-                placeholder="粘贴看板钥匙"
-                className="w-52 sm:w-64 min-w-0 rounded-lg border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-900 dark:text-slate-100"
+                placeholder={t('form.credentialPlaceholder')}
+                className={`w-52 sm:w-64 min-w-0 rounded-lg border px-2.5 py-1.5 font-mono text-xs ${
+                  isGlassDarkShell
+                    ? 'border-white/15 bg-slate-950 text-slate-100 placeholder:text-slate-400'
+                    : 'border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400'
+                }`}
               />
               <button
                 onClick={submitPanelKey}
                 className="rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3.5 py-1.5 cursor-pointer whitespace-nowrap"
               >
-                载入数据
+                {t('common.loadData')}
               </button>
             </div>
           </div>
@@ -552,7 +804,7 @@ export default function App() {
                 isGlassDarkShell ? 'text-slate-100' : 'text-slate-900'
               }`}
             >
-              {panelLocked ? '看板未连接' : meshData.network_name || '—'}
+              {panelLocked ? '—' : meshData.network_name || '—'}
             </span>
             <span
               aria-hidden="true"
@@ -575,7 +827,11 @@ export default function App() {
                   : 'text-emerald-700'
               }`}
             >
-              {panelLocked ? '○ 未连接' : meshData.is_cached ? '▲ 缓存' : '● 实时'}
+              {panelLocked
+                ? `○ ${t('status.notConnected')}`
+                : meshData.is_cached
+                ? `▲ ${t('status.cached')}`
+                : `● ${t('status.live')}`}
             </span>
           </div>
           <div className="flex items-baseline gap-2 shrink-0">
@@ -591,7 +847,7 @@ export default function App() {
                 isGlassDarkShell ? 'text-slate-300' : 'text-slate-700'
               }`}
             >
-              在线
+              {t('status.online')}
             </span>
           </div>
         </div>
@@ -602,21 +858,33 @@ export default function App() {
           produces is_cached=true, but "cached data" would be a lie when
           there is nothing cached — the key strip covers that case. */}
       {meshData.is_cached && meshData.members.length > 0 && (
-        <div className="bg-amber-50 border-b border-amber-200 px-6 py-2.5 text-amber-950">
+        <div
+          className={`border-b px-6 py-2.5 ${
+            isGlassDarkShell
+              ? 'bg-amber-400/[0.06] border-amber-400/20 text-amber-100'
+              : 'bg-amber-50 border-amber-200 text-amber-950'
+          }`}
+        >
           <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle
+                className={`w-4 h-4 shrink-0 ${isGlassDarkShell ? 'text-amber-400' : 'text-amber-600'}`}
+              />
               <span>
-                <strong>发现节点连接中断 · 当前显示的是缓存数据</strong>：保留最后一次有效名册快照（v
-                {meshData.roster_version}，生成于 {meshData.generated_at.slice(11, 19)} UTC）。已建立的点对点直连不受影响，后台正在自动重连（
-                <span className="font-mono font-bold">{retryCountdown}s</span> 后自动恢复，无需手动刷新页面）。
+                <strong>{t('banner.title')}</strong>（v
+                {meshData.roster_version} · {meshData.generated_at.slice(11, 19)} UTC）。
+                {t('banner.unaffected')}
+                <span className="font-mono font-bold">{retryCountdown}s</span>
+                {t('banner.retryTail')}
               </span>
             </div>
             <button
               onClick={() => fetchMeshFromBackend()}
-              className="px-3 py-1 bg-amber-700 hover:bg-amber-800 text-white rounded font-medium shrink-0 cursor-pointer whitespace-nowrap"
+              className={`px-3 py-1 text-white rounded font-medium shrink-0 cursor-pointer whitespace-nowrap ${
+                isGlassDarkShell ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-700 hover:bg-amber-800'
+              }`}
             >
-              立即重试连接
+              {t('banner.retry')}
             </button>
           </div>
         </div>
@@ -683,6 +951,7 @@ export default function App() {
               selectedDeviceId={selectedDeviceId}
               onSelectZone={(zId) => setSelectedZoneId(zId)}
               onSelectDevice={(dId) => setSelectedDeviceId(dId)}
+              roomEndpoint={{ baseUrl: activeEntry?.baseUrl ?? '', token: activeEntry?.token ?? '' }}
             />
           </div>
         )}
@@ -712,13 +981,13 @@ export default function App() {
                     onClick={() => setActiveWorkspace('standard')}
                     className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded cursor-pointer"
                   >
-                    返回普通模式看板
+                    返回标准面板
                   </button>
                   <button
                     onClick={() => setActiveWorkspace('cockpit')}
                     className="px-3.5 py-1.5 bg-slate-900 text-white text-xs font-medium rounded cursor-pointer"
                   >
-                    进入 3D 驾驶舱
+                    进入 3D 拓扑
                   </button>
                 </div>
               </div>
@@ -780,7 +1049,7 @@ export default function App() {
                     </div>
                     <ul className="space-y-1 text-amber-900 pl-2">
                       <li>· <strong>加群邀请码生命周期</strong>：一键入网、过期时间与吊销管理（已预留槽位）</li>
-                      <li>· <strong>一机多网与多租网切换</strong>：单客户端同时挂载多个隔离网络（见顶栏预留入口）</li>
+                      <li>· <strong>一机多网与多租网切换</strong>：单客户端同时挂载多个隔离网络（面板顶栏的多网络切换已上线；单客户端多挂载仍是预留能力）</li>
                       <li>· <strong>单文件零外部依赖内嵌分发</strong>：通过 Go `go:embed` 将前端编译进单一二进制可执行文件</li>
                     </ul>
                   </div>
@@ -791,54 +1060,14 @@ export default function App() {
         )}
       </main>
 
-      {/* ================= FUTURE MULTI-MESH EXTENSION PREVIEW MODAL ================= */}
-      {showFutureMultiMeshModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-5 shadow-lg space-y-4 text-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div>
-                <div className="text-[11px] font-mono text-sky-700 font-semibold">
-                  FUTURE EXTENSION SLOT · MULTI-MESH & GROUP INVITE CODE
-                </div>
-                <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                  多租网切换（一机多网）与加群邀请码扩展预留说明
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowFutureMultiMeshModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs text-slate-600 leading-relaxed">
-              <p>
-                根据产品设计边界规范（第十一章与第十五章），<strong>一机多网切换</strong>与<strong>加群邀请码自动入网</strong>属于后续产品化阶段能力，当前版本明确标注为预留扩展槽位，不伪装成已上线功能：
-              </p>
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded font-mono space-y-1.5">
-                <div className="text-slate-900 font-semibold">
-                  ● 当前激活网络: 本机自组网 (Roster v{meshData.roster_version} · {meshData.members.length} 台设备)
-                </div>
-                <div className="text-slate-400">
-                  ○ [未来预留槽位] 多网挂载（同一客户端同时挂载多张私有网）
-                </div>
-                <div className="text-slate-400">
-                  ○ [未来预留槽位] 加群邀请码一键加入与吊销管理
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setShowFutureMultiMeshModal(false)}
-                className="px-4 py-1.5 bg-slate-900 text-white text-xs font-medium rounded hover:bg-slate-800 cursor-pointer"
-              >
-                知悉并返回
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* ================= ADD A NETWORK (keyring) ================= */}
+      {/* 顶栏切换器的「添加网络」打开；与首屏圆钮共用同一张弹层。 */}
+      {showAddRoomModal && (
+        <AddNetworkModal
+          isDark={isGlassDarkShell}
+          onSubmit={addRoom}
+          onClose={() => setShowAddRoomModal(false)}
+        />
       )}
     </div>
   );

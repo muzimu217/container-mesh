@@ -33,7 +33,7 @@ export interface ContainerInternalConfig {
 
 export type ContainerArchetype =
   | 'public_anchor_tower' // 公网自托管锚点塔（无封闭玻璃罩，开放式多环发射阵列）
-  | 'nat_traversal_workstation' // 锥形穿透本机终端（半开放光学导流罩 + 双频打洞探针）
+  | 'nat_traversal_workstation' // 锥形穿透本地终端（半开放光学导流罩 + 双频打洞探针）
   | 'public_direct_compute' // 开放式直连算力刀片组（有公网/端口映射，无玻璃罩，裸露金属散热矩阵）
   | 'nat_restricted_sandbox' // 严苛 NAT 仅出站受限沙箱（双层密封全包覆防爆玻璃舱，无入站天线）
   | 'cgnat_archive_vault'; // 家庭 CGNAT 归档存储阵列（封闭式重型玻璃护罩 + 双盘位圆柱阵列）

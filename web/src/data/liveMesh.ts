@@ -11,13 +11,21 @@
 //   - a failed fetch must NOT paint demo data. It keeps the last good
 //     roster and marks it stale, because a dashboard that can invent
 //     numbers is a dashboard that lies;
-//   - the data endpoint is protected by the panel token, so the token is
-//     asked for once and kept in this browser.
+//   - the data endpoint is protected by the panel token, which the
+//     keyring (see ./keyring) supplies per network entry — one panel page
+//     reads several anchors, each with its own credential, and the token
+//     never travels in a URL.
 
 import { MeshApiResponse } from './meshSnapshots';
 
-const TOKEN_KEY = 'cmesh.panel.token';
 export const LIVE_POLL_MS = 5000;
+
+/** 一张网络的取数入口（接入点地址 + 面板凭证）。 */
+export type RoomEndpoint = {
+  /** 接入点根地址；'' = 本地（面板与发现节点同机）。 */
+  baseUrl: string;
+  token: string;
+};
 
 export type LiveState = {
   data: MeshApiResponse | null;
@@ -28,44 +36,29 @@ export type LiveState = {
   error: string | null;
 };
 
-export function panelToken(): string {
-  try {
-    return window.localStorage.getItem(TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function savePanelToken(value: string): void {
-  try {
-    window.localStorage.setItem(TOKEN_KEY, value);
-  } catch {
-    /* private mode: the token simply does not persist */
-  }
-}
-
 /**
- * Fetch the live roster.
+ * Fetch the live roster for ONE network entry.
  *
- * `previous` is the last good payload: on failure it is returned with
- * discovery_status flipped to 'disconnected_cached', so the cockpit keeps
- * showing the last known state behind the "node unreachable" banner instead
- * of blanking or inventing one.
+ * `previous` is the last good payload of the SAME entry (the caller resets
+ * it on a switch, so a stale answer can never dress up as the new
+ * network's data): on failure it is returned with discovery_status flipped to
+ * 'disconnected_cached', so the cockpit keeps showing the last known state
+ * behind the "node unreachable" banner instead of blanking or inventing one.
  */
 export async function fetchLiveRoster(
-  previous: MeshApiResponse | null
+  previous: MeshApiResponse | null,
+  room: RoomEndpoint
 ): Promise<{ data: MeshApiResponse; needsToken: boolean; error: string | null }> {
   const headers: Record<string, string> = {};
-  const token = panelToken();
-  if (token) headers['X-Panel-Token'] = token;
+  if (room.token) headers['X-Panel-Token'] = room.token;
 
   try {
-    const res = await fetch('/api/mesh', { headers, cache: 'no-store' });
+    const res = await fetch(`${room.baseUrl}/api/mesh`, { headers, cache: 'no-store' });
     if (res.status === 401) {
       return {
         data: staleCopy(previous),
         needsToken: true,
-        error: '看板钥匙未被接受',
+        error: '面板凭证被拒绝',
       };
     }
     if (!res.ok) {
@@ -74,10 +67,18 @@ export async function fetchLiveRoster(
     const data = (await res.json()) as MeshApiResponse;
     return { data, needsToken: false, error: null };
   } catch (err) {
+    // 跨网络取数时，浏览器对不可达地址只给一句裸的 "Failed to fetch"。
+    // 说人话，但不编造具体原因。
+    const msg =
+      err instanceof TypeError
+        ? '无法连接接入点，请检查地址与网络'
+        : err instanceof Error
+        ? err.message
+        : String(err);
     return {
       data: staleCopy(previous),
       needsToken: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: msg,
     };
   }
 }
@@ -105,4 +106,3 @@ function staleCopy(previous: MeshApiResponse | null): MeshApiResponse {
     retry_in_seconds: Math.round(LIVE_POLL_MS / 1000),
   };
 }
-

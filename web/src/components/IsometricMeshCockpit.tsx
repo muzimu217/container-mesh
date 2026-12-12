@@ -2304,10 +2304,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                   ? 'bg-sky-700 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
-              title="切换至全息地球全球地理视图"
+              title="切换至全球地理视图"
             >
               <Globe className="w-3 h-3" />
-              <span>全息地球</span>
+              <span>全球地理视图</span>
             </button>
             <button
               onClick={() => setViewMode('isometric_lab')}
@@ -2871,7 +2871,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
             {dockCollapsed ? (
               <>
                 <Maximize2 className="w-3 h-3" />
-                <span>▴ 展开全息地球控制栏</span>
+                <span>▴ 展开全球地理视图控制栏</span>
               </>
             ) : (
               <>
@@ -2960,7 +2960,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                   <span className="text-slate-300">|</span>
                   <label
                     className="flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap"
-                    title="调节 3D 驾驶舱与全局毛玻璃背景的 cmesh-orb 流动态流光强度"
+                    title="调节 3D 拓扑与全局毛玻璃背景的 cmesh-orb 流动态流光强度"
                   >
                     <span>流光强度</span>
                     <input

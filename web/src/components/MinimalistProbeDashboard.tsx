@@ -416,7 +416,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
             <div className="flex items-center gap-2">
               <Radio className={`w-4 h-4 ${textMutedClass}`} />
               <span className={`text-xs font-bold tracking-tight ${textPrimaryClass}`}>
-                cmesh Pulse · 组网探针台
+                组网探针台
               </span>
             </div>
 
@@ -507,7 +507,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           {/* Hero Stat 2: Real-Time Up/Down Bandwidth */}
           <div
             className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}
-            title="用户态加密流 · 零 root / 零 TUN · 纯用户态直连与中继聚合"
+            title="用户态加密流量 · 零 root / 零 TUN · 直连与中继聚合"
           >
             <div className="flex items-center justify-between text-xs">
               <span className={textMutedClass}>全网实时上下行速率</span>
@@ -520,7 +520,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   }`}
                 >
                   <ArrowUp className="w-3 h-3" />
-                  <span>出站上传</span>
+                  <span>出站</span>
                 </div>
                 <div className={`text-xl font-bold mt-0.5 ${textPrimaryClass}`}>
                   {/* ★ THE RENDER POINT.
@@ -546,7 +546,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   }`}
                 >
                   <ArrowDown className="w-3 h-3" />
-                  <span>入站下载</span>
+                  <span>入站</span>
                 </div>
                 <div className={`text-xl font-bold mt-0.5 ${textPrimaryClass}`}>
                   {/* The same guard, the same reason: a rate nobody reported
@@ -624,7 +624,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                 className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0 shadow-xs"
               >
                 <Globe className="w-3.5 h-3.5" />
-                <span>3D 全息地球</span>
+                <span>3D 拓扑</span>
               </button>
             </div>
           </div>
@@ -819,8 +819,8 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
               <div
                 className={`flex flex-wrap items-center gap-4 text-[11px] font-mono ${textMutedClass}`}
               >
-                <span>─── 实线: Direct P2P 直连</span>
-                <span>- - - 虚线: 仅出站协调 / 锚点中继</span>
+                <span>─── 实线: 直连</span>
+                <span>- - - 虚线: 中继 / 仅出站</span>
               </div>
             </div>
             <div className="mt-3 grid grid-cols-1 md:grid-cols-5 gap-2.5">
@@ -932,7 +932,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                     isDark ? 'text-emerald-400' : 'text-emerald-700'
                                   }`}
                                 >
-                                  [本机]
+                                  [本地]
                                 </span>
                               )}
                             </div>
@@ -1304,7 +1304,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                     : 'border-sky-600/40 text-sky-700 hover:bg-sky-50'
                                 }`}
                               >
-                                3D地球
+                                3D 定位
                               </button>
                             </td>
                           </tr>
@@ -1326,12 +1326,9 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
               >
                 <div className="flex items-center gap-2">
                   <Gauge className={`w-4 h-4 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                  <span className={textPrimaryClass}>
-                    服务可用性与跨洲组网拨测监控（UDP 锚点心跳 / P2P 延迟抖动序列 / 丢包率）
-                  </span>
+                  <span className={textPrimaryClass}>可用性拨测 · 锚点心跳 / RTT / 丢包率</span>
                 </div>
                 <div className={`flex items-center gap-2 font-mono text-[11px] ${textMutedClass}`}>
-                  <span>独立拨测视图</span>
                   {showServiceMonitor ? (
                     <ChevronUp className="w-4 h-4" />
                   ) : (
@@ -1479,7 +1476,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                         }`}
                       >
                         <Globe className="w-3.5 h-3.5" />
-                        <span>3D 地球定位</span>
+                        <span>3D 定位</span>
                       </button>
                       <button
                         onClick={() => onSelectDevice(null)}
@@ -1518,9 +1515,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                     <div className={`p-3 rounded-xl space-y-2.5 ${subtleBgClass}`}>
                       <div className="flex items-center justify-between text-xs">
                         <span className={`font-semibold ${textPrimaryClass}`}>
-                          {drilldownTab === 'ping_chart'
-                            ? '三路组网通道 RTT 延迟对比曲线 (ms)'
-                            : '容器 CPU 实时负载波动曲线 (%)'}
+                          {drilldownTab === 'ping_chart' ? '三路 RTT 对比 (ms)' : 'CPU 负载 (%)'}
                         </span>
                         <div className="flex items-center gap-1 text-[11px] font-mono">
                           <button
@@ -1776,7 +1771,12 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                       >
                         <span className="flex items-center gap-1.5">
                           <Sliders className="w-3.5 h-3.5 text-sky-500" />
-                          <span>运行环境自报（成员签名 announce 实测）</span>
+                          <span
+                            className="cursor-help"
+                            title="成员启动时以签名 announce 上报，面板不代为采集"
+                          >
+                            运行环境（成员签名自报）
+                          </span>
                         </span>
                         {showConfigAccordion ? (
                           <ChevronUp className="w-4 h-4" />
@@ -1854,7 +1854,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                       >
                         <span className="flex items-center gap-1.5">
                           <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                          <span>状态原因解释与排查建议</span>
+                          <span>状态原因与建议</span>
                         </span>
                         {showDiagnosticsAccordion ? (
                           <ChevronUp className="w-4 h-4" />

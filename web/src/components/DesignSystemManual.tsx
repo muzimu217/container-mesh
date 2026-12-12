@@ -53,7 +53,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
               onClick={() => onApplyScenarioAndJump('normal')}
               className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
-              返回 3D 驾驶舱实时体验 →
+              返回 3D 拓扑实时体验 →
             </button>
           </div>
         </div>
@@ -97,13 +97,13 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
             </ul>
           </div>
 
-          {/* 02. 3D 网络驾驶舱的整体风格 */}
+          {/* 02. 3D 网络拓扑视图的整体风格 */}
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
             <div className="flex items-center justify-between text-xs font-mono text-slate-500">
               <span>02. 3D COCKPIT STYLE</span>
               <Layers className="w-4 h-4 text-sky-600" />
             </div>
-            <h2 className="text-base font-bold text-slate-900">02. 3D 网络驾驶舱的整体风格</h2>
+            <h2 className="text-base font-bold text-slate-900">02. 3D 网络拓扑视图的整体风格</h2>
             <p className="text-xs text-slate-600 leading-relaxed">
               采用 <strong>Blender Cycles 级半写实等距（Isometric）3D 技术插画</strong>语言，服务于空间层级理解与状态判读，绝不喧宾夺主：
             </p>
@@ -248,7 +248,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
             <p className="text-[11px] text-slate-500">
               说明：本页是设计规范。表格中的设备名（<code>spec-example-anchor</code>、
               <code>spec-example-container</code> …）是<b>示意占位</b>，不是本网络里的真实设备；
-              真实名册请看「标准面板」或「3D 驾驶舱模式」。
+              真实名册请看「标准面板」或「3D 拓扑模式」。
             </p>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
@@ -388,7 +388,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                       onClick={() => onApplyScenarioAndJump(st.key)}
                       className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 font-medium rounded shrink-0 cursor-pointer whitespace-nowrap"
                     >
-                      在 3D 舱中验证 →
+                      在 3D 拓扑中验证 →
                     </button>
                   </div>
                 ))}
