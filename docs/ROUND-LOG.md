@@ -11911,6 +11911,12 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 **⑲ Tier-1 硬件规格采集入库（f32654f）**：MemberEnv 增 hostname/cpu_cores/mem_total_bytes/disk_total_bytes（进签名范围——Env 指针整体 marshal 自动覆盖）；CollectEnvReport join 时一次采集（Linux /proc/meminfo+statfs、macOS sysctl hw.memsize+statfs、其他平台键缺席）；守卫三态（平台诚实性/透传/签名覆盖四字段逐一篡改）。面板透传 + 运行环境自报块四行（有键才渲染）。
 **⑳ 界面先行+命名分离入库（974ff6e，网主 UX 裁定）**：①令牌弹框→顶栏非阻塞横条（钥匙图标+输入框+内联错误），骨架无条件先渲染（PanelKeySkeleton 镜像四统计卡），未连接时状态条诚实「看板未连接」而非 0/0 假空态，琥珀缓存横幅加 members>0 门；②命名分离：「面板令牌」→「看板钥匙」（查看钥匙），入网凭证 UI 文案→「加群邀请码」（线协议名 X-Panel-Token/cmesh1. 不动），web/src「面板令牌」0 处残留；③演示锚点令牌落盘固定（--panel-token 旗标，修掉重启重生成 wart——网主浏览器 localStorage 令牌失效的根因）。
 
+#### 七十九、Round 169（2026-12-12 凌晨）：台账指针自伤现场与修复 + 双笔入库
+
+**① 推送**：批0（734fc8d 双语 22 key 哨兵方案）与 cli 修复（3560d06 裸 account 补 authorize+自校准守卫）经网主批准入库推送。**提交后远端 CI 红（run 48963688616）**：3560d06 的 mesh_test.go 新增 regexp import 使行号 +1，打断台账 A1 格变异证据指针（mutation:mesh_test.go:55 落窗失准）——evidence-neighbours-are-alive 现场复现；**教训已执行：给被台账指针钉住的文件加行，提交前必须跑 acceptance check/counts**（上批只跑了 cli 包测试）。修复笔 d621137 重锚 55→56（指针钉 func 声明行，注释块整段随行带出——首次 43 被守卫教育「names none of this row's guards」），两渲染器序列走全（board --write→dashboard 重拼→全包 130s ok→check/counts 52/52 绿），已推送。Muse 1A 报告（id 409）判读收讫：采信+五项答复（id 410），裸 account 修文即出自其发现。
+**② 协调**：面板令牌已轮换（三态验对），分段交付探针 id=407 发出、回显未到；组织凭证重签分段交付排队；rc4 六平台已切、发布等 130/130 前置。
+**③ 状态**：本地=远端（等待 d621137 CI）；台账 52/52 · 0 problems。
+
 #### 七十八、Round 168（2026-12-11 晚）：面板面板链路推送闭环 + 界面预览包交付
 
 **① 推送**：网主放行后四笔提交（cb35c46 relay CORS/CSP/守卫 · 593008f web 双语多网面板 · f8dec0e docs 日志 · 2ecf9e1 看板真话修正）推上 origin/develop；本地 authoritative 门禁九步全绿（race/large/xbuild 六平台）；远端 CI run 48930126879 **success**。tip 同步 = **2ecf9e1**，差 0 笔。
