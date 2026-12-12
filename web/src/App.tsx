@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import {
   MeshApiResponse,
   TransportMode,
@@ -8,6 +8,7 @@ import {
   LIVE_POLL_MS,
 } from './data/liveMesh';
 import {
+  DEFAULT_NETWORK_NAME,
   KeyringEntry,
   loadKeyring,
   makeEntry,
@@ -55,7 +56,7 @@ import {
   Settings as SettingsIcon,
   X,
 } from 'lucide-react';
-import { useLang } from './i18n';
+import { useLang, type TKey } from './i18n';
 import { SettingsPanel } from './components/SettingsPanel';
 
 /**
@@ -175,6 +176,17 @@ export default function App() {
   // 还没有任何凭证时，整个页面就是「添加网络」首屏。
   const [keyring, setKeyring] = useState<{ entries: KeyringEntry[]; activeId: string | null }>(
     () => loadKeyring()
+  );
+  // 默认网络名在 storage 里是词典 key 哨兵（DEFAULT_NETWORK_NAME，语言
+  // 无关）；展示层在这里换成当前语言的文本，语言切换即时跟随。其余网络
+  // 名是用户输入原文，原样透传。持久化始终走 keyring 里的原始条目，译文
+  // 不落盘。
+  const displayEntries = useMemo(
+    () =>
+      keyring.entries.map((e) =>
+        e.name === DEFAULT_NETWORK_NAME ? { ...e, name: t('data.defaultNetwork') } : e
+      ),
+    [keyring.entries, t]
   );
   const activeEntry = keyring.entries.find((e) => e.id === keyring.activeId) ?? null;
   // 取数与切换都经 ref 读当前网络：切换的同一拍就能对新网络发起取数，
@@ -611,7 +623,7 @@ export default function App() {
               清空后载入新网络。 */}
           <RoomSwitcher
             isDark={isGlassDarkShell}
-            entries={keyring.entries}
+            entries={displayEntries}
             activeId={keyring.activeId}
             onSelect={(id) => enterRoom(keyring.entries, id)}
             onAdd={() => setShowAddRoomModal(true)}
@@ -757,7 +769,9 @@ export default function App() {
                   isGlassDarkShell ? 'text-amber-300' : 'text-amber-700'
                 } font-medium`}
               >
-                {liveError}
+                {/* 数据层的已知错误是词典 key（data.* 分区），未知错误透传
+                    原始消息；t() 对未知 key 原样返回，两种情况统一在此翻译。 */}
+                {t(liveError as TKey)}
               </span>
             )}
             <div className="flex items-center gap-2 ml-auto">
@@ -973,7 +987,7 @@ export default function App() {
                     REAL API CONTRACT & PRODUCT FACT BOUNDARIES
                   </div>
                   <h2 className="text-xl font-bold text-slate-900 mt-1">
-                    真实 `/api/mesh` 接口实时响应与产品事实边界验证
+                    {t('boundary.title')}
                   </h2>
                 </div>
                 <div className="flex items-center gap-2">
@@ -981,13 +995,13 @@ export default function App() {
                     onClick={() => setActiveWorkspace('standard')}
                     className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-medium rounded cursor-pointer"
                   >
-                    返回标准面板
+                    {t('boundary.backStandard')}
                   </button>
                   <button
                     onClick={() => setActiveWorkspace('cockpit')}
                     className="px-3.5 py-1.5 bg-slate-900 text-white text-xs font-medium rounded cursor-pointer"
                   >
-                    进入 3D 拓扑
+                    {t('boundary.toTopology')}
                   </button>
                 </div>
               </div>
@@ -995,7 +1009,7 @@ export default function App() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs font-mono text-slate-600">
-                    <span>GET /api/mesh (实时名册)</span>
+                    <span>{t('boundary.getRoster')}</span>
                     <span className="text-emerald-700 font-semibold">200 OK · application/json</span>
                   </div>
                   <pre className="p-4 bg-slate-900 text-slate-100 rounded-md text-xs font-mono overflow-x-auto max-h-[460px] leading-relaxed">
@@ -1027,30 +1041,30 @@ export default function App() {
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-md space-y-2">
                     <div className="font-bold text-slate-900 text-sm flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      <span>第一部分：当前已完成的核心事实能力</span>
+                      <span>{t('boundary.part1Title')}</span>
                     </div>
-                    <p className="text-slate-600 leading-relaxed">
-                      以下能力已在 `cmesh` 核心架构中验证完成，并在本客户端容器详情检视器中提供真实交互闭环：
-                    </p>
+                    <p className="text-slate-600 leading-relaxed">{t('boundary.part1Intro')}</p>
                     <ul className="space-y-1 font-mono text-[11px] text-slate-800 pl-2">
-                      <li>· 用户态私有组网（不要求 root、不要求 CAP_NET_ADMIN、不依赖 TUN）</li>
-                      <li>· 自托管锚点与设备名册发现（account_id / roster_version / endpoints）</li>
-                      <li>· 容器间点对点加密消息发送（Userspace Message Stream）</li>
-                      <li>· 大文件分片流式传输与 SHA-256 校验</li>
-                      <li>· 真实按需 RTT 往返延迟探测（不编造后台常驻虚假曲线）</li>
-                      <li>· 白名单受控远程命令执行（仅允许授权白名单指令）</li>
+                      <li>· {t('boundary.cap1')}</li>
+                      <li>· {t('boundary.cap2')}</li>
+                      <li>· {t('boundary.cap3')}</li>
+                      <li>· {t('boundary.cap4')}</li>
+                      <li>· {t('boundary.cap5')}</li>
+                      <li>· {t('boundary.cap6')}</li>
                     </ul>
                   </div>
 
                   <div className="p-4 bg-amber-50/60 border border-amber-200 rounded-md space-y-2">
                     <div className="font-bold text-amber-950 text-sm flex items-center gap-1.5">
                       <Info className="w-4 h-4 text-amber-600" />
-                      <span>第二部分：后续产品化扩展能力（界面仅做预留，绝不伪造）</span>
+                      <span>{t('boundary.part2Title')}</span>
                     </div>
                     <ul className="space-y-1 text-amber-900 pl-2">
-                      <li>· <strong>加群邀请码生命周期</strong>：一键入网、过期时间与吊销管理（已预留槽位）</li>
-                      <li>· <strong>一机多网与多租网切换</strong>：单客户端同时挂载多个隔离网络（面板顶栏的多网络切换已上线；单客户端多挂载仍是预留能力）</li>
-                      <li>· <strong>单文件零外部依赖内嵌分发</strong>：通过 Go `go:embed` 将前端编译进单一二进制可执行文件</li>
+                      {/* 预留能力条目按 strip.prompt1/2 的先例拆两段：粗体标题
+                          一段，冒号起头的描述一段，标点归描述段管，随语言走。 */}
+                      <li>· <strong>{t('boundary.reserved1Title')}</strong>{t('boundary.reserved1Desc')}</li>
+                      <li>· <strong>{t('boundary.reserved2Title')}</strong>{t('boundary.reserved2Desc')}</li>
+                      <li>· <strong>{t('boundary.reserved3Title')}</strong>{t('boundary.reserved3Desc')}</li>
                     </ul>
                   </div>
                 </div>

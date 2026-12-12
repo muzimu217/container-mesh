@@ -81,6 +81,32 @@ export const zh = {
   'settings.guide4': '保存并接入。',
 
   'modal.title': '添加网络',
+
+  'boundary.title': '真实 `/api/mesh` 接口实时响应与产品事实边界验证',
+  'boundary.backStandard': '返回标准面板',
+  'boundary.toTopology': '进入 3D 拓扑',
+  'boundary.getRoster': 'GET /api/mesh (实时名册)',
+  'boundary.part1Title': '第一部分：当前已完成的核心事实能力',
+  'boundary.part1Intro':
+    '以下能力已在 `cmesh` 核心架构中验证完成，并在本客户端容器详情检视器中提供真实交互闭环：',
+  'boundary.cap1': '用户态私有组网（不要求 root、不要求 CAP_NET_ADMIN、不依赖 TUN）',
+  'boundary.cap2': '自托管锚点与设备名册发现（account_id / roster_version / endpoints）',
+  'boundary.cap3': '容器间点对点加密消息发送（Userspace Message Stream）',
+  'boundary.cap4': '大文件分片流式传输与 SHA-256 校验',
+  'boundary.cap5': '真实按需 RTT 往返延迟探测（不编造后台常驻虚假曲线）',
+  'boundary.cap6': '白名单受控远程命令执行（仅允许授权白名单指令）',
+  'boundary.part2Title': '第二部分：后续产品化扩展能力（界面仅做预留，绝不伪造）',
+  'boundary.reserved1Title': '加群邀请码生命周期',
+  'boundary.reserved1Desc': '：一键入网、过期时间与吊销管理（已预留槽位）',
+  'boundary.reserved2Title': '一机多网与多租网切换',
+  'boundary.reserved2Desc':
+    '：单客户端同时挂载多个隔离网络（面板顶栏的多网络切换已上线；单客户端多挂载仍是预留能力）',
+  'boundary.reserved3Title': '单文件零外部依赖内嵌分发',
+  'boundary.reserved3Desc': '：通过 Go `go:embed` 将前端编译进单一二进制可执行文件',
+
+  'data.defaultNetwork': '默认网络',
+  'data.errCredentialRejected': '面板凭证被拒绝',
+  'data.errUnreachable': '无法连接接入点，请检查地址与网络',
 };
 
 export type Dict = typeof zh;

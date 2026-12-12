@@ -17,8 +17,23 @@
 //     never travels in a URL.
 
 import { MeshApiResponse } from './meshSnapshots';
+import type { Dict } from '../i18n/zh';
 
 export const LIVE_POLL_MS = 5000;
+
+/**
+ * Known error conditions are reported as i18n dictionary keys (the
+ * `data.*` partition in ../i18n/zh.ts). This module has no React context,
+ * so the caller renders them through t(). Anything else passes the raw
+ * message through unchanged — t() returns unknown keys verbatim, so
+ * pass-through errors survive the same rendering path.
+ */
+type LiveErrorKey = keyof Dict;
+
+/** 401: the node refused this panel credential. */
+const ERR_TOKEN_REJECTED: LiveErrorKey = 'data.errCredentialRejected';
+/** Browser-level network failure while reaching the access point. */
+const ERR_UNREACHABLE: LiveErrorKey = 'data.errUnreachable';
 
 /** 一张网络的取数入口（接入点地址 + 面板凭证）。 */
 export type RoomEndpoint = {
@@ -58,7 +73,7 @@ export async function fetchLiveRoster(
       return {
         data: staleCopy(previous),
         needsToken: true,
-        error: '面板凭证被拒绝',
+        error: ERR_TOKEN_REJECTED,
       };
     }
     if (!res.ok) {
@@ -71,7 +86,7 @@ export async function fetchLiveRoster(
     // 说人话，但不编造具体原因。
     const msg =
       err instanceof TypeError
-        ? '无法连接接入点，请检查地址与网络'
+        ? ERR_UNREACHABLE
         : err instanceof Error
         ? err.message
         : String(err);

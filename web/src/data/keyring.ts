@@ -11,6 +11,14 @@
 // 凭证只存在这个浏览器的 localStorage；旧版的单凭证格式自动迁移为
 // 一条「默认网络」。
 
+import type { Dict } from '../i18n/zh';
+
+/**
+ * 默认网络名的词典哨兵：storage 里存 key（zh.ts 的 data.* 分区，与语言
+ * 无关），展示层用 t() 翻译；用户输入的名字原样存储。
+ */
+export const DEFAULT_NETWORK_NAME: keyof Dict = 'data.defaultNetwork';
+
 export interface KeyringEntry {
   id: string;
   name: string;
@@ -55,7 +63,7 @@ export function makeEntry(name: string, baseUrl: string, token: string): Keyring
   const trimmed = name.trim();
   return {
     id: newId(),
-    name: trimmed || (base ? hostOf(base) : '默认网络'),
+    name: trimmed || (base ? hostOf(base) : DEFAULT_NETWORK_NAME),
     baseUrl: base,
     token: token.trim(),
     addedAt: Date.now(),
@@ -85,7 +93,7 @@ export function loadKeyring(): { entries: KeyringEntry[]; activeId: string | nul
     if (legacy) {
       const entry: KeyringEntry = {
         id: newId(),
-        name: '默认网络',
+        name: DEFAULT_NETWORK_NAME,
         baseUrl: '',
         token: legacy,
         addedAt: Date.now(),

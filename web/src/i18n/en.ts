@@ -83,4 +83,30 @@ export const en: Dict = {
   'settings.guide4': 'Save and connect.',
 
   'modal.title': 'Add network',
+
+  'boundary.title': 'Live `/api/mesh` responses and product fact boundary verification',
+  'boundary.backStandard': 'Back to standard panel',
+  'boundary.toTopology': 'Open 3D topology',
+  'boundary.getRoster': 'GET /api/mesh (live roster)',
+  'boundary.part1Title': 'Part 1: core fact capabilities already verified',
+  'boundary.part1Intro':
+    'The following capabilities are verified in the `cmesh` core and exposed as real interactive flows in this client\'s container detail inspector:',
+  'boundary.cap1': 'Userspace private networking (no root, no CAP_NET_ADMIN, no TUN required)',
+  'boundary.cap2': 'Self-hosted anchors and device roster discovery (account_id / roster_version / endpoints)',
+  'boundary.cap3': 'Peer-to-peer encrypted messaging between containers (Userspace Message Stream)',
+  'boundary.cap4': 'Chunked streaming transfer for large files with SHA-256 verification',
+  'boundary.cap5': 'Real on-demand RTT round-trip probing (no fabricated always-on curves)',
+  'boundary.cap6': 'Whitelist-gated remote command execution (authorized commands only)',
+  'boundary.part2Title': 'Part 2: future product capabilities (UI slots reserved only, never faked)',
+  'boundary.reserved1Title': 'Invite-code lifecycle',
+  'boundary.reserved1Desc': ': one-click join, expiry and revocation management (slot reserved)',
+  'boundary.reserved2Title': 'One device, multiple networks',
+  'boundary.reserved2Desc':
+    ': one client mounting several isolated networks at once (top-bar network switching is live; multiple mounts per client remain reserved)',
+  'boundary.reserved3Title': 'Single-file distribution with zero external dependencies',
+  'boundary.reserved3Desc': ': the frontend is compiled into a single binary via Go `go:embed`',
+
+  'data.defaultNetwork': 'Default network',
+  'data.errCredentialRejected': 'Panel credential rejected',
+  'data.errUnreachable': 'Cannot reach the access point; check the URL and your network',
 };
