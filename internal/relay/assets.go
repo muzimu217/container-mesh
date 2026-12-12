@@ -167,11 +167,18 @@ func (s *Server) handleCockpit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", ctype)
-	// The app fetches its own data from this origin; nothing else is
-	// allowed to load, and the token never travels in a URL.
+	// The app is the panel's room switcher: it fetches rosters from every
+	// anchor its keyring names (any http(s) origin — each still gated by
+	// that room's token). Scripts and styles still come only from this
+	// origin, and the token never travels in a URL. script-src excludes
+	// 'unsafe-inline' — the built app ships no inline scripts, and the
+	// keyring keeps every room's key in this page's localStorage, so an
+	// inline-script allowance would turn any future injection regression
+	// into a key exfiltration in one step. TestPanelCSPDropsScriptInline
+	// pins this.
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:")
+		"default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http: https:; img-src 'self' data:; font-src 'self' data:")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return

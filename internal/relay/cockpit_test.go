@@ -543,35 +543,39 @@ func TestCockpitDesignSpecCarriesItsDisclaimer(t *testing.T) {
 	}
 }
 
-// TestCockpitMultiMeshModalStillSaysItIsAPreview pins the sentence that
-// keeps the multi-mesh dialog a preview of a future feature.
+// TestCockpitMultiNetworkSwitcherIsHonestAboutMeshAttach pins the boundary
+// page's honest split between what SHIPPED and what stays reserved.
 //
-// ★ The dialog used to print "当前激活网络: prod-container-mesh
-// (acct_9f82c104 …)", which reads as a claim about the network in use.
-// That was cleaned on 2026-11-28: the dialog now names the LIVE network
-// ("本机自组网", web/src/App.tsx:829), so the demo network names are gone
-// from the product entirely. This test keeps the dialog announcing itself
-// as a preview, which is what makes the future-feature wording honest.
-func TestCockpitMultiMeshModalStillSaysItIsAPreview(t *testing.T) {
+// ★ The panel's multi-network switcher used to be a preview dialog with no
+// opener (dead code removed 2026-12-11, Round 163): switching networks is a
+// real shipped feature now, so the dialog's "预留扩展槽位" wording must be
+// GONE — its return means the dead modal came back. The mesh-level claim it
+// used to preview (one client attached to several networks at once) is still
+// future, and the boundary page must keep saying so: both halves —
+// "面板顶栏的多网络切换已上线" and "单客户端多挂载仍是预留能力" — are
+// load-bearing; either alone overclaims or underclaims.
+func TestCockpitMultiNetworkSwitcherIsHonestAboutMeshAttach(t *testing.T) {
 	files, ok := cockpitArtifactFiles(t)
 	if !ok {
 		t.Skipf(webDistSkipHint)
 	}
-	found := false
-	d := cockpitScopeMarkers[cockpitScopeMultiMesh].disclaimer
+	shipped, reserved, deadPreview := false, false, false
 	for _, f := range files {
-		if !bytes.Contains(f.data, []byte(d[0])) && !bytes.Contains(f.data, []byte(d[1])) {
-			continue
+		if bytes.Contains(f.data, []byte("面板顶栏的多网络切换已上线")) &&
+			bytes.Contains(f.data, []byte("单客户端多挂载仍是预留能力")) {
+			shipped, reserved = true, true
 		}
-		found = true
-		if !bytes.Contains(f.data, []byte(d[0])) || !bytes.Contains(f.data, []byte(d[1])) {
-			t.Errorf("%s no longer says the multi-mesh dialog is a preview of a future feature "+
-				"(both %q and %q must be present)", f.name, d[0], d[1])
+		if bytes.Contains(f.data, []byte("预留扩展槽位，不伪装成已上线功能")) {
+			deadPreview = true
 		}
 	}
-	if !found {
-		t.Errorf("the multi-mesh dialog's preview wording is gone from the artifact "+
-			"(neither %q nor %q is there)", d[0], d[1])
+	if !shipped || !reserved {
+		t.Errorf("the boundary page no longer carries the honest shipped/reserved split " +
+			"(\"面板顶栏的多网络切换已上线\" + \"单客户端多挂载仍是预留能力\")")
+	}
+	if deadPreview {
+		t.Errorf("the removed multi-mesh preview dialog's wording (\"预留扩展槽位，不伪装成已上线功能\") " +
+			"is back in the artifact — the dead modal came back")
 	}
 }
 
@@ -1240,11 +1244,6 @@ var cockpitScopeMarkers = map[string]struct {
 		end:        "12. PROTOTYPE PAGES & FACT BOUNDARIES",
 		disclaimer: [2]string{"示意占位", "不是本网络里的真实设备"},
 	},
-	cockpitScopeMultiMesh: {
-		start:      "FUTURE EXTENSION SLOT",
-		end:        "知悉并返回",
-		disclaimer: [2]string{"预留扩展槽位，不伪装成已上线功能", "不把未来功能伪装成当前已上线能力"},
-	},
 }
 
 // The regions of the artifact.
@@ -1252,9 +1251,6 @@ const (
 	// cockpitScopeSpec is the design-specification manual: a
 	// specification, not a roster. It says so on the page.
 	cockpitScopeSpec = "spec"
-	// cockpitScopeMultiMesh is the multi-mesh modal: a LIVE dialog the
-	// operator opens from the panel's toolbar.
-	cockpitScopeMultiMesh = "multi-mesh"
 )
 
 // cockpitAllDemoIdentities is every demo identity the criterion knows

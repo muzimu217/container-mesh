@@ -31,6 +31,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -350,7 +351,31 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintf(w, "container-mesh relay\nendpoint: %s?room=<code>&role=A|B\nstatus:   /status\ndashboard: /dashboard\n", s.cfg.Path)
 	})
-	return mux
+	// The panel's room switcher (钥匙串): one panel page holds keys for
+	// several rooms, so a panel served by anchor A reads anchor B's /api/*
+	// cross-origin. The CORS surface is exactly that scope — the /api/
+	// prefix — and nothing else: the WS handshake, /mesh/* registration and
+	// /dashboard never answer cross-origin. A fixed "*" grants nothing a
+	// stolen token could not fetch directly, because every /api route is
+	// token-gated; CORS only decides whether an entitled browser page may
+	// READ the answer. The 401 refusal carries the header too, so the
+	// panel can show "钥匙未被接受" instead of a bare network error.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", "*")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "X-Panel-Token, Content-Type")
+			h.Set("Access-Control-Max-Age", "600")
+			if r.Method == http.MethodOptions {
+				// The preflight never carries credentials, so it is answered
+				// here, before the token gate could refuse it.
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // HTTPServer builds an *http.Server so tests can start it on a random port.
