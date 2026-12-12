@@ -601,6 +601,66 @@ internal/relay
 驾驶舱的建模原则写在 `internal/relay/cockpit_model.go:6-27`：只有一个 zone（这个部署本身）、
 设备形状由可达性决定、地理**报「未登记」而不是编造**、容器指纹**报「未采集」**。
 
+**面板展示层（`web/` 源码）：多网钥匙串。** §0 五层结构里面板属交付层，此前地图只测到
+「构建产物内嵌 + 令牌保护的取数端点」为止；展示层源码（`web/src`）现在有了自己的三个契约。
+状态：**工作区待网主放行**（2026-12-11，未提交）——本小节的 file:line 对当前工作树成立，
+对 §0 的 `develop` 基线不成立。
+
+```
+web/src/data/keyring.ts
+  KeyringEntry{id,name,baseUrl,token,addedAt}      :14     ← 一条凭证 = 接入点地址 + 面板凭证
+  KEYRING_KEY / ACTIVE_KEY / LEGACY_TOKEN_KEY      :23-25  ← localStorage：cmesh.keyring.v1 / .active / 旧 cmesh.panel.token
+  loadKeyring / persistKeyring                     :65 / :104
+web/src/components/KeyringUI.tsx
+  RoomKeyForm                                      :30     ← 首屏弹层与顶栏弹层共用一张添加表单
+  OnboardingRoom                                   :168    ← 无凭证首屏
+  RoomSwitcher                                     :234    ← 顶栏多网络切换器
+web/src/i18n/
+  zh.ts（Dict 类型唯一事实来源，:4）/ en.ts（逐 key 对齐，:4-5）
+  index.tsx  LangContext / LangProvider / useLang  :43 / :45 / :79
+web/src/components/SettingsPanel.tsx
+  ① 语言（第一项）② 主题（三态）③ 四步使用指引       :4 / :45-49
+```
+
+**契约一，钥匙串。** 面板凭证只存本浏览器 localStorage，一把凭证 = 一个网络的接入点地址 +
+面板凭证（`web/src/data/keyring.ts:14-21`）；旧版单 token（`cmesh.panel.token`）首次读取时
+自动迁移为一条「默认网络」（`keyring.ts:83-97`）。切换网络 = 离开旧网络：数据、分区/设备/
+团队选择、错误与 401 旗标全部清零，团队筛选的 sessionStorage 残留一并清掉
+（`web/src/App.tsx:311-333`）；取数回包按发起时的网络 id 校验，飞行中被切走的迟到回包直接
+丢弃（`App.tsx:271-273`）——数据不串网。
+
+**契约二，CORS 面。** 钥匙串让一张面板页跨源读多个锚点，CORS 面因此存在，且作用域只有
+`/api/*`（`internal/relay/relay.go:354-364`）：OPTIONS 预检不带凭证，在令牌闸之前答 204
+（`relay.go:370-375`）；401 拒绝同样带 CORS 头，浏览器才能显示「钥匙未被接受」而不是裸
+网络错误（`internal/relay/cors_test.go:106-125`）；ACAO 固定 `*`（`relay.go:366`）——
+`/api` 路由全部在令牌闸后面，`*` 不放大一把被盗凭证的能力。鉴权不放松：X-Panel-Token
+header-only（query 形式会进访问日志与 Referer，`internal/relay/panel.go:247-250`）、
+常量时间比较（`panel.go:556-568`）。配套 CSP：script-src 去掉 `unsafe-inline`——构建
+产物无内联脚本，而钥匙串把全部凭证放在页面 localStorage，允许内联脚本等于一次注入回归
+直通凭证外泄（`internal/relay/assets.go:170-181`）。
+
+**契约三，i18n。** `web/src/i18n/` 零依赖 zh/en 词典 + React Context
+（`index.tsx:43-83`）；Dict 类型由 zh.ts 推导、en.ts 逐 key 对齐，漏译与多译都是 tsc
+报错（`zh.ts:4`、`en.ts:4-5`）；语言持久化在 `cmesh.lang`，未选择时跟随系统
+（`index.tsx:17-34`）；语言切换在设置面板第一项（`SettingsPanel.tsx:4`）。
+
+**首屏形态。** 无任何凭证时整页就是「添加网络」：页壳与数据区一概不渲染，只画空白画布上的
+圆形添加按钮 + 默认展开的设置面板（语言 → 主题 → 四步指引），保存第一条凭证立即接入
+（`App.tsx:395-439`、`KeyringUI.tsx:163-231`）；有凭证时顶栏切换器与齿轮设置常驻
+（`App.tsx:610`、`:708`）。
+
+**守卫索引。** `internal/relay/cors_test.go` 钉 CORS 契约与 CSP：
+`TestPanelCSPDropsScriptInline`（`:28`）、`TestPanelAPIAnswersCORSTheKeyringNeeds`（`:61`，
+内含预检 204、401 可读、非 `/api/*` 无 CORS 头的作用域护栏 `:128-137`）。
+`internal/relay/cockpit_test.go:557` 的
+`TestCockpitMultiNetworkSwitcherIsHonestAboutMeshAttach` 把边界页的两半钉住——
+「面板顶栏的多网络切换已上线」与「单客户端多挂载仍是预留能力」缺一即红（`:564-565`），
+已删除的死弹层措辞回潮即红（`:568`）。
+
+**明确仍属预留**：单客户端多挂载（mesh 层：一个成员客户端同时挂多个隔离网络）与加群
+邀请码生命周期（一键入网、过期与吊销管理）只有预留槽位（`App.tsx:1051-1052`）；面板的
+多网切换不改变这一边界。
+
 ### 7.3 文档
 
 `docs/` 三层：`REQUIREMENTS.md`（需求正典）→ `DESIGN.md`（结构）→

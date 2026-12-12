@@ -11910,3 +11910,36 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 **⑱ mesh buffer 断言跨内核加固（oh-no 沙盒回报触发，id=390/392）**：产品请求 7 MiB 而沙盒自调优默认已 13-25 MiB ⇒「请求后 > 请求前」不可分辨（请求反而是缩小）——断言改为**条件判别**（仅默认低于目标时要求提升；自调优已覆盖时由下限与读回断言承重）。缺陷侦测力不降：默认 786896 < 下限的原始缺陷形态仍被下限断言抓住。本机+CI 绿（8703015）；oh-no 沙盒可复跑。
 **⑲ Tier-1 硬件规格采集入库（f32654f）**：MemberEnv 增 hostname/cpu_cores/mem_total_bytes/disk_total_bytes（进签名范围——Env 指针整体 marshal 自动覆盖）；CollectEnvReport join 时一次采集（Linux /proc/meminfo+statfs、macOS sysctl hw.memsize+statfs、其他平台键缺席）；守卫三态（平台诚实性/透传/签名覆盖四字段逐一篡改）。面板透传 + 运行环境自报块四行（有键才渲染）。
 **⑳ 界面先行+命名分离入库（974ff6e，网主 UX 裁定）**：①令牌弹框→顶栏非阻塞横条（钥匙图标+输入框+内联错误），骨架无条件先渲染（PanelKeySkeleton 镜像四统计卡），未连接时状态条诚实「看板未连接」而非 0/0 假空态，琥珀缓存横幅加 members>0 门；②命名分离：「面板令牌」→「看板钥匙」（查看钥匙），入网凭证 UI 文案→「加群邀请码」（线协议名 X-Panel-Token/cmesh1. 不动），web/src「面板令牌」0 处残留；③演示锚点令牌落盘固定（--panel-token 旗标，修掉重启重生成 wart——网主浏览器 localStorage 令牌失效的根因）。
+
+#### 七十七、Round 166（2026-12-11 下午）：并发轮询压测 + 审计遗留决策简报 + 二次催办升级
+
+**① 性能（轮询并发度）**：/api/mesh **20 并发轮询 × 10s = 800 请求**：p50 0.7ms / p95 1.7ms / p99 2.1ms / max 2.7ms，healthz 200——20 个面板标签页同轮询无压力（单发 p50 0.3ms → 并发 p50 0.7ms，翻倍仍在毫秒内）。负载 4.34。
+**② 审计遗留决策简报**：/tmp/design-audit-decisions.md——token oracle（建议 A 文档强制高熵）/ 远程 http:// 提示（建议 A 非私网提醒不禁用）/ 错误信息收口（建议 A 收敛解析错误），三项合批 ≈ 三处一行级 + README 一句，随面板工作区提交；待网主拍板。
+**③ 协调升级**：oh-no 贴图链补丁挂 6h+ 未回 → 二次催办广播 id=401 上墙（写明交付通道与卡点选项），并提示网主唤醒。
+**④ 状态**：面板工作区改动仍待网主放行；本轮零代码改动（docs 一处 + 本档）。
+
+#### 七十六、Round 165（2026-12-11 午）：探测链路活体采样 + 架构图补面板层
+
+**① 性能/正确性（探测路径）**：演示栈 POST /api/probe 活体采样——锚点自拨 RTT 暖态 1.05-1.45ms（A 网与 B 网一致，冷启 7.4ms），API 开销 ~1.4-1.9ms（各 n=3-5）；无公告端点成员诚实拒绝原文「该成员无公告端点，经锚点中转，锚点无法单测其对端延迟」——失败必须说原因属性实测在线。负载 3.98。
+**② 架构入档**：docs/design/ARCHITECTURE-MAP.md §7.2 末补「面板展示层（web/ 源码）：多网钥匙串」（+61 行，含 keyring/CORS/CSP/i18n/首屏形态/守卫索引/预留边界的逐条 file:line；状态行如实标注工作区待放行）；`go run ./tools/acceptance check` exit 0，台账区未牵动。
+**③ 协调**：alpha 无新消息（游标 399）；贴图链补丁催办 id=400 约 4h，未到 6h 升级线。
+**④ 状态**：面板工作区改动**仍待网主放行**；本轮零代码改动（docs 一处 + 本档）。
+
+#### 七十五、Round 164（2026-12-11 上午）：全量门禁（工作区树）+ 干道基准 + i18n 覆盖盘点 + /tmp 卫生
+
+**① 门禁（工作区树，HEAD=origin=c60e9c1）**：gofmt/vet/build/`go test ./... -race -p 4`/install_test/deploy/acceptance check/六平台切版 **八步全绿**；`large` 唯一红 TestAFailedBigFilePoisonsTheNextRelay 15.03s 判环境挤爆（三段式：门禁中红 15.03s＝预算打满 → 单跑 0.775s PASS → race 步同代码全绿；期间负载冲 10.8；本轮 diff 零触 internal/mesh）——放行 commit 后 authoritative 门禁重跑。切版守卫两次按设计拒绝（版本号须 v 前缀；输出目录须临时目录——rm -rf 防误伤对称守卫实测生效），产出六平台 65M（darwin/linux/windows × amd64/arm64）。
+**② 性能**：BenchmarkRelaySpliceSteadyState/Binary/splice **516.7 ns/op ≈ 63.4 GB/s、0 alloc**（HeaderOnly 2.085 ns；M4/10 核/负载 4.43）；前轮面板 API 本地 p50 0.3ms 已入 Round 163 ④。
+**③ i18n 覆盖盘点（只读子代理，脚本统计+对账）**：存量中文债 **306+1** 条（Minimalist 129/Nested 94/Isometric 63/App boundary 16/数据层 4），DSM 156 条建议不纳入（中文文案规范自指）；派单底册 4 批（boundary→Minimalist→Nested→Isometric，词典按前缀分区）；三坑位：Isometric L1057 以中文串 '未登记' 做逻辑比较（须改数据层哨兵）、NOT_COLLECTED 常量作用域化、liveMesh 数据层无 Context 须「返回 key、UI 翻译」。抽查三条与复算一致（zh 63 key / L1057 / App 43=42+1）。
+**④ /tmp 卫生（§八）**：/tmp/hub151 整目录清除（旧会话草稿，含 v4.patch/round2 补丁中间稿——已应用内容均在 git 历史，oh-no 待交付的新累计补丁不受影响，如实报备）；仓库根 untracked 截图 demo-local-panel.png 移至 /tmp/local-panel；**在册四长跑容器**（openkylin/debian/postgres/oracle，12-10 eval 栈）未擅动、报网主裁定回收。
+**⑤ 协调**：alpha 无新消息（游标 399）；贴图链补丁催办 id=400 发出 2h+，未到 6h 升级线。
+**⑥ 状态**：面板工作区改动**仍待网主放行**（未 commit）；本轮零代码改动（仅 docs 追加）。
+
+#### 七十四、Round 163（2026-12-11）：面板多网凭证与切换 + 两轮文案收敛为零依赖 i18n——工作区待放行（未入库）
+
+**① 多网凭证与切换（面板层，工作区改动未提交）**：后端 `/api/*` 作用域 CORS（relay.go Handler 中间件；OPTIONS 先于鉴权答 204；401 也带头）；守卫 `cors_test.go` 先红后绿，internal/relay 全包 **29.186s ok** + gofmt clean + build/vet clean；CSP connect-src 放行 `'self' http: https:`（assets.go）。前端钥匙串 `web/src/data/keyring.ts`（localStorage 迁移旧单 token 格式）、liveMesh 按房间取数（切房清数据、迟到回包按房间 id 丢弃）、App.tsx 首屏/切换器/弹层、NestedHierarchyInspector 探测跟随活动网络。真流程验证过：跨锚点取数成功、切回无串房。
+**② 文案一轮（网主否决比喻文案后）**：术语 房间→网络 / 会合点→接入点 / 看板钥匙→面板凭证；禁词 grep 0。
+**③ 文案二轮 + 零依赖 i18n**：`web/src/i18n/` zh+en 字典 + Context（漏译 tsc 报错）；首屏=空白画布+96px 圆形添加按钮+默认设置面板（语言第一项/主题/四步指引）；顶栏齿轮常驻；3D 驾驶舱→3D 拓扑、本机→本地、按钮→保存并接入。tsc exit 0 / vite build 1675 modules；双语双主题截图验证；跨锚点流程重走通过。
+**④ 性能测量（主代理实测）**：/api/mesh 本地（127.0.0.1:18099，2 成员演示网）p50 0.3ms / p95 0.4ms / p99 0.5ms / max 1.1ms（n=100，带 Origin+panel token）；无 Origin 对照 p50 0.3ms / p95 0.5ms（n=30）——CORS 中间件开销在噪声内不可测；载荷 2854 字节。
+**⑤ 演示栈（如实标注）**：本地 18099/18098 双锚点跑**工作区构建**的新二进制——非入库 SHA。
+**⑥ 状态**：HEAD = origin/develop = c60e9c1；面板工作区改动**待网主放行**（未 commit 未 push）；本轮落正典仅动 docs（ROUND-LOG 追加 + 看板多代理队列），台账 52 格零翻转、零代码改动。
+**⑦ 安全面只读审计（子代理，GLM 5.4）**：结论——CORS 面确只开 `/api/`、两个数据路由 token 把门 header-only 常时比较，无绕过读法；切房隔离无跨网混用窗口。本轮即修：CSP `script-src` 去 `unsafe-inline`（构建无内联脚本，`TestPanelCSPDropsScriptInline` 先红后绿）；死预览弹层守卫按新契约重写（`TestCockpitMultiNetworkSwitcherIsHonestAboutMeshAttach`：已上线/仍预留两半都必须在，死弹层措辞回潮即红）；两处卫生修（钥匙条空提交忽略防误拔凭证、切网清 sessionStorage 团队筛选）。待网主拍板：token 试错 oracle（ACAO=* 使 401/200 跨源可读，192 位熵不怕、自选弱 token 怕——挂 ipLimiter 或文档强制高熵）、远程 http:// 接入提示、非 TypeError 错误信息收口。internal/relay 全包重跑 41.5s ok + gofmt 净。
