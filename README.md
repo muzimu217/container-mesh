@@ -216,8 +216,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Panel-Token: <令牌>' \
 | 传文件 | `cmesh send-to --device-passphrase <口令> --file PATH <deviceID>` | 流式传输（直连优先，不通走中继），sha256 校验；**仅常规文件** |
 | 传目录 | `cmesh send --relay ws://<锚点>:18090/ws --code <配对码> --file DIR` / `cmesh recv --relay ws://<锚点>:18090/ws --code <配对码> --out DIR` | 走 relay 配对通道：目录按 tar 打包，权限逐位保留（0700 不会被放宽成 0755） |
 | 远程诊断 | `cmesh run <deviceID> @info` | 内置只读动词（`@info/@disk/@mem/@cat/@ls`），退出码透传 |
+| 远程执行 | `cmesh exec --device-passphrase <口令> <deviceID> -- <程序> [参数…]` | 在成员上起一个程序，stdout、stderr、退出码原样返回。对端没有 shell，参数按原样传入；子进程拿不到本机的 cmesh 密钥变量。`--timeout` 只管连接，不限制命令运行多久。直连不通时走中继 |
 
-> 任意命令执行尚未开放（需要权限分层 ACL），当前只有内置只读动词可用。
+> 远程执行默认对已入网的成员开放（入网即授予，同 Tailscale SSH 的信任形态）。要关掉，给 `join` 和 `serve-discovery` 加 `--no-exec`：成员照常收消息、收文件，但每条远程命令都以退出码 126 拒绝。命令白名单、执行前逐次确认、交互终端还没有做。
 
 ## 4. 现在的状态
 

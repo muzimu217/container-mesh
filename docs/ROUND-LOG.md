@@ -11911,6 +11911,24 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 **⑲ Tier-1 硬件规格采集入库（f32654f）**：MemberEnv 增 hostname/cpu_cores/mem_total_bytes/disk_total_bytes（进签名范围——Env 指针整体 marshal 自动覆盖）；CollectEnvReport join 时一次采集（Linux /proc/meminfo+statfs、macOS sysctl hw.memsize+statfs、其他平台键缺席）；守卫三态（平台诚实性/透传/签名覆盖四字段逐一篡改）。面板透传 + 运行环境自报块四行（有键才渲染）。
 **⑳ 界面先行+命名分离入库（974ff6e，网主 UX 裁定）**：①令牌弹框→顶栏非阻塞横条（钥匙图标+输入框+内联错误），骨架无条件先渲染（PanelKeySkeleton 镜像四统计卡），未连接时状态条诚实「看板未连接」而非 0/0 假空态，琥珀缓存横幅加 members>0 门；②命名分离：「面板令牌」→「看板钥匙」（查看钥匙），入网凭证 UI 文案→「加群邀请码」（线协议名 X-Panel-Token/cmesh1. 不动），web/src「面板令牌」0 处残留；③演示锚点令牌落盘固定（--panel-token 旗标，修掉重启重生成 wart——网主浏览器 localStorage 令牌失效的根因）。
 
+#### 八十、Round 170（2026-12-12）：远程执行 `cmesh exec` 落地——两笔入库 + 首次真机验证
+
+**① 网主指令与拍板**：「核心就是操控，不能只是发文件」⇒ 远程执行列为最高优先级；「默认允许会被入网平台，证明能被操控，就是默认是允许」⇒ **成员默认接受远程命令**（`--no-exec` 显式拒绝）；「提交放行，然后供别人测试，然后去那个群聊里讲一声」；并问「目前你自己在服务器上测过没有」——答：此前全部证据止于本机回环，本轮补上目标拓扑层。
+
+**② 实现与守卫**：KindExec 拿到处理器（`internal/mesh/execcmd.go` + `execproc*.go`：对端无 shell、argv 原样、`--no-exec` 在 join 监听器 / serve-discovery 监听器 / 干道中继会话三处拒绝、退出码随 ssh（126/127/2/255/128+N）、调用方消失杀进程组、命令自己结束留后台进程、子进程 env 过滤 `CMESH_PASSPHRASE/CRED/PANEL_TOKEN/CODE` 四密钥）；CLI `cmesh exec`（`--timeout` 只限连接、`connectClock` 把「连接超时」与「已开跑」用互斥锁排他）；`tests/run-tests.sh` 第 12 节 18 断言；34 条守卫 + 15 项变异全红。**变异抓出一条真缺陷**：非零退出没有退出帧（`Wait` 的 ExitError 被当处理器失败）。**顺序守卫返工**：原命令 `sleep 1; echo late & echo started` 是**壳自己**睡 1 秒，「late」与命令退出同瞬间 ⇒ 变异 20 跑中仅 5 红；改为 `echo started; (sleep 2; echo late) & exit 0`（后台子壳**持有管道**、2 秒后写）⇒ 变异 5/5 红，恢复后 3/3 绿。对抗评审 8 条：2/3/4/5/7 已修（raw line UTF-8 校验、`%q` 引号、超限也先拒、255 语义、连接时钟）；#1 精确记录 + 顺序守卫钉住；#6 systemd 单元无 `--no-exec` 口子（待网主）；#8 Windows 限制在案。Mimosa 拦 `execproc.go` 主线程写入——网主明示停用插件后走子代理写出该文件（钩子不绑子代理，[[mimosa-exec-blocker]] 第 9 条）。
+
+**③ 门禁九步：8 绿 1 红，红在 base 自己的吞吐守卫**。红点 `TestBenchMultiStreamsShareOneConnection`（`internal/mesh/bench_multi_test.go:502`，38a3e6e 12-10 立，本次改动零触）。定责：**base（f741143）与本树交错单跑 8 轮，base 7 红 / 本树 7 红，数字几乎相同**（conns n=4 ≈ 90 MiB/s、streams n=4 ≈ 50 MiB/s、比值 0.42–0.61）；**不带 -race 比值 0.80–0.94（余量正常）**；`internal/mesh` 自 38a3e6e 零改动；此前门禁「绿」是包缓存假象（12-11 gate 全程 3m46s = race 步吃缓存）。机制：-race 下 conns 形态四连接扩展到 2.34×（12-10 立线时 1.0–1.2×）而 streams 不随核数长 ⇒ 比值跌破 0.6 硬线；本机（网主日常负载 + swap 满）给不了干净回环。⇒ **登记裁定项：该守卫把硬阈值压在「干净回环」吞吐上、本机零余量**（隔壁测试的注释自己写着这类数字由 CPU 与套接字形状决定）；它属 M5 消融线，建议与 M5 一起裁定。其余八步全绿（--large 67 通过 0 失败）。
+
+**④ 真机验证（47.113.200.83，目标拓扑层）**：升锚点 `35cf6f9a` → `3e3d4176`（版本戳 r170-d5dcf52，sha256 与 Mac 从**已提交树** d5dcf52 的构建逐字一致；Web 层同版进 `versions/r170-exec/web/`，drop-in web-root 同步切；备份 `.pre-r170-exec.bak` + 起不来自动回滚的部署脚本 `srv-deploy.sh`）。`srv-test.sh`（17 格）：**15 绿 2 红**，红的定性如下。生命周期实机全过：后台进程命令返回后存活、Ctrl-C(130) 远端同死、执行日志两侧齐、3 MB 输出完整、argv 含 shell 元字符原样到达、以 cmesh 用户 uid 运行。
+
+**⑤ 两红的根因（一外一内）**：**外**——quic-go v0.55 的 UDP 接收缓冲警告走**裸 `log.Printf`**（`sys_conn.go:62/72`，绕过 `QUIC_GO_LOG_LEVEL` 闸、无法配置关闭），在 rmem 小的 Linux 上，`cmesh exec` 调用方拨号时把这行库日志混进自己的 stderr（与远端命令的 stderr 同道）；macOS 缓冲大不触发 ⇒ 本地测试全绿、真机暴露（证据分三等：回环顶替不了公网）。产品从不 import "log" ⇒ 修复 = CLI 入口 `log.SetOutput(io.Discard)`（外科手术式，只静默 quic-go 的裸日志），**修复与提交说明已备好，待网主逐字放行**。**内**——env 泄漏红是**测试脚本自己污染**（`set -a; . discovery.env` 留在脚本壳里被成员继承）：脚本已修（子壳作用域），复跑该格 PASS；四把真密钥产品侧一个未漏（对照组 EXEC_TEST_MARKER 在、`CMESH_*` 为 0）。
+
+**⑥ Mac 真 WAN 腿 5/5**（家宽 NAT → 公网直连）：锚点 `hostname` rc=0、exit 7 透传、127 带原因、`--no-exec` 成员 126 点名旗标、接受成员 `uname` 成功；Mac 侧 stderr 干净；锚点 journal 记下 Mac 设备三笔 ⚡。测试凭证（2h/6 设备）程序化搬运（scp）。
+
+**⑦ 清理与事故**：两枚测试凭证撤销、成员杀净、`/tmp/exec-r170` 与 Mac 临时 state 删除、名册回 1 成员。**事故**：`pgrep -f -- "--state /tmp/exec-r170"` 匹配到远程 shell 自身命令行把会话杀了（exit 255）——[[waiters-that-look-like-what-they-wait-for]] 记过的形状本轮复犯；重申：远程 pgrep/pkill 一律括号模式 + 显式 PID。
+
+**⑧ 状态与待办**：本地领先 3 笔（b210d28 mesh / d5dcf52 cli / docs 本笔），待推送；台账 52/52 · 0 problems。待网主：①quic-go 静默一笔（说明已备）②base 吞吐守卫余量裁定（随 M5）③systemd `--no-exec` 口子 ④rc5 资产 ⑤群聊公告草稿逐字审。
+
 #### 七十九、Round 169（2026-12-12 凌晨）：台账指针自伤现场与修复 + 双笔入库
 
 **① 推送**：批0（734fc8d 双语 22 key 哨兵方案）与 cli 修复（3560d06 裸 account 补 authorize+自校准守卫）经网主批准入库推送。**提交后远端 CI 红（run 48963688616）**：3560d06 的 mesh_test.go 新增 regexp import 使行号 +1，打断台账 A1 格变异证据指针（mutation:mesh_test.go:55 落窗失准）——evidence-neighbours-are-alive 现场复现；**教训已执行：给被台账指针钉住的文件加行，提交前必须跑 acceptance check/counts**（上批只跑了 cli 包测试）。修复笔 d621137 重锚 55→56（指针钉 func 声明行，注释块整段随行带出——首次 43 被守卫教育「names none of this row's guards」），两渲染器序列走全（board --write→dashboard 重拼→全包 130s ok→check/counts 52/52 绿），已推送。Muse 1A 报告（id 409）判读收讫：采信+五项答复（id 410），裸 account 修文即出自其发现。
