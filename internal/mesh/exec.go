@@ -4,8 +4,8 @@
 // Built-in run verbs: command-style remote diagnosis WITHOUT process
 // execution. Every verb is implemented natively in this file — no os/exec,
 // no shell — so the attack surface is exactly the verbs below, all
-// read-only. Arbitrary command execution is a separate, operator-gated
-// feature (pending), not part of this build.
+// read-only. Remote command execution is a separate session kind
+// (`cmesh exec`, KindExec) and lives in execcmd.go.
 //
 // Verbs (request argv[0], prefixed @):
 //

@@ -88,10 +88,10 @@ const (
 	// receiver verifies and saves it (R-4.2 — large-file transfer by device
 	// name).
 	KindFile = "file"
-	// KindExec: the sender asks the receiver to run a command and stream
-	// back stdout/stderr/exit-code — the mesh's ssh shape (design §4.1
-	// dial [--cmd]). Authenticated by the same membership mTLS: only
-	// approved members can exec, and the listener can refuse entirely.
+	// KindExec: the sender asks the receiver to run a program and stream
+	// back stdout/stderr/exit-code — the mesh's ssh shape (`cmesh exec`,
+	// served by receiveExec). Authenticated by the same membership mTLS:
+	// only approved members can exec, and the listener can refuse entirely.
 	KindExec = "exec"
 	// KindBench is an isolated bidirectional throughput measurement stream.
 	KindBench = "bench"
@@ -571,6 +571,11 @@ type ListenerConfig struct {
 	// same trust shape as Tailscale SSH. Operators who want file/message
 	// but not command execution set this.
 	ExecDisabled bool
+	// OnExec is called when an approved member starts a remote command on
+	// this listener (KindExec), just before the program runs. It is the
+	// member's own record of who ran what. A member with ExecDisabled never
+	// reaches it: that member does not unpack the request. Nil = silent.
+	OnExec func(from identity.DeviceID, argv []string)
 	// RelayTrunk serves the relay protocol on THIS listener's socket.
 	//
 	// It is nil on a client that does not run a trunk. When it is set,
@@ -1036,9 +1041,8 @@ func serveSession(kind string, peerID identity.DeviceID, br *bufio.Reader, st Se
 		return receiveRun(br, st, cfg)
 	case KindBench:
 		return receiveBench(br, st)
-		// KindExec (arbitrary remote commands) is pending: the implementation
-		// is gated on the operator adjusting the code-scanner rule that blocks
-		// os/exec writes. Built-in verbs above cover remote diagnosis today.
+	case KindExec:
+		return receiveExec(peerID, br, st, cfg)
 	default:
 		return fmt.Errorf("mesh: unknown hello kind %q", kind)
 	}
