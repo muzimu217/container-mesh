@@ -864,6 +864,30 @@ done
 EXEC_PIDS=""
 
 # ---------------------------------------------------------------
+section "13. Web 层: 地球贴图的国界数据"
+# The globe draws the country borders from the bundled TopoJSON. The decoder
+# is hand-written, and it had a real defect: a negative arc reference was read
+# as its absolute value instead of its one's complement, so every ring that
+# walks a shared border backwards stitched a stranger's arc into itself — 138
+# of 1629 rings were left open, and the globe showed straight chords across
+# the oceans where coastlines should be.
+#
+# The check runs the decoder on Node against the bundled data and asserts that
+# every ring closes. It needs node and the web sources; without them it says
+# so instead of passing silently.
+if command -v node >/dev/null 2>&1; then
+    TOPO_CHECK_LOG="$TMP/topojson-check.log"
+    if ( cd "$ROOT" && node web/scripts/topojson.check.mjs > "$TOPO_CHECK_LOG" 2>&1 ); then
+        ok "国界解码：每个环都闭合"
+    else
+        bad "国界解码：每个环都闭合" "见 $TOPO_CHECK_LOG"
+        cat "$TOPO_CHECK_LOG"
+    fi
+else
+    bad "国界解码：每个环都闭合" "没有 node，跳过等于没检查"
+fi
+
+# ---------------------------------------------------------------
 section "结果"
 printf '通过 %d, 失败 %d\n' "$PASS" "$FAIL"
 if [ "$FAIL" -ne 0 ]; then
