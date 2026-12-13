@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { MeshApiResponse, MeshMember } from '../data/meshSnapshots';
+import { memberDisplayName } from '../data/liveMesh';
 import {
   Search,
   Globe,
@@ -192,7 +193,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      const matchName = m.display_name.toLowerCase().includes(q);
+      const matchName = memberDisplayName(m).toLowerCase().includes(q);
       const matchAlias = (m.alias || '').toLowerCase().includes(q);
       const matchCity = m.geo_city.toLowerCase().includes(q);
       const matchId = m.device_id.toLowerCase().includes(q);
@@ -612,7 +613,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
               {/* The fallbacks here used to be 'anchor-hk-01' and
                   '203.0.113.10:41820' — a device name and a public address that
                   belong to nobody. When the roster has no anchor, say so. */}
-              ◈ {anchorNode?.display_name || '未发现锚点'}
+              ◈ {anchorNode ? memberDisplayName(anchorNode) : '未发现锚点'}
               {anchorNode?.geo_city ? ` (${anchorNode.geo_city.split(' ')[0]})` : ''}
             </div>
             <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -843,7 +844,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   >
                     <div className="flex items-center justify-between text-xs font-mono">
                       <span className={`font-bold truncate ${textPrimaryClass}`}>
-                        {t.flag} {m.display_name}
+                        {t.flag} {memberDisplayName(m)}
                       </span>
                       <span className={st.tone}>{st.glyph}</span>
                     </div>
@@ -915,7 +916,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                               <span
                                 className={`font-mono text-sm font-bold truncate ${textPrimaryClass}`}
                               >
-                                {member.display_name}
+                                {memberDisplayName(member)}
                               </span>
                               {member.is_anchor && (
                                 <span
@@ -1219,7 +1220,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                             </td>
                             <td className="py-2.5 px-3.5 whitespace-nowrap">
                               <div className={`font-bold ${textPrimaryClass}`}>
-                                {t.flag} {member.display_name}
+                                {t.flag} {memberDisplayName(member)}
                               </div>
                               <div className={`text-[10px] ${textMutedClass}`}>
                                 {member.geo_city} · 组 {teamLabelOf(member)}
@@ -1356,7 +1357,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           <span>{t.flag}</span>
                           <div>
                             <div className={`text-xs font-mono font-bold ${textPrimaryClass}`}>
-                              {m.display_name}
+                              {memberDisplayName(m)}
                             </div>
                             <div className={`text-[11px] font-mono ${textMutedClass}`}>
                               {/* The old labels named a fixed geography
@@ -1385,7 +1386,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                             return (
                               <div
                                 key={idx}
-                                title={`${m.display_name}: ${m.online ? `${rtt} ms` : '离线'}`}
+                                title={`${memberDisplayName(m)}: ${m.online ? `${rtt} ms` : '离线'}`}
                                 className={`h-4 flex-1 rounded-xs transition-all duration-300 ${barColor}`}
                               />
                             );
@@ -1463,7 +1464,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                     <div className="flex items-center gap-2 text-xs font-mono font-bold">
                       <Box className="w-4 h-4 text-sky-500" />
                       <span className={textPrimaryClass}>
-                        {t.flag} {selectedDevice.display_name} · 节点下钻详情
+                        {t.flag} {memberDisplayName(selectedDevice)} · 节点下钻详情
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -1497,7 +1498,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           {selectedDevice.device_id} · {selectedDevice.geo_city}
                         </div>
                         <div className={`text-base font-bold font-mono mt-0.5 ${textPrimaryClass}`}>
-                          {selectedDevice.display_name}
+                          {memberDisplayName(selectedDevice)}
                         </div>
                         <div className={`text-xs mt-0.5 ${textMutedClass}`}>
                           {t.osDistro && t.kernelArch ? `${t.osDistro} (${t.kernelArch})` : NOT_COLLECTED}

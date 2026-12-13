@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MeshMember, MeshZone } from '../data/meshSnapshots';
+import { memberDisplayName, shortDisplayName } from '../data/liveMesh';
+import { loadCountryRings, loadBlueMarbleImage } from './earthTextureData';
 import {
   Globe,
   Layers,
@@ -258,11 +260,192 @@ function createDirectionalArcFlowTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Procedurally renders a 2048x1024 high-resolution Holographic Scientific World Map texture.
+ * Star-field background: ~1800 faint points on a large celestial sphere so
+ * the globe floats in space instead of a void. Pure geometry — no texture,
+ * no license question — and it renders behind everything (depthWrite off).
  */
+function createStarField(): THREE.Points {
+  const STAR_COUNT = 1800;
+  const STAR_SHELL_RADIUS = 55;
+  const positions = new Float32Array(STAR_COUNT * 3);
+  const colors = new Float32Array(STAR_COUNT * 3);
+  const sizes = new Float32Array(STAR_COUNT);
+  const palette = [0xffffff, 0xdbeafe, 0xbfdbfe, 0xfde68a];
+  for (let i = 0; i < STAR_COUNT; i++) {
+    // Uniform direction on the sphere (Marsaglia method).
+    let x = 0, y = 0, z = 0, l = 0;
+    do {
+      x = Math.random() * 2 - 1;
+      y = Math.random() * 2 - 1;
+      z = Math.random() * 2 - 1;
+      l = Math.hypot(x, y, z);
+    } while (l === 0 || l > 1);
+    const r = STAR_SHELL_RADIUS * (0.92 + Math.random() * 0.08);
+    positions[i * 3] = (x / l) * r;
+    positions[i * 3 + 1] = (y / l) * r;
+    positions[i * 3 + 2] = (z / l) * r;
+    const c = new THREE.Color(palette[Math.floor(Math.random() * palette.length)]);
+    const dim = 0.45 + Math.random() * 0.55;
+    colors[i * 3] = c.r * dim;
+    colors[i * 3 + 1] = c.g * dim;
+    colors[i * 3 + 2] = c.b * dim;
+    sizes[i] = 0.055 + Math.random() * 0.075;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+  const mat = new THREE.PointsMaterial({
+    size: 0.085,
+    sizeAttenuation: true,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.renderOrder = -1;
+  return pts;
+}
+
+/**
+ * Fresnel atmosphere glow: a custom shader on a slightly larger back-face
+ * sphere. The rim brightens toward the limb and fades over the disc center,
+ * which reads as a real atmosphere rather than the flat faint shell it had.
+ */
+function createAtmosphereGlowMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec3 vNormalW;
+      varying vec3 vPosW;
+      void main() {
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vPosW = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uGlowColor;
+      uniform float uIntensity;
+      varying vec3 vNormalW;
+      varying vec3 vPosW;
+      void main() {
+        vec3 viewDir = normalize(cameraPosition - vPosW);
+        float fres = pow(1.0 - abs(dot(viewDir, vNormalW)), 2.6);
+        gl_FragColor = vec4(uGlowColor, fres * uIntensity);
+      }
+    `,
+    uniforms: {
+      uGlowColor: { value: new THREE.Color(0x4fc3f7) },
+      uIntensity: { value: 1.25 },
+    },
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+/**
+ * Soft inner rim light on the globe itself (front side): a thin bright
+ * atmosphere edge just above the surface, seen from outside.
+ */
+function createRimLightMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec3 vNormalW;
+      varying vec3 vPosW;
+      void main() {
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vPosW = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uRimColor;
+      varying vec3 vNormalW;
+      varying vec3 vPosW;
+      void main() {
+        vec3 viewDir = normalize(cameraPosition - vPosW);
+        float fres = pow(1.0 - abs(dot(viewDir, vNormalW)), 5.0);
+        gl_FragColor = vec4(uRimColor, fres * 0.65);
+      }
+    `,
+    uniforms: {
+      uRimColor: { value: new THREE.Color(0x7dd3fc) },
+    },
+    side: THREE.FrontSide,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+/**
+ * Procedural cloud layer: soft fractal-ish blotches on a transparent
+ * canvas wrapped around a sphere slightly above the surface, drifting
+ * slowly. Generated at runtime — no external texture, nothing to license.
+ */
+function createCloudTexture(): THREE.CanvasTexture {
+  const W = 1024;
+  const H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, W, H);
+  // Base soft noise blobs, denser along the equatorial belt and mid-latitudes.
+  const blobs = 260;
+  for (let i = 0; i < blobs; i++) {
+    const latDeg = (Math.random() - 0.5) * 150;
+    const latBias = Math.cos(THREE.MathUtils.degToRad(latDeg));
+    if (Math.random() > latBias * 0.85 + 0.1) continue;
+    const x = Math.random() * W;
+    const y = ((90 - latDeg) / 180) * H;
+    const rw = 28 + Math.random() * 90;
+    const rh = 10 + Math.random() * 26;
+    const alpha = 0.05 + Math.random() * 0.13;
+    const grad = ctx.createRadialGradient(x, y, 1, x, y, rw);
+    grad.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, rh / rw);
+    ctx.translate(-x, -y);
+    ctx.beginPath();
+    ctx.arc(x, y, rw, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createHolographicEarthTexture(
   maxAnisotropy: number,
   members: MeshMember[]
+): THREE.CanvasTexture {
+  return buildHolographicEarthTextureCanvas(maxAnisotropy, members, false);
+}
+
+/**
+ * Real-geography earth texture: NASA Blue Marble satellite mosaic as the base
+ * layer, with Natural Earth 1:50m country polygons filled on top (chromatic
+ * teal fill + clear national borders). Falls back to the ocean gradient when
+ * the satellite image is unavailable. `forceProcedural` keeps the old look for
+ * software-GL fallbacks where satellite imagery adds no value.
+ */
+function buildHolographicEarthTextureCanvas(
+  maxAnisotropy: number,
+  members: MeshMember[],
+  forceProcedural: boolean
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 2048;
@@ -275,16 +458,32 @@ function createHolographicEarthTexture(
   const toX = (lng: number) => ((lng + 180) / 360) * W;
   const toY = (lat: number) => ((90 - lat) / 180) * H;
 
-  const oceanGrad = ctx.createLinearGradient(0, 0, 0, H);
-  oceanGrad.addColorStop(0, '#d8e8f8');
-  oceanGrad.addColorStop(0.2, '#e4effa');
-  oceanGrad.addColorStop(0.5, '#edf4fc');
-  oceanGrad.addColorStop(0.8, '#e4effa');
-  oceanGrad.addColorStop(1, '#d8e8f8');
-  ctx.fillStyle = oceanGrad;
-  ctx.fillRect(0, 0, W, H);
+  const countryRings = loadCountryRings(0.08);
 
-  ctx.strokeStyle = 'rgba(14, 165, 233, 0.09)';
+  // -- Layer 1: base (satellite imagery, or holographic ocean fallback) -----
+  const paintBase = (satellite: HTMLImageElement | null) => {
+    if (satellite && !forceProcedural) {
+      ctx.drawImage(satellite, 0, 0, W, H);
+      // Strong cool-navy wash: satellite imagery becomes a darkened texture
+      // layer so deserts/snowfields no longer glare white against the blue theme.
+      ctx.fillStyle = 'rgba(6, 24, 52, 0.78)';
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const oceanGrad = ctx.createLinearGradient(0, 0, 0, H);
+      oceanGrad.addColorStop(0, '#0b2a55');
+      oceanGrad.addColorStop(0.2, '#0e3a6e');
+      oceanGrad.addColorStop(0.5, '#12427e');
+      oceanGrad.addColorStop(0.8, '#0e3a6e');
+      oceanGrad.addColorStop(1, '#0b2a55');
+      ctx.fillStyle = oceanGrad;
+      ctx.fillRect(0, 0, W, H);
+    }
+  };
+
+  paintBase(null);
+
+  // -- Layer 2: graticule (near-invisible) ------------------------------------
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
   ctx.lineWidth = 1;
   for (let lng = -180; lng <= 180; lng += 5) {
     const x = toX(lng);
@@ -301,81 +500,25 @@ function createHolographicEarthTexture(
     ctx.stroke();
   }
 
-  const continents: Array<Array<[number, number]>> = [
-    [
-      [36, -9], [43, -9], [48, -4], [54, 8], [60, 5], [70, 20], [71, 28],
-      [68, 42], [70, 60], [73, 80], [76, 105], [72, 130], [66, 170], [60, 162],
-      [52, 141], [42, 132], [38, 126], [35, 120], [31, 122], [22, 114],
-      [18, 109], [10, 105], [2, 104], [14, 98], [22, 92], [16, 82], [8, 77],
-      [22, 69], [25, 62], [26, 56], [14, 48], [13, 43], [28, 34], [31, 32],
-      [36, 36], [41, 29], [38, 23], [40, 18], [44, 12], [38, 15], [43, 5],
-      [36, -5],
-    ],
-    [
-      [50, -5], [58, -6], [58, -2], [51, 1], [50, -5],
-    ],
-    [
-      [31, 130], [35, 136], [36, 140], [41, 141], [44, 145], [40, 140],
-      [34, 134], [31, 130],
-    ],
-    [
-      [-6, 105], [-8, 115], [-5, 120], [1, 118], [5, 115], [1, 109], [-6, 105],
-    ],
-    [
-      [-2, 132], [-9, 148], [-5, 146], [-1, 136], [-2, 132],
-    ],
-    [
-      [35, -6], [37, 10], [32, 32], [12, 44], [11, 51], [-2, 41], [-15, 40],
-      [-26, 33], [-34, 25], [-34, 18], [-18, 12], [-5, 12], [4, 9], [5, -4],
-      [11, -16], [15, -17], [26, -14], [35, -6],
-    ],
-    [
-      [-13, 49], [-25, 47], [-24, 44], [-15, 46], [-13, 49],
-    ],
-    [
-      [-12, 131], [-12, 142], [-20, 149], [-28, 153], [-38, 146], [-35, 136],
-      [-32, 128], [-34, 115], [-22, 114], [-15, 124], [-12, 131],
-    ],
-    [
-      [-35, 173], [-46, 167], [-44, 172], [-37, 178], [-35, 173],
-    ],
-    [
-      [70, -160], [71, -130], [68, -90], [62, -75], [52, -56], [44, -64],
-      [40, -74], [30, -81], [25, -80], [28, -96], [20, -97], [18, -104],
-      [24, -110], [32, -117], [40, -124], [49, -125], [58, -136], [61, -150],
-      [60, -165], [70, -160],
-    ],
-    [
-      [60, -44], [70, -22], [82, -30], [78, -68], [66, -54], [60, -44],
-    ],
-    [
-      [11, -74], [10, -62], [4, -52], [-1, -48], [-6, -35], [-16, -39],
-      [-23, -43], [-34, -53], [-46, -66], [-55, -68], [-50, -75], [-33, -72],
-      [-18, -71], [-5, -81], [5, -77], [11, -74],
-    ],
-    [
-      [-68, -180], [-66, -120], [-64, -60], [-68, 0], [-66, 70], [-65, 140],
-      [-68, 180], [-88, 180], [-88, -180],
-    ],
-  ];
-
+  // -- Layer 3: real country polygons, chromatic teal fill + dot grid -------
   ctx.save();
   ctx.beginPath();
-  continents.forEach((poly) => {
-    poly.forEach(([lat, lng], idx) => {
-      const px = toX(lng);
-      const py = toY(lat);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+  countryRings.forEach((rings) => {
+    rings.forEach((ring) => {
+      ring.forEach(([lng, lat], idx) => {
+        const px = toX(lng);
+        const py = toY(lat);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
     });
-    ctx.closePath();
   });
+  ctx.fillStyle = 'rgba(23, 74, 145, 0.85)';
+  ctx.fill('evenodd');
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
-  ctx.fill();
-
-  ctx.clip();
-  ctx.fillStyle = 'rgba(2, 132, 199, 0.30)';
+  ctx.clip('evenodd');
+  ctx.fillStyle = 'rgba(37, 99, 235, 0.18)';
   const dotSpacing = 10;
   for (let x = 4; x < W; x += dotSpacing) {
     for (let y = 4; y < H; y += dotSpacing) {
@@ -384,21 +527,24 @@ function createHolographicEarthTexture(
   }
   ctx.restore();
 
-  ctx.strokeStyle = 'rgba(2, 132, 199, 0.6)';
-  ctx.lineWidth = 2.2;
-  continents.forEach((poly) => {
-    ctx.beginPath();
-    poly.forEach(([lat, lng], idx) => {
-      const px = toX(lng);
-      const py = toY(lat);
-      if (idx === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+  // -- Layer 4: national borders (quiet background layer) ----------------------
+  ctx.strokeStyle = 'rgba(96, 165, 250, 0.35)';
+  ctx.lineWidth = 0.9;
+  countryRings.forEach((rings) => {
+    rings.forEach((ring) => {
+      ctx.beginPath();
+      ring.forEach(([lng, lat], idx) => {
+        const px = toX(lng);
+        const py = toY(lat);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.stroke();
     });
-    ctx.closePath();
-    ctx.stroke();
   });
 
-  ctx.strokeStyle = 'rgba(2, 132, 199, 0.24)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
   ctx.lineWidth = 1.2;
   for (let lng = -180; lng <= 180; lng += 15) {
     const x = toX(lng);
@@ -415,13 +561,14 @@ function createHolographicEarthTexture(
     ctx.stroke();
   }
 
-  ctx.strokeStyle = 'rgba(2, 132, 199, 0.52)';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(0, toY(0));
   ctx.lineTo(W, toY(0));
   ctx.stroke();
 
+  // -- Layer 5: member rings (unchanged contract) -----------------------------
   members.forEach((m) => {
     const cx = toX(m.geo_lng);
     const cy = toY(m.geo_lat);
@@ -448,6 +595,92 @@ function createHolographicEarthTexture(
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = maxAnisotropy;
   texture.needsUpdate = true;
+
+  // -- Layer 1b: satellite imagery repaint (async, keeps same texture object)
+  // Once NASA Blue Marble decodes, repaint the full stack on the same canvas
+  // so borders/labels/member rings stay on top of the photographic base.
+  void loadBlueMarbleImage().then((satellite) => {
+    if (!satellite) return;
+    paintBase(satellite);
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
+    ctx.lineWidth = 1;
+    for (let lng = -180; lng <= 180; lng += 5) {
+      const x = toX(lng);
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    for (let lat = -85; lat <= 85; lat += 5) {
+      const y = toY(lat);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    countryRings.forEach((rings) => {
+      rings.forEach((ring) => {
+        ring.forEach(([lng, lat], idx) => {
+          const px = toX(lng);
+          const py = toY(lat);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+      });
+    });
+    ctx.fillStyle = 'rgba(23, 74, 145, 0.85)';
+    ctx.fill('evenodd');
+    ctx.clip('evenodd');
+    ctx.fillStyle = 'rgba(37, 99, 235, 0.18)';
+    for (let x = 4; x < W; x += dotSpacing) {
+      for (let y = 4; y < H; y += dotSpacing) {
+        ctx.fillRect(x - 1, y - 1, 2.3, 2.3);
+      }
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(96, 165, 250, 0.35)';
+    ctx.lineWidth = 0.9;
+    countryRings.forEach((rings) => {
+      rings.forEach((ring) => {
+        ctx.beginPath();
+        ring.forEach(([lng, lat], idx) => {
+          const px = toX(lng);
+          const py = toY(lat);
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.stroke();
+      });
+    });
+
+    members.forEach((m) => {
+      const cx = toX(m.geo_lng);
+      const cy = toY(m.geo_lat);
+      const ringColor = m.is_anchor
+        ? 'rgba(2, 132, 199, 0.95)'
+        : m.online
+        ? 'rgba(5, 150, 105, 0.9)'
+        : 'rgba(100, 116, 139, 0.75)';
+      ctx.strokeStyle = ringColor;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+      ctx.stroke();
+    });
+
+    texture.needsUpdate = true;
+  });
+
   return texture;
 }
 
@@ -740,7 +973,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 0.95;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
@@ -835,16 +1068,33 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     const wireMesh = new THREE.Mesh(wireGeo, wireMat);
     globeEnvGroup.add(wireMesh);
 
-    const atmosGeo = new THREE.SphereGeometry(GLOBE_RADIUS + 0.16, 48, 36);
-    const atmosMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      side: THREE.BackSide,
+    // Fresnel atmosphere glow (outer halo) + thin inner rim edge. Both are
+    // view-dependent shaders, so the glow follows the limb as the camera
+    // orbits — the old flat faint shell did not.
+    const atmosGlowGeo = new THREE.SphereGeometry(GLOBE_RADIUS + 0.34, 64, 48);
+    const atmosGlowMesh = new THREE.Mesh(atmosGlowGeo, createAtmosphereGlowMaterial());
+    globeEnvGroup.add(atmosGlowMesh);
+
+    const rimGeo = new THREE.SphereGeometry(GLOBE_RADIUS + 0.006, 72, 54);
+    const rimMesh = new THREE.Mesh(rimGeo, createRimLightMaterial());
+    globeEnvGroup.add(rimMesh);
+
+    // Star-field backdrop and a slow-drifting procedural cloud shell. Both
+    // globe-only: the lab mode hides the whole globe environment group.
+    const starField = createStarField();
+    scene.add(starField);
+
+    const cloudTex = createCloudTexture();
+    const cloudGeo = new THREE.SphereGeometry(GLOBE_RADIUS + 0.075, 64, 48);
+    const cloudMat = new THREE.MeshLambertMaterial({
+      map: cloudTex,
       transparent: true,
-      opacity: 0.08,
-      depthWrite: false,
+      // Cloud layer kept sub-visual (<=0.2): the blue continents must stay clean.
+      opacity: isSoftwareGl ? 0.0 : 0.12,
     });
-    const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
-    globeEnvGroup.add(atmosMesh);
+    cloudMat.visible = !isSoftwareGl; // default OFF
+    const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
+    globeEnvGroup.add(cloudMesh);
 
     const orbitalGimbalGroup = new THREE.Group();
     const eqRingGeo = new THREE.RingGeometry(GLOBE_RADIUS + 0.68, GLOBE_RADIUS + 0.73, 128);
@@ -1374,14 +1624,14 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         );
 
         // 1. Base Semi-Transparent Geodesic Trajectory Conduit
-        const globeTubeGeo = new THREE.TubeGeometry(globeCurve, 56, 0.014, 8, false);
+        const globeTubeGeo = new THREE.TubeGeometry(globeCurve, 56, 0.010, 8, false);
         const baseTubeMat = new THREE.MeshStandardMaterial({
           color: 0x0ea5e9,
           emissive: 0x0284c7,
           emissiveIntensity: 0.35,
           roughness: 0.3,
           transparent: true,
-          opacity: 0.36,
+          opacity: 0.30,
           depthWrite: false,
         });
         const globeTubeMesh = new THREE.Mesh(globeTubeGeo, baseTubeMat);
@@ -1393,7 +1643,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         const globeStreamGeo = new THREE.TubeGeometry(
           globeCurve,
           56,
-          0.022 * Math.sqrt(baseIntensity),
+          0.016 * Math.sqrt(baseIntensity),
           8,
           false
         );
@@ -1402,7 +1652,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           map: flowTexture,
           alphaMap: flowTexture,
           transparent: true,
-          opacity: 0.88,
+          opacity: 0.45,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         });
@@ -1666,6 +1916,14 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
       globeEnvGroup.visible = isGlobeMode;
       labEnvGroup.visible = !isGlobeMode;
+      starField.visible = isGlobeMode;
+
+      // Slow cloud drift: a real cloud shell never sits still relative to
+      // the surface. The star shell rotates barely at all (parallax hint).
+      if (isGlobeMode) {
+        cloudMesh.rotation.y += delta * 0.012;
+        starField.rotation.y += delta * 0.0015;
+      }
 
       controls.maxPolarAngle = isGlobeMode ? Math.PI - 0.12 : Math.PI / 2 - 0.06;
 
@@ -1960,7 +2218,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           baseMat.color.setHex(0x64748b);
           baseMat.emissive.setHex(0x475569);
           baseMat.emissiveIntensity = 0.08;
-          baseMat.opacity = 0.22;
+          baseMat.opacity = 0.18;
 
           link.globeStreamMesh.visible = false;
           link.labStreamMesh.visible = false;
@@ -2010,7 +2268,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           baseMat.color.setHex(pathColorHex);
           baseMat.emissive.setHex(glowColorHex);
           baseMat.emissiveIntensity = isSurging ? 0.95 : 0.42;
-          baseMat.opacity = current.isCached ? 0.45 : isSurging ? 0.72 : 0.38;
+          baseMat.opacity = current.isCached ? 0.35 : isSurging ? 0.5 : 0.3;
 
           const showAnimatedStream = current.showCommPulses && !current.isCached;
           link.globeStreamMesh.visible = isGlobeMode && showAnimatedStream;
@@ -2019,7 +2277,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
           if (showAnimatedStream) {
             streamMat.color.setHex(glowColorHex);
-            streamMat.opacity = Math.min(1.0, 0.55 + effectiveIntensity * 0.25);
+            streamMat.opacity = Math.min(0.5, 0.32 + effectiveIntensity * 0.12);
 
             // Scroll UV offset along the arc to animate continuous directional energy flow
             const scrollDelta = delta * 0.65 * effectiveIntensity * link.flowDirection;
@@ -2065,6 +2323,21 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           link.dirConeMesh.visible = false;
           link.trailMeshes.forEach((tm) => {
             tm.visible = false;
+          });
+        }
+
+        // Back-hemisphere fade: arcs crossing the far side of the globe are
+        // faded toward 0 so the front hemisphere stays uncluttered.
+        if (isGlobeMode) {
+          const arcMidpoint = link.globeCurve.getPoint(0.5);
+          _camToNode.copy(camera.position).sub(arcMidpoint).normalize();
+          const arcFacing = arcMidpoint.normalize().dot(_camToNode);
+          const arcBackFade = THREE.MathUtils.clamp((arcFacing + 0.28) / 0.5, 0, 1);
+          baseMat.opacity *= arcBackFade;
+          streamMat.opacity *= arcBackFade;
+          coneMat.opacity = Math.min(coneMat.opacity, 0.95 * arcBackFade);
+          link.trailMeshes.forEach((tm) => {
+            (tm.material as THREE.MeshBasicMaterial).opacity *= arcBackFade;
           });
         }
       });
@@ -2174,6 +2447,9 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       window.removeEventListener('resize', handleResize);
       controls.dispose();
       earthTexture.dispose();
+      cloudTex.dispose();
+      starField.geometry.dispose();
+      (starField.material as THREE.Material).dispose();
       baseStreamTexture.dispose();
       linkPairs.forEach((lp) => lp.flowTexture.dispose());
       renderer.dispose();
@@ -2280,15 +2556,15 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           a display:none node is not in the accessibility tree either. */}
       <div className="sr-only" data-testid="cockpit-canvas-mirror">
         <p>
-          锚点：{members.filter((m) => m.is_anchor).map((m) => m.display_name || m.device_id).join('、') || '无'}
+          锚点：{members.filter((m) => m.is_anchor).map((m) => memberDisplayName(m)).join('、') || '无'}
         </p>
         <p>
           在线设备：
-          {members.filter((m) => m.online && !m.is_anchor).map((m) => m.display_name || m.device_id).join('、') || '无'}
+          {members.filter((m) => m.online && !m.is_anchor).map((m) => memberDisplayName(m)).join('、') || '无'}
         </p>
         <p>
           离线仍在册：
-          {members.filter((m) => !m.online).map((m) => m.display_name || m.device_id).join('、') || '无'}
+          {members.filter((m) => !m.online).map((m) => memberDisplayName(m)).join('、') || '无'}
         </p>
       </div>
 
@@ -2359,9 +2635,9 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
               <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
               <span className="flex items-center gap-1 text-sky-700 font-semibold font-mono">
                 <Box className="w-3.5 h-3.5 text-sky-600" />
-                <span>{selectedDevice.display_name}</span>
+                <span>{memberDisplayName(selectedDevice)}</span>
                 <span className="text-[10px] text-slate-500 font-normal">
-                  [{selectedDevice.geo_city} · {selectedDevice.geo_coord_label}]
+                  [{selectedDevice.geo_city} · {selectedDevice.geo_coord_label} · ID {selectedDevice.device_id}]
                 </span>
               </span>
             </>
@@ -2417,13 +2693,13 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                     ? 'bg-slate-900 text-white font-semibold'
                     : 'hover:bg-slate-100 text-slate-700'
                 }`}
-                title={`点击定位至 ${m.geo_city} (${m.geo_coord_label}) — ${m.display_name}`}
+                title={`点击定位至 ${m.geo_city} (${m.geo_coord_label}) — ${memberDisplayName(m)} · ${m.device_id}`}
               >
                 <span className={isSel ? 'text-sky-400' : dotTone}>
                   {m.is_anchor ? '◈' : m.online ? '●' : '○'}
                 </span>
                 <span>{m.geo_city.split(' ')[0]}</span>
-                <span className="opacity-65 text-[10px]">({m.display_name})</span>
+                <span className="opacity-65 text-[10px]">({shortDisplayName(m)})</span>
               </button>
             );
           })}
@@ -2490,8 +2766,8 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
             </span>
           </div>
           <div className="mt-1 font-mono text-xs font-bold text-white flex items-center justify-between">
-            <span>{selectedDevice.display_name}</span>
-            <span className="text-[10px] font-normal text-sky-300">{selectedDevice.alias}</span>
+            <span>{memberDisplayName(selectedDevice)}</span>
+            <span className="text-[10px] font-normal text-sky-300">{selectedDevice.device_id}</span>
           </div>
           <div className="mt-1 text-[11px] text-slate-300 leading-snug">
             {selectedDevice.active_comm_summary}
@@ -2642,7 +2918,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                               key={m.device_id}
                               className="flex items-center justify-between gap-2 text-[10px] font-mono"
                             >
-                              <span className="text-slate-200 truncate">{m.display_name}</span>
+                              <span className="text-slate-200 truncate">{memberDisplayName(m)}</span>
                               <span
                                 className={
                                   !m.online
@@ -2826,7 +3102,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       >
                         <div className="flex items-center gap-1.5 text-xs font-mono">
                           <span className="text-sky-400 font-bold">{glyph}</span>
-                          <span className="font-bold text-white">{member.display_name}</span>
+                          <span className="font-bold text-white">{memberDisplayName(member)}</span>
                           <span className="text-[10px] text-sky-300">· {shortState}</span>
                         </div>
                         <div className="text-[10px] text-slate-300 flex items-center gap-1.5 font-mono">
@@ -2840,7 +3116,9 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                         <span className="font-semibold text-slate-800">
                           {member.geo_city.split(' ')[0]}
                         </span>
-                        <span className="text-slate-500">{member.display_name}</span>
+                        <span title={member.device_id} className="text-slate-500">
+                          {memberDisplayName(member)}
+                        </span>
                       </div>
                     )}
                   </button>

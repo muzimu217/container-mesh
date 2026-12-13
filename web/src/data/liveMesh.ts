@@ -16,7 +16,7 @@
 //     reads several anchors, each with its own credential, and the token
 //     never travels in a URL.
 
-import { MeshApiResponse } from './meshSnapshots';
+import { MeshApiResponse, MeshMember } from './meshSnapshots';
 import type { Dict } from '../i18n/zh';
 
 export const LIVE_POLL_MS = 5000;
@@ -41,6 +41,22 @@ export type RoomEndpoint = {
   baseUrl: string;
   token: string;
 };
+
+/**
+ * Formatted fallback display name for a member that never announced
+ * --display-name: CITY-XXXXXX when it reported a city, XXXXXX otherwise.
+ * The full device ID stays available in tooltips / detail views.
+ */
+export function shortDisplayName(member: Pick<MeshMember, 'device_id' | 'geo_city'>): string {
+  const short = member.device_id.slice(0, 6).toUpperCase();
+  const city = member.geo_city && member.geo_city !== '未登记' ? member.geo_city : '';
+  return city ? `${city.toUpperCase()}-${short}` : short;
+}
+
+/** The name to SHOW for a member: announced name first, short ID fallback. */
+export function memberDisplayName(member: Pick<MeshMember, 'device_id' | 'geo_city' | 'display_name'>): string {
+  return member.display_name || shortDisplayName(member);
+}
 
 export type LiveState = {
   data: MeshApiResponse | null;
@@ -80,6 +96,12 @@ export async function fetchLiveRoster(
       throw new Error(`HTTP ${res.status}`);
     }
     const data = (await res.json()) as MeshApiResponse;
+    // Server-side names are already normalized (announced name first,
+    // CITY-XXXXXX short ID fallback). Guard the client against an older
+    // anchor that still emits the bare device ID as display_name.
+    data.members = data.members.map((m) =>
+      m.display_name === m.device_id ? { ...m, display_name: '' } : m
+    );
     return { data, needsToken: false, error: null };
   } catch (err) {
     // 跨网络取数时，浏览器对不可达地址只给一句裸的 "Failed to fetch"。

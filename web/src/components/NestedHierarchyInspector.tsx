@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { MeshApiResponse, MeshMember } from '../data/meshSnapshots';
-import { RoomEndpoint } from '../data/liveMesh';
+import { RoomEndpoint, memberDisplayName } from '../data/liveMesh';
 import {
   Layers,
   Server,
@@ -150,7 +150,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             <>
               <Box className="w-4 h-4 text-sky-600 shrink-0" />
               <span className="font-semibold text-slate-900 font-mono truncate">
-                第 3 层：{selectedDevice.display_name}
+                第 3 层：{memberDisplayName(selectedDevice)}
               </span>
             </>
           )}
@@ -319,7 +319,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                             {glyph}
                           </span>
                           <span className="font-mono text-xs font-semibold text-slate-900 truncate">
-                            {member.display_name}
+                            {memberDisplayName(member)}
                           </span>
                           <span className="text-[11px] font-mono text-slate-500 truncate">
                             {member.geo_city}
@@ -362,7 +362,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     ID: {selectedDevice.device_id.slice(0, 8)}… · {selectedDevice.geo_city}
                   </div>
                   <h3 className="text-base font-bold text-slate-900 font-mono mt-0.5">
-                    {selectedDevice.display_name}
+                    {memberDisplayName(selectedDevice)}
                   </h3>
                   <div className="text-xs text-slate-600 mt-0.5">{selectedDevice.alias}</div>
                 </div>
@@ -751,7 +751,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             {selectedDevice && (
               <div className="p-2.5 bg-white rounded border border-slate-200 font-sans">
                 <div className="font-semibold text-slate-800 mb-0.5">
-                  诊断说明 · {selectedDevice.display_name}
+                  诊断说明 · {memberDisplayName(selectedDevice)}
                 </div>
                 <p className="text-slate-600 leading-relaxed">{selectedDevice.diagnostic_reason}</p>
               </div>
