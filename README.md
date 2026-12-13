@@ -23,7 +23,7 @@
 
 发布页提供各平台静态二进制与 SHA256SUMS 校验清单。安装三步（下载 → 校验 → 落盘）：
 
-> **当前只有 prerelease（最新 `v1.0.0-rc3`）**，仓库里没有正式 release。
+> **当前只有 prerelease（最新 `v1.0.0-rc5`，2026-12-13，构建自封口 SHA `d1650f3`）**，仓库里没有正式 release。
 > 所以下面用**版本化地址**——`releases/latest/download/...` 只有在存在正式
 > release 时才可用，现在指过去是 404。六个平台的资产都已上传；下文按你的
 > 平台选对应文件名。
@@ -31,20 +31,20 @@
 ```bash
 # ① 下载（按你的系统与架构选一个）
 #    linux/amd64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-linux-amd64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc5/cmesh-v1.0.0-rc5-linux-amd64
 #    linux/arm64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-linux-arm64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc5/cmesh-v1.0.0-rc5-linux-arm64
 #    darwin/amd64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-darwin-amd64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc5/cmesh-v1.0.0-rc5-darwin-amd64
 #    darwin/arm64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/cmesh-v1.0.0-rc3-darwin-arm64
-curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc3/SHA256SUMS
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc5/cmesh-v1.0.0-rc5-darwin-arm64
+curl -fsSLO https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc5/SHA256SUMS
 
 # ② 校验完整性——不匹配就不要装
 sha256sum -c SHA256SUMS --ignore-missing      # macOS 用 shasum -a 256 -c SHA256SUMS --ignore-missing
 
 # ③ 安装到 PATH 上的目录
-install -m 0755 cmesh-v1.0.0-rc3-linux-amd64 ~/.local/bin/cmesh
+install -m 0755 cmesh-v1.0.0-rc5-linux-amd64 ~/.local/bin/cmesh
 ```
 
 > `--ignore-missing` 是必要的：你只下载了**一个**平台的二进制，而 `SHA256SUMS`
@@ -79,7 +79,7 @@ go run ./tools/mkrelease --in dist/bin --out dist/release --version v1.0.0
 > 副本——GitHub 的 `releases/latest/download/<name>` 只认名字里带 `latest` 的资产，
 > 有了这个副本，等正式 release 发布后 `latest` 地址就能直取。
 > **注意**：该地址只在**存在非 prerelease 的正式 release** 时才可用；
-> 当前只有 prerelease（最新 `v1.0.0-rc3`），所以 §1 走的是版本化地址。
+> 当前只有 prerelease（最新 `v1.0.0-rc5`），所以 §1 走的是版本化地址。
 
 
 ## 2. 三步组网
