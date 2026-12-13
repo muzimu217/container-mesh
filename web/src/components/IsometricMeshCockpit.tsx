@@ -77,6 +77,24 @@ function getLabDeviceLocalOffset(deviceId: string, indexInZone: number, totalInZ
   return [Math.cos(angle) * 1.15, 0.22, Math.sin(angle) * 0.85];
 }
 
+// The sandbox slab is a MAP seen from above, not a shelf: a device that
+// reported a location stands where that location is. The projection is the
+// same equirectangular one the globe's texture uses, laid onto the floor —
+// x runs west to east, z runs north to south — scaled so the whole world
+// fits the slab (42 units wide, 26-unit grid).
+const LAB_MAP_HALF_WIDTH = 13;
+const LAB_MAP_HALF_DEPTH = 8;
+
+/** Where a device with a reported location stands on the sandbox slab. */
+function labMapPosition(lat: number, lng: number): [number, number, number] {
+  return [(lng / 180) * LAB_MAP_HALF_WIDTH, 0.22, -(lat / 90) * LAB_MAP_HALF_DEPTH];
+}
+
+/** True when the device reported a real location (not the unset default). */
+function hasReportedLocation(member: Pick<MeshMember, 'geo_city' | 'geo_lat' | 'geo_lng'>): boolean {
+  return member.geo_city !== '未登记' && (member.geo_lat !== 0 || member.geo_lng !== 0);
+}
+
 /**
  * Converts geographic (lat, lng) in degrees to 3D Cartesian coordinates on a sphere of given radius.
  */
@@ -382,6 +400,68 @@ function createRimLightMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
+}
+
+/**
+ * The sandbox slab's map: the same satellite mosaic and borders the globe
+ * uses, seen from above. The slab is where devices stand by their reported
+ * location, so it has to show the ground those locations are on — a white
+ * grid under a device pinned to São Paulo says nothing about São Paulo.
+ *
+ * The canvas is painted in the same equirectangular frame as the globe's
+ * texture, then mapped onto the floor with x = west→east and y = north→south,
+ * which is exactly the frame labMapPosition() computes with.
+ */
+function buildLabMapTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const W = 2048;
+  const H = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  const toX = (lng: number) => ((lng + 180) / 360) * W;
+  const toY = (lat: number) => ((90 - lat) / 180) * H;
+  const countryRings = loadCountryRings(0.08);
+
+  const paint = (satellite: HTMLImageElement | null) => {
+    if (satellite) {
+      ctx.drawImage(satellite, 0, 0, W, H);
+    } else {
+      ctx.fillStyle = '#0e3a6e';
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
+    ctx.lineWidth = 1.1;
+    ctx.lineJoin = 'round';
+    countryRings.forEach((rings) => {
+      rings.forEach((ring) => {
+        ctx.beginPath();
+        ring.forEach(([lng, lat], idx) => {
+          const px = toX(lng);
+          const py = toY(lat);
+          if (idx === 0 || Math.abs(lng - ring[idx - 1][0]) > 180) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+      });
+    });
+  };
+
+  paint(null);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+
+  void loadBlueMarbleImage().then((satellite) => {
+    if (!satellite) return;
+    paint(satellite);
+    texture.needsUpdate = true;
+  });
+
+  return texture;
 }
 
 function createHolographicEarthTexture(
@@ -919,11 +999,15 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     labEnvGroup.visible = false;
     scene.add(labEnvGroup);
 
+    // The slab is the map: devices stand on the ground their location names.
+    // The plane's UVs put north at the far edge and west on the left, which is
+    // the frame labMapPosition() uses (x = west→east, z = north→south).
+    const labMapTexture = buildLabMapTexture(maxAnisotropy);
     const floorGeo = new THREE.PlaneGeometry(42, 42);
     const floorMat = new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      roughness: 0.88,
-      metalness: 0.04,
+      map: labMapTexture,
+      roughness: 0.92,
+      metalness: 0.02,
     });
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
     floorMesh.rotation.x = -Math.PI / 2;
@@ -931,8 +1015,13 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     floorMesh.receiveShadow = true;
     labEnvGroup.add(floorMesh);
 
+    // A faint grid over the map: it is the sandbox's instrument texture, and
+    // it stays light enough that the ground under a device is still readable.
     const gridHelper = new THREE.GridHelper(26, 26, 0xcbd5e1, 0xe2e8f0);
     gridHelper.position.y = 0.005;
+    const gridMat = gridHelper.material as THREE.Material;
+    gridMat.transparent = true;
+    gridMat.opacity = 0.28;
     labEnvGroup.add(gridHelper);
 
     // 6. Regional Zone Beacons (Globe Mode) & Zone Platforms (Lab Mode)
@@ -1006,36 +1095,46 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       gGroup.userData = { entityType: 'zone', zoneId: zone.zone_id };
       globeEnvGroup.add(gGroup);
 
-      // Isometric Lab Zone Platform
+      // Isometric Lab Zone Platform.
+      //
+      // The slab used to sit at position_3d, which the server sends as {0,0,0}
+      // for every zone: one 4.4x3.4 white box in the middle of the world map,
+      // covering the Atlantic and half of Africa. The slab is now a thin
+      // INSTRUMENT PLATE under the zone's own devices — nothing to cover the
+      // ground the map is there to show — and it only appears for a zone that
+      // has devices standing on the map at all.
       const lGroup = new THREE.Group();
       lGroup.position.set(zone.position_3d[0], zone.position_3d[1], zone.position_3d[2]);
       const slabW = 4.4;
       const slabD = 3.4;
+      lGroup.visible = false;
 
-      const baseGeo = new THREE.BoxGeometry(slabW, 0.22, slabD);
+      const baseGeo = new THREE.BoxGeometry(slabW, 0.05, slabD);
       const baseMesh = new THREE.Mesh(baseGeo, matMatteWhite);
-      baseMesh.position.y = 0.11;
-      baseMesh.castShadow = true;
+      baseMesh.position.y = 0.025;
+      baseMesh.castShadow = false;
       baseMesh.receiveShadow = true;
       lGroup.add(baseMesh);
 
-      const trimGeo = new THREE.BoxGeometry(slabW + 0.12, 0.08, slabD + 0.12);
+      const trimGeo = new THREE.BoxGeometry(slabW + 0.12, 0.03, slabD + 0.12);
       const trimMesh = new THREE.Mesh(trimGeo, matBrushedMetal);
-      trimMesh.position.y = 0.04;
+      trimMesh.position.y = 0.012;
       lGroup.add(trimMesh);
 
-      const canopyGeo = new THREE.BoxGeometry(slabW - 0.16, 1.45, slabD - 0.16);
+      // The glass canopy is gone: it was a 1.45-unit-high box over the slab,
+      // and over a map it hides exactly what the reader is looking for.
+      const canopyGeo = new THREE.BoxGeometry(slabW - 0.16, 0.02, slabD - 0.16);
       const canopyMesh = new THREE.Mesh(canopyGeo, matGlassEnclosure.clone());
-      canopyMesh.position.y = 0.96;
+      canopyMesh.position.y = 0.05;
       canopyMesh.renderOrder = 3;
-      canopyMesh.visible = true;
+      canopyMesh.visible = false;
       lGroup.add(canopyMesh);
 
-      const edgesGeo = new THREE.EdgesGeometry(canopyGeo);
+      const edgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(slabW, 0.05, slabD));
       const edgesMat = new THREE.LineBasicMaterial({
         color: 0x94a3b8,
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.35,
       });
       const borderFrame = new THREE.LineSegments(edgesGeo, edgesMat);
       borderFrame.position.copy(canopyMesh.position);
@@ -1802,14 +1901,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
             }
           }
         } else {
-          const targetLabCanopyY =
-            0.96 + current.explodeFactor * 0.85 + (isZoneSelected ? 0.55 : 0);
-          zObj.labCanopy.position.y = THREE.MathUtils.lerp(
-            zObj.labCanopy.position.y,
-            targetLabCanopyY,
-            0.12
-          );
-          zObj.labBorderFrame.position.y = zObj.labCanopy.position.y;
+          // The plate is a flat instrument under the zone's devices; there is
+          // no canopy to float any more.
+          zObj.labCanopy.position.y = 0.05;
+          zObj.labBorderFrame.position.y = 0.05;
         }
       });
 
@@ -1877,16 +1972,25 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           dNode.globeLabelPos
         );
 
-        // Lab position for same-zone nodes
+        // Lab position: a device that reported a location stands where that
+        // location is on the slab (the slab is a map from above). Only the
+        // ones that reported nothing keep the old ring around their zone
+        // platform — their position is unknown, and inventing one would be
+        // the same lie the globe refuses to tell.
         const zone = current.zones.find((z) => z.zone_id === member.zone_id);
         const zonePeers = current.members.filter((m) => m.zone_id === member.zone_id);
         const idxInZone = Math.max(0, zonePeers.findIndex((m) => m.device_id === member.device_id));
-        const labOffset = getLabDeviceLocalOffset(member.device_id, idxInZone, zonePeers.length);
-        dNode.labPos.set(
-          (zone ? zone.position_3d[0] : 0) + labOffset[0],
-          labOffset[1],
-          (zone ? zone.position_3d[2] : 0) + labOffset[2]
-        );
+        if (hasReportedLocation(member)) {
+          const [mx, my, mz] = labMapPosition(member.geo_lat, member.geo_lng);
+          dNode.labPos.set(mx, my, mz);
+        } else {
+          const labOffset = getLabDeviceLocalOffset(member.device_id, idxInZone, zonePeers.length);
+          dNode.labPos.set(
+            (zone ? zone.position_3d[0] : 0) + labOffset[0],
+            labOffset[1],
+            (zone ? zone.position_3d[2] : 0) + labOffset[2]
+          );
+        }
         dNode.labLabelPos.set(dNode.labPos.x, dNode.labPos.y + 1.25, dNode.labPos.z);
 
         const targetPos = isGlobeMode ? dNode.globePos : dNode.labPos;
@@ -2238,6 +2342,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       window.removeEventListener('resize', handleResize);
       controls.dispose();
       earthTexture.dispose();
+      labMapTexture.dispose();
       starField.geometry.dispose();
       (starField.material as THREE.Material).dispose();
       baseStreamTexture.dispose();
