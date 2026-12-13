@@ -384,50 +384,6 @@ function createRimLightMaterial(): THREE.ShaderMaterial {
   });
 }
 
-/**
- * Procedural cloud layer: soft fractal-ish blotches on a transparent
- * canvas wrapped around a sphere slightly above the surface, drifting
- * slowly. Generated at runtime — no external texture, nothing to license.
- */
-function createCloudTexture(): THREE.CanvasTexture {
-  const W = 1024;
-  const H = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, W, H);
-  // Base soft noise blobs, denser along the equatorial belt and mid-latitudes.
-  const blobs = 260;
-  for (let i = 0; i < blobs; i++) {
-    const latDeg = (Math.random() - 0.5) * 150;
-    const latBias = Math.cos(THREE.MathUtils.degToRad(latDeg));
-    if (Math.random() > latBias * 0.85 + 0.1) continue;
-    const x = Math.random() * W;
-    const y = ((90 - latDeg) / 180) * H;
-    const rw = 28 + Math.random() * 90;
-    const rh = 10 + Math.random() * 26;
-    const alpha = 0.05 + Math.random() * 0.13;
-    const grad = ctx.createRadialGradient(x, y, 1, x, y, rw);
-    grad.addColorStop(0, `rgba(255,255,255,${alpha})`);
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(1, rh / rw);
-    ctx.translate(-x, -y);
-    ctx.beginPath();
-    ctx.arc(x, y, rw, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 function createHolographicEarthTexture(
   maxAnisotropy: number,
   members: MeshMember[]
@@ -436,11 +392,10 @@ function createHolographicEarthTexture(
 }
 
 /**
- * Real-geography earth texture: NASA Blue Marble satellite mosaic as the base
- * layer, with Natural Earth 1:50m country polygons filled on top (chromatic
- * teal fill + clear national borders). Falls back to the ocean gradient when
- * the satellite image is unavailable. `forceProcedural` keeps the old look for
- * software-GL fallbacks where satellite imagery adds no value.
+ * The earth's map: the NASA Blue Marble satellite mosaic as it is, with the
+ * Natural Earth 1:50m country borders stroked on top and the member rings
+ * last. Falls back to the ocean gradient until the mosaic has decoded (and
+ * whenever `forceProcedural` is set).
  */
 function buildHolographicEarthTextureCanvas(
   maxAnisotropy: number,
@@ -460,14 +415,17 @@ function buildHolographicEarthTextureCanvas(
 
   const countryRings = loadCountryRings(0.08);
 
-  // -- Layer 1: base (satellite imagery, or holographic ocean fallback) -----
-  const paintBase = (satellite: HTMLImageElement | null) => {
+  // One routine paints both passes: the ocean gradient while the satellite
+  // mosaic decodes, then the mosaic itself. The continents the reader sees
+  // are the ones NASA photographed, and nothing is painted over them — an
+  // earlier version laid a 78%-opaque navy wash on top, and the map read as
+  // a shiny ball with scratches. The country borders are stroked and never
+  // filled (a fill is a second, hand-traced copy of the same coastlines), and
+  // the path breaks where a ring crosses the antimeridian: a straight segment
+  // across that jump would draw a line through the whole map.
+  const paintEarth = (satellite: HTMLImageElement | null) => {
     if (satellite && !forceProcedural) {
       ctx.drawImage(satellite, 0, 0, W, H);
-      // Strong cool-navy wash: satellite imagery becomes a darkened texture
-      // layer so deserts/snowfields no longer glare white against the blue theme.
-      ctx.fillStyle = 'rgba(6, 24, 52, 0.78)';
-      ctx.fillRect(0, 0, W, H);
     } else {
       const oceanGrad = ctx.createLinearGradient(0, 0, 0, H);
       oceanGrad.addColorStop(0, '#0b2a55');
@@ -478,184 +436,19 @@ function buildHolographicEarthTextureCanvas(
       ctx.fillStyle = oceanGrad;
       ctx.fillRect(0, 0, W, H);
     }
-  };
 
-  paintBase(null);
-
-  // -- Layer 2: graticule (near-invisible) ------------------------------------
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
-  ctx.lineWidth = 1;
-  for (let lng = -180; lng <= 180; lng += 5) {
-    const x = toX(lng);
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, H);
-    ctx.stroke();
-  }
-  for (let lat = -85; lat <= 85; lat += 5) {
-    const y = toY(lat);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  }
-
-  // -- Layer 3: real country polygons, chromatic teal fill + dot grid -------
-  ctx.save();
-  ctx.beginPath();
-  countryRings.forEach((rings) => {
-    rings.forEach((ring) => {
-      ring.forEach(([lng, lat], idx) => {
-        const px = toX(lng);
-        const py = toY(lat);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.closePath();
-    });
-  });
-  ctx.fillStyle = 'rgba(23, 74, 145, 0.85)';
-  ctx.fill('evenodd');
-
-  ctx.clip('evenodd');
-  ctx.fillStyle = 'rgba(37, 99, 235, 0.18)';
-  const dotSpacing = 10;
-  for (let x = 4; x < W; x += dotSpacing) {
-    for (let y = 4; y < H; y += dotSpacing) {
-      ctx.fillRect(x - 1, y - 1, 2.3, 2.3);
-    }
-  }
-  ctx.restore();
-
-  // -- Layer 4: national borders (quiet background layer) ----------------------
-  ctx.strokeStyle = 'rgba(96, 165, 250, 0.35)';
-  ctx.lineWidth = 0.9;
-  countryRings.forEach((rings) => {
-    rings.forEach((ring) => {
-      ctx.beginPath();
-      ring.forEach(([lng, lat], idx) => {
-        const px = toX(lng);
-        const py = toY(lat);
-        if (idx === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.closePath();
-      ctx.stroke();
-    });
-  });
-
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
-  ctx.lineWidth = 1.2;
-  for (let lng = -180; lng <= 180; lng += 15) {
-    const x = toX(lng);
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, H);
-    ctx.stroke();
-  }
-  for (let lat = -75; lat <= 75; lat += 15) {
-    const y = toY(lat);
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  }
-
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(0, toY(0));
-  ctx.lineTo(W, toY(0));
-  ctx.stroke();
-
-  // -- Layer 5: member rings (unchanged contract) -----------------------------
-  members.forEach((m) => {
-    const cx = toX(m.geo_lng);
-    const cy = toY(m.geo_lat);
-
-    const ringColor = m.is_anchor
-      ? 'rgba(2, 132, 199, 0.95)'
-      : m.online
-      ? 'rgba(5, 150, 105, 0.9)'
-      : 'rgba(100, 116, 139, 0.75)';
-
-    ctx.strokeStyle = ringColor;
-    ctx.lineWidth = 2.0;
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, 14, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
-    ctx.stroke();
-  });
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = maxAnisotropy;
-  texture.needsUpdate = true;
-
-  // -- Layer 1b: satellite imagery repaint (async, keeps same texture object)
-  // Once NASA Blue Marble decodes, repaint the full stack on the same canvas
-  // so borders/labels/member rings stay on top of the photographic base.
-  void loadBlueMarbleImage().then((satellite) => {
-    if (!satellite) return;
-    paintBase(satellite);
-
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.06)';
-    ctx.lineWidth = 1;
-    for (let lng = -180; lng <= 180; lng += 5) {
-      const x = toX(lng);
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, H);
-      ctx.stroke();
-    }
-    for (let lat = -85; lat <= 85; lat += 5) {
-      const y = toY(lat);
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-      ctx.stroke();
-    }
-
-    ctx.save();
-    ctx.beginPath();
-    countryRings.forEach((rings) => {
-      rings.forEach((ring) => {
-        ring.forEach(([lng, lat], idx) => {
-          const px = toX(lng);
-          const py = toY(lat);
-          if (idx === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        });
-        ctx.closePath();
-      });
-    });
-    ctx.fillStyle = 'rgba(23, 74, 145, 0.85)';
-    ctx.fill('evenodd');
-    ctx.clip('evenodd');
-    ctx.fillStyle = 'rgba(37, 99, 235, 0.18)';
-    for (let x = 4; x < W; x += dotSpacing) {
-      for (let y = 4; y < H; y += dotSpacing) {
-        ctx.fillRect(x - 1, y - 1, 2.3, 2.3);
-      }
-    }
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(96, 165, 250, 0.35)';
-    ctx.lineWidth = 0.9;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.lineWidth = 0.8;
+    ctx.lineJoin = 'round';
     countryRings.forEach((rings) => {
       rings.forEach((ring) => {
         ctx.beginPath();
         ring.forEach(([lng, lat], idx) => {
           const px = toX(lng);
           const py = toY(lat);
-          if (idx === 0) ctx.moveTo(px, py);
+          if (idx === 0 || Math.abs(lng - ring[idx - 1][0]) > 180) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         });
-        ctx.closePath();
         ctx.stroke();
       });
     });
@@ -663,21 +456,38 @@ function buildHolographicEarthTextureCanvas(
     members.forEach((m) => {
       const cx = toX(m.geo_lng);
       const cy = toY(m.geo_lat);
+
       const ringColor = m.is_anchor
         ? 'rgba(2, 132, 199, 0.95)'
         : m.online
         ? 'rgba(5, 150, 105, 0.9)'
         : 'rgba(100, 116, 139, 0.75)';
+
       ctx.strokeStyle = ringColor;
       ctx.lineWidth = 2.0;
+
       ctx.beginPath();
       ctx.arc(cx, cy, 14, 0, Math.PI * 2);
       ctx.stroke();
+
       ctx.beginPath();
       ctx.arc(cx, cy, 6, 0, Math.PI * 2);
       ctx.stroke();
     });
+  };
 
+  paintEarth(null);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+
+  // The mosaic arrives after the first frame: repaint on the same canvas so
+  // the material keeps its texture object.
+  void loadBlueMarbleImage().then((satellite) => {
+    if (!satellite) return;
+    paintEarth(satellite);
     texture.needsUpdate = true;
   });
 
@@ -1046,27 +856,20 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     const earthTexture = createHolographicEarthTexture(maxAnisotropy, stateRef.current.members);
 
     const globeGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 72, 54);
-    const globeMat = new THREE.MeshPhysicalMaterial({
+    // A photographic map on a matte sphere. The clearcoat and metalness that
+    // suited the old drawn-on map turned the lights into bright blobs on the
+    // real one, and hid the continents under them.
+    const globeMat = new THREE.MeshStandardMaterial({
       map: earthTexture,
-      roughness: 0.45,
-      metalness: 0.08,
-      clearcoat: 0.25,
-      clearcoatRoughness: 0.2,
+      roughness: 1,
+      metalness: 0,
     });
     const globeMesh = new THREE.Mesh(globeGeo, globeMat);
     globeMesh.receiveShadow = true;
     globeEnvGroup.add(globeMesh);
 
-    const wireGeo = new THREE.SphereGeometry(GLOBE_RADIUS + 0.025, 36, 24);
-    const wireMat = new THREE.MeshBasicMaterial({
-      color: 0x0284c7,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.09,
-      depthWrite: false,
-    });
-    const wireMesh = new THREE.Mesh(wireGeo, wireMat);
-    globeEnvGroup.add(wireMesh);
+    // No wireframe shell over the map: a triangulated sphere's edges are not
+    // geography, and over the real one they read as scratches.
 
     // Fresnel atmosphere glow (outer halo) + thin inner rim edge. Both are
     // view-dependent shaders, so the glow follows the limb as the camera
@@ -1079,22 +882,12 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     const rimMesh = new THREE.Mesh(rimGeo, createRimLightMaterial());
     globeEnvGroup.add(rimMesh);
 
-    // Star-field backdrop and a slow-drifting procedural cloud shell. Both
-    // globe-only: the lab mode hides the whole globe environment group.
+    // Star-field backdrop. Globe-only: the lab mode hides the whole globe
+    // environment group. There is no cloud shell — the one that used to drift
+    // here was procedural noise, and a photograph with invented weather on it
+    // is no longer a photograph.
     const starField = createStarField();
     scene.add(starField);
-
-    const cloudTex = createCloudTexture();
-    const cloudGeo = new THREE.SphereGeometry(GLOBE_RADIUS + 0.075, 64, 48);
-    const cloudMat = new THREE.MeshLambertMaterial({
-      map: cloudTex,
-      transparent: true,
-      // Cloud layer kept sub-visual (<=0.2): the blue continents must stay clean.
-      opacity: isSoftwareGl ? 0.0 : 0.12,
-    });
-    cloudMat.visible = !isSoftwareGl; // default OFF
-    const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
-    globeEnvGroup.add(cloudMesh);
 
     const orbitalGimbalGroup = new THREE.Group();
     const eqRingGeo = new THREE.RingGeometry(GLOBE_RADIUS + 0.68, GLOBE_RADIUS + 0.73, 128);
@@ -1918,10 +1711,8 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       labEnvGroup.visible = !isGlobeMode;
       starField.visible = isGlobeMode;
 
-      // Slow cloud drift: a real cloud shell never sits still relative to
-      // the surface. The star shell rotates barely at all (parallax hint).
+      // The star shell rotates barely at all (parallax hint).
       if (isGlobeMode) {
-        cloudMesh.rotation.y += delta * 0.012;
         starField.rotation.y += delta * 0.0015;
       }
 
@@ -2447,7 +2238,6 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       window.removeEventListener('resize', handleResize);
       controls.dispose();
       earthTexture.dispose();
-      cloudTex.dispose();
       starField.geometry.dispose();
       (starField.material as THREE.Material).dispose();
       baseStreamTexture.dispose();

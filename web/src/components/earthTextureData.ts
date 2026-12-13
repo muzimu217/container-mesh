@@ -8,99 +8,17 @@
  *    domain, NASA Earth Observatory).
  *
  * The TopoJSON is decoded by hand (delta-encoded integer arcs + affine
- * transform, per the TopoJSON spec) so no extra runtime dependency is needed.
+ * transform, per the TopoJSON spec) so no extra runtime dependency is needed;
+ * the decoder itself lives in topojson.ts, where a check script can run it.
  */
 
 import countriesTopoJson from '../assets/countries-50m.json';
 import blueMarbleUrl from '../assets/earth-blue-marble.jpg';
-
-// ---------------------------------------------------------------------------
-// Minimal TopoJSON decoding (spec: https://github.com/topojson/topojson-specification)
-// ---------------------------------------------------------------------------
-
-interface TopoTransform {
-  scale: [number, number];
-  translate: [number, number];
-}
-
-interface TopoTopology {
-  type: 'Topology';
-  transform?: TopoTransform;
-  arcs: number[][][];
-  objects: Record<string, unknown>;
-}
-
-interface DecodedPolygon {
-  /** One ring = list of [lng, lat]. First ring exterior, rest holes. */
-  rings: Array<Array<[number, number]>>;
-}
-
-/**
- * Decode a TopoJSON arc into absolute coordinates. Arcs are delta-encoded
- * quantized integers; with no transform they are already in degrees.
- */
-function decodeArc(topo: TopoTopology, arcIndex: number): Array<[number, number]> {
-  const raw = topo.arcs[arcIndex];
-  const t = topo.transform;
-  let x = 0;
-  let y = 0;
-  const out: Array<[number, number]> = [];
-  for (const p of raw) {
-    if (t) {
-      x += p[0];
-      y += p[1];
-      out.push([x * t.scale[0] + t.translate[0], y * t.scale[1] + t.translate[1]]);
-    } else {
-      x += p[0];
-      y += p[1];
-      out.push([x, y]);
-    }
-  }
-  return out;
-}
-
-/** Resolve a possibly-reversed arc reference (negative index = reversed arc). */
-function resolveArc(topo: TopoTopology, index: number): Array<[number, number]> {
-  const pts = decodeArc(topo, Math.abs(index));
-  return index < 0 ? pts.slice().reverse() : pts;
-}
-
-/** Stitch the arc list of one ring into a continuous closed coordinate ring. */
-function stitchRing(topo: TopoTopology, arcIdxs: number[]): Array<[number, number]> {
-  const ring: Array<[number, number]> = [];
-  for (const idx of arcIdxs) {
-    const pts = resolveArc(topo, idx);
-    // Skip the duplicated join point between consecutive arcs.
-    for (let i = ring.length > 0 ? 1 : 0; i < pts.length; i++) {
-      ring.push(pts[i]);
-    }
-  }
-  return ring;
-}
-
-/** Decode a Polygon/MultiPolygon geometry into a list of polygons. */
-function decodeGeometry(topo: TopoTopology, geom: any): DecodedPolygon[] {
-  if (!geom) return [];
-  switch (geom.type) {
-    case 'Polygon':
-      return [{ rings: geom.arcs.map((a: number[]) => stitchRing(topo, a)) }];
-    case 'MultiPolygon':
-      return geom.arcs.map((poly: number[][]) => ({
-        rings: poly.map((a: number[]) => stitchRing(topo, a)),
-      }));
-    default:
-      return [];
-  }
-}
+import { decodeTopology } from './topojson';
+import type { DecodedPolygon, TopoTopology } from './topojson';
 
 export function decodeCountryPolygons(): DecodedPolygon[] {
-  const topo = countriesTopoJson as unknown as TopoTopology;
-  const geometries = (topo.objects.countries as any).geometries as any[];
-  const polys: DecodedPolygon[] = [];
-  for (const g of geometries) {
-    polys.push(...decodeGeometry(topo, g));
-  }
-  return polys;
+  return decodeTopology(countriesTopoJson as unknown as TopoTopology, 'countries');
 }
 
 export function getBlueMarbleTextureUrl(): string {
