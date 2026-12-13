@@ -1320,11 +1320,23 @@ func TestCockpitAggregateRateGuardRejectsAFakedAggregate(t *testing.T) {
 			name:  "the coverage comparison is gone",
 			wants: "not computed from a coverage comparison",
 			doctor: func(b string) (string, bool) {
-				old := ".length===k.length?"
+				// The site is read from the analyzer's own facts, not from
+				// hardcoded minified bytes: which identifiers the coverage
+				// comparison uses is the MINIFIER's choice, and it changed
+				// when the bundle gained the cockpit's texture code (the
+				// old pattern `.length===k.length?` stopped existing and
+				// this case silently skipped). The facts and the guard read
+				// the same shapes, so they cannot drift apart.
+				facts, violations := analyzeAggregateRates(b)
+				if len(violations) > 0 || len(facts.Rates) == 0 {
+					return "", false
+				}
+				r := facts.Rates[0]
+				old := r.TelemetryArray + ".length===" + r.ComparedArray + ".length?"
 				if !strings.Contains(b, old) {
 					return "", false
 				}
-				return strings.Replace(b, old, ".length>=0?", 1), true
+				return strings.Replace(b, old, r.TelemetryArray+".length>=0?", 1), true
 			},
 		},
 		{
@@ -1352,11 +1364,45 @@ func TestCockpitAggregateRateGuardRejectsAFakedAggregate(t *testing.T) {
 					return "", false
 				}
 				v := facts.Rates[0].Variable
-				old := v + "!=null&&"
-				if !strings.Contains(b, old) {
+				// Doctor the null check THE GUARD READS, not the first
+				// occurrence of `v!=null&&` in the bundle: the cockpit's
+				// texture rewrite moved the minifier's naming around, and
+				// the first occurrence stopped being the card's own guard —
+				// the mutation landed elsewhere, the card's site stayed
+				// honest, and the guard correctly accepted. So the sites
+				// are found exactly the way rosterUnitGuardVars pairs a
+				// unit with its null check (the MB/s occurrences, ≤300
+				// characters back, last `!=null&&`), and EVERY null check
+				// that pairs this variable with the unit is taken out.
+				pattern := v + "!=null&&"
+				var at []int
+				for i := 0; ; {
+					j := strings.Index(b[i:], "MB/s")
+					if j < 0 {
+						break
+					}
+					atUnit := i + j
+					back := 300
+					if atUnit < back {
+						back = atUnit
+					}
+					window := b[atUnit-back : atUnit]
+					if k := strings.LastIndex(window, pattern); k >= 0 {
+						at = append(at, atUnit-back+k)
+					}
+					i = atUnit + len("MB/s")
+				}
+				if len(at) == 0 {
 					return "", false
 				}
-				return strings.Replace(b, old, "!0&&", 1), true
+				// Replace from the last site backwards so the earlier
+				// offsets stay valid.
+				out := b
+				for n := len(at) - 1; n >= 0; n-- {
+					p := at[n]
+					out = out[:p] + "!0&&" + out[p+len(pattern):]
+				}
+				return out, true
 			},
 		},
 		{
