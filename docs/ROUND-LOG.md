@@ -11911,6 +11911,18 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 **⑲ Tier-1 硬件规格采集入库（f32654f）**：MemberEnv 增 hostname/cpu_cores/mem_total_bytes/disk_total_bytes（进签名范围——Env 指针整体 marshal 自动覆盖）；CollectEnvReport join 时一次采集（Linux /proc/meminfo+statfs、macOS sysctl hw.memsize+statfs、其他平台键缺席）；守卫三态（平台诚实性/透传/签名覆盖四字段逐一篡改）。面板透传 + 运行环境自报块四行（有键才渲染）。
 **⑳ 界面先行+命名分离入库（974ff6e，网主 UX 裁定）**：①令牌弹框→顶栏非阻塞横条（钥匙图标+输入框+内联错误），骨架无条件先渲染（PanelKeySkeleton 镜像四统计卡），未连接时状态条诚实「看板未连接」而非 0/0 假空态，琥珀缓存横幅加 members>0 门；②命名分离：「面板令牌」→「看板钥匙」（查看钥匙），入网凭证 UI 文案→「加群邀请码」（线协议名 X-Panel-Token/cmesh1. 不动），web/src「面板令牌」0 处残留；③演示锚点令牌落盘固定（--panel-token 旗标，修掉重启重生成 wart——网主浏览器 localStorage 令牌失效的根因）。
 
+#### 八十一、Round 171（2026-12-13）：贴图链补丁走 mesh 文件通道到货——评审闭环 + 两笔入库 + 实景截图交付
+
+**① 补丁双程全走 mesh 文件通道**（通道首次双向承重）：oh-no 入网（倒序段凭证，见八十）后 `send-to` 发补丁（836903B，sha256 `92ae5e24…82a70` 取件核同）→ 评审中点名要 jpg（补丁里二进制只有「Binary files differ」桩而 `earthTextureData.ts` 静态 import 它）→ `earth-blue-marble.jpg`（1,461,877B，`228deba2…cfa1c01`）同样走锚点收件箱，双方 sha256 逐位一致。协调通道不再传任何载荷本体。
+
+**② 评审与重建**：补丁基于旧树（5 文件上下文不匹配 + jpg 桩）⇒ 剥二进制桩 → `git apply --3way` → 3 文件手工解冲突：**App.tsx 20 处冲突全取 ours**（补丁里它的 hunks 是 i18n 前旧形反转；真 deltas 在驾驶舱组件内部，**props 契约未变**，解完与 HEAD 逐字节同）；Nested/liveMesh 织入 theirs 新增的 `memberDisplayName/shortDisplayName` helpers（city 优先回退）与 `MeshMember` 导入。净 diff 6 文件 +644/-137 纯 web 无夹带（Minimalist 的删除全是 `display_name` → helper 替换）。
+
+**③ 门禁首跑抓到真红（门禁的价值现场）**：tsc/vite 双绿后整门禁红两条——**聚合速率守卫（`TestCockpitAggregateRateGuardRejectsAFakedAggregate`）的两个 doctor 拿压缩产物字节当靶**：`.length===k.length?` 在新 bundle 不复存在（case **SKIP 钉空**）；首个 `L!=null&&` 的落点被贴图代码改变命名后挪位（变异打错点，守卫"接受"假聚合）。**守卫本体无病，病在 doctor**：修法 = doctor 改从分析器自己的 facts 结构化定位——比较式用 `TelemetryArray/ComparedArray` 拼、单位守卫点按 `rosterUnitGuardVars` 同款回窗（MB/s 站点 ≤300 字符回看、最后一个 `!=null&&`）**全站点变异**——doctor 与守卫读同一形状，永不再漂。五子测试全过、拒因逐条正确、无 SKIP。教训：**钉压缩产物的守卫夹具必须经分析器事实定位，不许认死字节**（形状三：[[mutation-survived-means-the-test-did-not-pin]] 的镜像——这次是夹具先瞎，守卫还睁着）。
+
+**④ 终态与入库**：tsc rc=0 · vite build rc=0 · `--large` 67/0 · `-race` 唯一红 = 已定责的 base 吞吐守卫（八十 ③）· 其余七步 rc=0。四笔入库：`3aed5ee`（贴图链 feat）/ `9b2b0eb`（doctor test 修复）/ `7e7a304`（quic-go 静默，八十 ⑤ 的修复落地）/ docs 本笔。**实景截图交付**（`.auto/shots/r171-*.png`）：本地演示栈（loopback 锚点 + 双城市成员，3/3 在线）→ 真实地球贴图 + 国界弧 + 星野 + 大气辉光 + 等距沙盘 + 第 1 层联动，console 仅 favicon 404（既有装饰）。演示栈用后即清。
+
+**⑤ 状态**：推送后看板 tip/CI 刷新；Muse 三张权限卡仍在其侧排队；网主待拍板：群聊公告 + rc5（八十 ⑧ 剩余项）。
+
 #### 八十、Round 170（2026-12-12）：远程执行 `cmesh exec` 落地——两笔入库 + 首次真机验证
 
 **① 网主指令与拍板**：「核心就是操控，不能只是发文件」⇒ 远程执行列为最高优先级；「默认允许会被入网平台，证明能被操控，就是默认是允许」⇒ **成员默认接受远程命令**（`--no-exec` 显式拒绝）；「提交放行，然后供别人测试，然后去那个群聊里讲一声」；并问「目前你自己在服务器上测过没有」——答：此前全部证据止于本机回环，本轮补上目标拓扑层。
