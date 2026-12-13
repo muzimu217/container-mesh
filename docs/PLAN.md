@@ -22,8 +22,9 @@
 **⇒ 这一段是每一轮值守都会读到的地方，**它盖过提示词里的数**。**
 **★ Round 146（2026-12-02）：现值 **✔ 48 / ◐ 3 / ✘ 0 / 未验 1，差 4 格**（★ 台账数**这一轮没有变**；★ 本轮改的是**两处不是台账的事**：★ 一、`status --probe` 的默认快照预算 800 ms → 5 s（★ 两个独立测试员各报一次「首次失败、重跑就好」）；★ 二、**流额度那一格从「只报告」改成了「会红」** —— ★ **缺陷还在，修复不在树上**，★★ ★★ 而那一格现在会把这件事说出来）★★
 （`go run ./tools/acceptance counts` 实测；★ ★ 而台账工具自己的数字才是权威，★★ ★★ **手写的数一律不可信**）。
+**★ Round 172（2026-12-13）：现值 **✔ 52 / ◐ 0 / ✘ 0 / 未验 0，差 0 格**（`go run ./tools/acceptance counts` 实测；52 格全部带变异证据）。**流额度缺陷已修复入库**（`dcb3ba4`，Round 160 服务器 130/130 实测通过）——上面 Round 146 那行「修复不在树上」已被推翻，保留作历史。
 
-**分支**：`develop`（**本地有未推的提交**）· 远端 `origin/develop` @ `513b68c` · 远端 `origin/main` @ `34fb7de` · **本地领先数见 `git rev-list --count origin/develop..HEAD`** · 实测于 2026-12-02
+**分支**：`develop`（本地与远端一致）· 远端 `origin/develop` @ `b91a0b1` · 远端 `origin/main` @ `34fb7de` · **本地领先数见 `git rev-list --count origin/develop..HEAD`** · 实测于 2026-12-13
 **产品定义**：把散落在各处的机器连成一张**自己的网**——同一身份下多设备共存、任意两台可直达、
 无需公网 IP、**无需 root、无需入站端口、不依赖中心服务**。硬边界：不是 VPN、不做 TUN、不做全局虚拟 IP（`N-1`~`N-10`）。
 
@@ -36,12 +37,12 @@
 | 项 | 事实 | 来源 |
 |---|---|---|
 | 代码 | 17 个内部包：`cli` `identity` `credential` `discovery` `mesh` `relay` `mux` `peer` `p2p` `p2pquic` `probe` `secure` `version` `wire` `wsconn` `forward` `cmeshtest` · 生产 34,025 行（`p2p2` 已于 2026-11-25 按 D79 删除，减 4,710 行） | `internal/` |
-| CLI 动词 | `init` `account` `invite` `join` `serve-discovery` `status` `mesh`（`ping`/`msg`/`send-to`/`run`）`dial` `bench` `cred` `doctor` `probe` `forward` `verify` | `internal/cli` |
+| CLI 动词 | `init` `account` `show-pub` `invite` `join` `cred` `team` `verify` `serve-discovery` `status` `overview` `doctor` `probe` `relay` `mesh`（`ping`/`msg`/`send-to`/`run`）`dial` `msg` `send-to` `send` `recv` `bench` `forward` `run` `exec`（24 个，`internal/cli/cli.go:55-106` dispatch 实数） | `internal/cli` |
 | 需求编号 | `R-1.1`~`R-6.8` 共 44 条 + `P-1`~`P-7`（含 `P-5b`）+ `C-1`~`C-5` + `O-1`~`O-8` + `N-1`~`N-10` | `REQUIREMENTS.md` |
 | 技术决策 | `D1`~`D78` | `decisions.md` |
-| 迭代记录 | Round 1~108 | `ROUND-LOG.md`（每日 KPI 另见 `DEV-KPI.md`） |
+| 迭代记录 | Round 1~172 | `ROUND-LOG.md`（每日 KPI 另见 `DEV-KPI.md`） |
 | 验收清单 | **52 格**（脚本数得：`A1`~`A11` / `B1`~`B10` / `C1`~`C8` / `D1`~`D6` / `E1`~`E7` / `F1`~`F10`） | `design/M4-ACCEPTANCE.md` |
-| 发布 | `v1.0.0-rc1`（11-15）、`v1.0.0-rc2`（11-18，从 `337a364` 构建，落后 develop 222 笔）、**`v1.0.0-rc3`（12-02，20 资产全上传，构建自 `979d69d`，落后 tip 21 笔）**；**README 的下载地址仍指着 rc1**（README.md:26-52、:81，其中「darwin/windows 资产尚未上传」一句已与 rc3 现状相反） | GitHub Releases |
+| 发布 | `v1.0.0-rc1`（11-15）、`v1.0.0-rc2`（11-18，从 `337a364` 构建，落后 develop 222 笔）、**`v1.0.0-rc3`（12-02，20 资产全上传，构建自 `979d69d`）**；**README 的下载地址已改指 rc3**（B-5 的 README 半边已做；rc4 发布时再改指）。`v1.0.0-rc4` 本地 tag 在（12-12 切包），GitHub 尚无 rc4 release——发布按住等网主前置裁定 | GitHub Releases |
 
 ### 1.2 已完成并冻结的阶段（不再进任务表）
 
@@ -53,7 +54,7 @@
 ### 1.3 当前阶段：**M4（v1.0 收口）**，**M5 一个都不动**
 
 **★ 阶段是串行的**：M4 的封口条件是「M4-1~M4-10 全绿 + 验收台账 ✔ 数 = 52 + 远端 tip = 本地 tip + 真机锚点跑的就是那个 SHA」。
-**⇒ 现在有 4 个 M4 任务在等网主裁定**（M4-2 剩 `P-6` GC 相位一条 · M4-8 Release 资产上传 · M4-9 reboot 恢复授权 · M4-10 生产数据恢复），**它们不解开，M4 就封不上，M5 就不能开工**（铁律五）。
+**⇒ 任务表现值（2026-12-13）：M4-1 / M4-2 / M4-8 / M4-9 已完成；进行中 = M4-3 / M4-4 / M4-5 / M4-6 / M4-7 / M4-10；等网主裁定的两件 = M4-6 剩「能力上限数字写明测量条件」一条、M4-10 的生产数据恢复半边。** 封口四条件已证其二（台账 ✔ = 52、远端 tip = 本地 tip）；**真机锚点跑的是 r170 构建 `3e3d4176`，不是当前 tip —— 封口前锚点要升到封口 SHA**。
 **★ 2026-11-29 复核**：这 4 个之外，**M4-1 已完成**（远端 = 本地 = 真机锚点 = `bf0472b`）、**M4-10 的我方那一半（重建脚本）已开工并实测幂等** ⇒ **卡住的是 4 件，不是 10 件**。
 **★ 另有 2 格在任务表之外也是红的**：**E4**（★ **Round 135：★ 抓包守卫已做出来（★ `internal/mesh/e2e_wire_capture_test.go` + 手写的 pcap 读取器，★ ★ 真实抓包、★ ★ 三臂：出货的 QUIC 路径 / 明文载体上的真封 / 封被中和的对照组）—— ★ ★ 而它证明的是「这条判据不承重」，★ ★ 所以仍是 ◐）与 **E5**（★ **Round 135：★ E5 已升 ✔** —— ★ **真实公网 hairpin 拓扑上 1 MiB 0/5 的那格，★ ★ 现在由 `TestTheRelayCarriesAFileOfEverySize` 与 `TestTheRelayCarriesThreeMebibytesByteForByte` 守着，★ ★ 而它的变异证据是「删掉 relay 写侧的 limit 截断 ⇒ 1 MiB 以上的文件过不去、★ 而小消息照过」）**。
 
@@ -64,12 +65,12 @@
 | A | 11 | 身份与入网（init / account / invite / join / 凭证额度与过期 / 自续期 / LEAVE） | 已实现，多数已有外部实测 |
 | B | 10 | 状态与连通（status / probe / ping 直连 / ping 中转 / msg / send-to / run / @cat / bench 吞吐 / bench 字节完整性） | **B8（`run @cat` 大输出）仍零自动断言**；B5 / B6 / B7 / B9 / B10 已有运行期断言（Round 108 补的） |
 | C | 8 | 撤销、拆流、配额 | 部分 |
-| D | 6 | 分发与安装 | **资产已上传**（rc2 的 20 个在 GitHub 上），但它落后 develop 127 笔；README 的下载地址仍指着 rc1 |
+| D | 6 | 分发与安装 | 最新 release = rc3（20 资产全上传）；**README 下载地址已改指 rc3**；`v1.0.0-rc4` 本地已切包（tag 在），GitHub 尚无 rc4 —— 发布与 README 再改指随网主前置裁定 |
 | E | 7 | 可观测与诊断 | **E4「抓包验密」仍是进程内替身** |
 
 **52 格**（**脚本数出来的**，不是手写的：上一版这里写 42，是手写抄旧的数字，
 而清单自己已经长到 52 格 —— **F 组 10 格是后加的，E 组也从 4 长到 7**）。
-**✔ / ◐ / ✘ 的现值：✔ 48 / ◐ 3 / ✘ 0 / 未验 1**（★ **Round 146 实测**：`go run ./tools/acceptance counts`；★★ **离封口条件差 4 格**）
+**✔ / ◐ / ✘ 的现值：✔ 52 / ◐ 0 / ✘ 0 / 未验 0**（★ **Round 172 实测**：`go run ./tools/acceptance counts`；★★ **离封口条件差 0 格**。Round 146 那个「48/3/1 差 4 格」是历史，已被盖过）
 **★ Round 132：把 47 个 ✔ 逐格读了断言原文，★ 一格升格、六格降级** ——
 **① D3 升格 ✔**：规范页 8 个示意名换成 `spec-example-*` 族，**实测新产物里旧名 0 命中**（旧 bundle 上是 8 处）；**而「示意占位」的约束没丢**（每个名字带区域与次数上限，免责句守卫照旧，且新增一条按前缀扫描 ⇒ 未登记的示意名会被抓住）。
 **② 六格降级 ◐**（每一条都写了「补什么就能升回 ✔」）：**D6**（判据要渲染层，证据只查 Go 侧 payload，而聚合卡是 JS 算的且无测试断言）· **D4**（判据要「图例与节点列表逐一对齐 payload」，而图例是写死的常量）· **F9**（判据要逐行摘要相符，证据只数行数）· **F2**（判据说 rc=1，证据只断言「返回了 error」）· **B2**（判据是合取式，证据只测一半，且那一半依赖的纯函数恒真）· **A9**（判据要「时间流逝后入网被拒」，证据是把时钟拨了两小时且是进程内调用）。
