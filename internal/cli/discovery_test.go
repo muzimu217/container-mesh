@@ -283,7 +283,23 @@ func TestMeshBootstrapApprovalFlow(t *testing.T) {
 	// ended explicitly here (the member is resident), so the reap waits for
 	// the graceful LEAVE and not for a deadline.
 	t.Cleanup(func() { ownerLifeCancel(); <-ownerJoined })
-	time.Sleep(1500 * time.Millisecond) // owner announces; endpoints propagate
+	// The owner announces and its endpoints propagate into the SAVED
+	// configuration: wait for the file itself to carry a resolved endpoint
+	// — the exact condition the assertion below checks — instead of a
+	// fixed announce grace.
+	m4WaitFor(t, "the owner's saved configuration resolves port zero",
+		15*time.Second, func() bool {
+			cfg, cfgErr := loadDiscoveryConfig(t, ownerDir)
+			if cfgErr != nil || len(cfg.Endpoints) == 0 {
+				return false
+			}
+			for _, e := range cfg.Endpoints {
+				if strings.HasSuffix(e, ":0") {
+					return false
+				}
+			}
+			return true
+		})
 
 	// The owner's configuration must carry the RESOLVED endpoint, not the
 	// raw flag list. The owner joined with "--listen 127.0.0.1:0", so the

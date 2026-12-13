@@ -349,12 +349,15 @@ func TestJoinKeepsRunningAfterApproval(t *testing.T) {
 	// THE ASSERTION: the timeout was ONE SECOND and the approval is in.
 	// The member must still be running well past that deadline. Before the
 	// fix the join exited by itself right after it — and broadcast a LEAVE,
-	// so the member went offline at the anchor.
+	// so the member went offline at the anchor. A regression that fails to
+	// disarm the deadline exits AT it, so the proof window only has to
+	// outlive that one-second instant — four times over — not a quarter
+	// of a minute.
 	select {
 	case err := <-exited:
 		t.Fatalf("the join exited on its own (%v) after the approval — the timeout "+
 			"must bound the approval wait, not the member's lifetime", err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(4 * time.Second):
 	}
 
 	// And the member must still be ONLINE at the anchor: the join is a
@@ -373,7 +376,11 @@ func TestJoinKeepsRunningAfterApproval(t *testing.T) {
 func TestJoinApprovalLandsWhileWaiting(t *testing.T) {
 	f := newJoinApprovalFixture(t)
 
-	cancel, exited := runJoinInProcess(t, f, "--endpoint", "203.0.113.50:7000", "--timeout", "15s")
+	// The deadline is compressed from 15s to 8s: the approval lands within
+	// a couple of seconds either way (the watcher's two-second tick bounds
+	// it), and "well before the deadline" is the property under test, not
+	// the 15s number itself.
+	cancel, exited := runJoinInProcess(t, f, "--endpoint", "203.0.113.50:7000", "--timeout", "8s")
 	defer cancel()
 
 	// The owner approves the device while the join is waiting.
@@ -384,12 +391,14 @@ func TestJoinApprovalLandsWhileWaiting(t *testing.T) {
 	}
 
 	// The join must pick the approval up (the client's own polling decides
-	// when it SEES it) and then keep running past the deadline.
+	// when it SEES it) and then keep running past the deadline. A
+	// regression that fails to disarm it exits AT the deadline, so the
+	// proof window only has to outlive the eight-second instant.
 	select {
 	case err := <-exited:
 		t.Fatalf("the join exited on its own (%v) although it was approved — "+
 			"the timeout must bound the approval wait, not the member's lifetime", err)
-	case <-time.After(25 * time.Second):
+	case <-time.After(12 * time.Second):
 	}
 
 	if !f.streaming(20 * time.Second) {
@@ -443,11 +452,14 @@ func TestJoinTimeoutZeroWaitsForever(t *testing.T) {
 	defer cancel()
 
 	// Give it well past the 3 s the other test used: with 0 there is no
-	// deadline at all, so the join must still be waiting.
+	// deadline at all, so the join must still be waiting. Any finite
+	// window proves the same thing — the join did not exit on its own —
+	// and every realistic regression (0 treated as expired right away, 0
+	// turned into a short default) shows up inside it.
 	select {
 	case err := <-exited:
 		t.Fatalf("a join with --timeout 0 exited by itself (%v) — 0 means wait forever", err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(8 * time.Second):
 	}
 }
 
