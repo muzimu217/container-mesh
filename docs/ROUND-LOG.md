@@ -11911,6 +11911,26 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 **⑲ Tier-1 硬件规格采集入库（f32654f）**：MemberEnv 增 hostname/cpu_cores/mem_total_bytes/disk_total_bytes（进签名范围——Env 指针整体 marshal 自动覆盖）；CollectEnvReport join 时一次采集（Linux /proc/meminfo+statfs、macOS sysctl hw.memsize+statfs、其他平台键缺席）；守卫三态（平台诚实性/透传/签名覆盖四字段逐一篡改）。面板透传 + 运行环境自报块四行（有键才渲染）。
 **⑳ 界面先行+命名分离入库（974ff6e，网主 UX 裁定）**：①令牌弹框→顶栏非阻塞横条（钥匙图标+输入框+内联错误），骨架无条件先渲染（PanelKeySkeleton 镜像四统计卡），未连接时状态条诚实「看板未连接」而非 0/0 假空态，琥珀缓存横幅加 members>0 门；②命名分离：「面板令牌」→「看板钥匙」（查看钥匙），入网凭证 UI 文案→「加群邀请码」（线协议名 X-Panel-Token/cmesh1. 不动），web/src「面板令牌」0 处残留；③演示锚点令牌落盘固定（--panel-token 旗标，修掉重启重生成 wart——网主浏览器 localStorage 令牌失效的根因）。
 
+#### 八十二、Round 172（2026-12-13）：地球重构——网主指认「乱糟糟、完全是假的」，查出两个真缺陷；沙盘地理化
+
+**① 网主指令**：「不觉得那个天图地球很乱糟糟的吗？需要重构一下。没有真实地理板块…完全都是假的」；追问「等距沙盘那边没有全球图片吗？你不是有贴那 2D 的吗？」；批准「至少把器件按地理方位摆」（「批准改掉这个设计缺陷」）。
+
+**② 我犯的错**：上一轮拿作者自己的渲染当验收基准——那个 A/B 只证明「和他一样」，两边都错它照样绿；补丁里 1.46 MB 的 NASA 蓝色弹珠原图我从没单独摊平看过。
+
+**③ 两个真缺陷（都不是审美）**：手写 TopoJSON 解码器把负索引读成绝对值（`Math.abs`；规范是按位取反）⇒ 每个反向走共用边界的环都拼进下一段弧 ⇒ **1629 个环里 138 个闭合不上**（第一个是南非），球面上几十条横跨大洋的直线弦；卫星图上盖了一层 **78% 不透明深蓝**，外面再罩三角线框球与程序生成的云层——`drawImage` 调用了，结果被后面的图层涂没（「调用了」≠「看得见」）。
+
+**④ 修法**：解码器抽成 `web/src/components/topojson.ts` 纯函数并修正（`~index`；不 import 数据文件——Node 只能带 import attribute 读 JSON）；贴图收敛成单一 `paintEarth`：卫星图原样打底、国界只描边不填充、跨 180° 断笔；材质 `MeshPhysicalMaterial`（clearcoat）→ `MeshStandardMaterial`（roughness 1 / metalness 0）；线框球、云层及其动画删除。
+
+**⑤ 守卫（先红后绿）**：`web/scripts/topojson.check.mjs` = 手写「双国家共用一条边」夹具（期望角点写死，负索引那条环必须走按位取反）+ 真实数据「每环必闭合」；把 `~index` 改回 `Math.abs` ⇒ 138 个开口环 + 夹具红，改回 ⇒ 0。挂 `tests/run-tests.sh` 第 13 节，没有 node 报失败而不是跳过（跳过等于没检查）。Node 26 原生跑 .ts，不引测试框架。
+
+**⑥ 沙盘地理化**：根因比「没画地图」更硬——服务端把所有区域的 `Position3D` 硬编码成 `{0,0,0}`，4.4×3.4 白盒 + 1.45 高玻璃罩正好横在地图中央，盖住大西洋与半个非洲。改：上报了位置的器件按 `labMapPosition(lat,lng)`（等距圆柱投影，与地球贴图同一套映射）站到自己的位置上，未上报的保留环形排布（不知道位置就不编一个）；地板换成同一张卫星图俯视（`buildLabMapTexture`）；区域平台改贴地薄仪表面板、玻璃罩隐藏。
+
+**⑦ 门禁（最终树重跑，22:50–23:01，10 核、起始负载 3.9）**：gofmt / vet / build / `--large`（**68 通过 0 失败**，含第 13 节）/ install / deploy / acceptance check（52 cells, 0 problems）/ 六平台交叉编译 / web（lint+build）九步 rc=0；`-race` rc=1，唯一红 `TestBenchMultiStreamsShareOneConnection`（streams n=4 39.9 MiB/s vs conns n=4 82.6 MiB/s，比值 0.48 压 0.6 线）= 八十 ③ 定责的 base 守卫，本批零触 `internal/mesh`。**如实报备**：第一遍门禁（21:38–21:48）跑在沙盘（21:52）与看板（21:56）最后一次改动之前，不覆盖最终树；本节数字来自提交前的重跑。另：上一轮截图用的 Playwright 页面还开着（浏览器进程已存活四个半小时），驾驶舱的 WebGL 循环持续渲染，GPU 进程占 105% CPU——关掉后一分钟负载从 90 回到 4。
+
+**⑧ 提交拆分**：`IsometricMeshCockpit.tsx` 同时装着地球与沙盘两半 ⇒ 在临时工作树里把沙盘 8 处还原，得到第一笔的补丁（核读时抓到自己少留的一个空行），第二笔 = 余下 diff；第一笔单独 lint+build rc=0（验证装置第一遍红：只带了已跟踪文件的 diff，漏了新文件 `topojson.ts`——装置缺口，补上后过）。四笔经网主逐字放行入库：fix(web) 地球 / feat(web) 沙盘 / test(web) 守卫 / docs 本笔。
+
+**⑨ 状态**：推送后的 CI 结果与看板 tip 回填随下一笔；候选池登记（不排期）：视口边缘钉标注裁切 clamp、国界线对比度、「1 无端点」显示口径、「有城市无经纬度」的诚实提示。
+
 #### 八十一、Round 171（2026-12-13）：贴图链补丁走 mesh 文件通道到货——评审闭环 + 两笔入库 + 实景截图交付
 
 **① 补丁双程全走 mesh 文件通道**（通道首次双向承重）：oh-no 入网（倒序段凭证，见八十）后 `send-to` 发补丁（836903B，sha256 `92ae5e24…82a70` 取件核同）→ 评审中点名要 jpg（补丁里二进制只有「Binary files differ」桩而 `earthTextureData.ts` 静态 import 它）→ `earth-blue-marble.jpg`（1,461,877B，`228deba2…cfa1c01`）同样走锚点收件箱，双方 sha256 逐位一致。协调通道不再传任何载荷本体。
