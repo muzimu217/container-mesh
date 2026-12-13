@@ -224,8 +224,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Panel-Token: <令牌>' \
 
 **已实测通过**（多环境交叉验证；每条都可在 `docs/ROUND-LOG.md` 查到记录）：
 
-- 端到端组网：三台设备互相可见、互拨、互传（100 MB 实测 72.3 MB/s）
-- 成员离线/上线可见性：秒级收敛（实测下线 0.01–1.12s、恢复 0.25–3.09s，含慢消费者形态）
+- 端到端组网：三台设备互相可见、互拨、互传（100 MB 实测 72.3 MB/s；**测量条件：回环、Mac、Round 99 时代**——当前口径见 `docs/DEV-KPI.md`：中转持续平均 73.8 MiB/s、直连 Linux 回环 604–638 MiB/s（GSO）、真 WAN 单流受拥塞窗限制见 PLAN §8）
+- 成员离线/上线可见性：秒级收敛（实测：掉线 0.1–0.2s、恢复 ≤8.1s——面板 online 计数判定，Round 56–58 真机网，见 `docs/DEV-KPI.md` 与 `docs/ROUND-LOG.md`；优雅下线另有 1128ms 真实公网实测 + CI 硬断言 `internal/discovery/leave_test.go`）
 - 中继兜底：直连不可达的成员经干道中转——锚点 `--relay-trunk` 开启，成员
   `--relay-trunk <地址> --relay-trunk-id <干道设备ID>` 挂载；`mesh ping`/`bench`
   /`send-to` 都能在中继路径上工作（ping 标 `link=relay via=<干道设备ID>`，
