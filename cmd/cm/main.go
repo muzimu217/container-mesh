@@ -16,12 +16,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"os"
 
 	"github.com/muzimu217/container-mesh/internal/cli"
 )
 
 func main() {
+	// quic-go writes two families of messages to the standard log package
+	// with a bare log.Printf (quic-go sys_conn.go:62/72 and the qlog writer),
+	// which no log level turns off. On a Linux box whose UDP receive buffer
+	// cannot be raised (rmem_max too small — the cloud default), every dial
+	// prints "failed to sufficiently increase receive buffer size …" into
+	// whatever stderr the command has, and for `cmesh exec` that stream is
+	// the remote command's stderr. cmesh itself never imports "log": the
+	// standard logger's only writer here is quic-go, so discarding it
+	// silences the library's unconfigurable noise and nothing of ours.
+	log.SetOutput(io.Discard)
+
 	if err := cli.Run(os.Args[1:]); err != nil {
 		// Subcommands report their own progress, but a usage or validation
 		// error carries a message the user needs to see. Printing it here
