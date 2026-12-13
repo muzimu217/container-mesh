@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { MeshMember, MeshZone } from '../data/meshSnapshots';
 import { memberDisplayName, shortDisplayName } from '../data/liveMesh';
 import { loadCountryRings, loadBlueMarbleImage } from './earthTextureData';
+import { labMapPosition, mapCanvasPoint, MAP_BAND_TOP, MAP_BAND_HEIGHT } from './sandboxMap';
 import {
   Globe,
   Layers,
@@ -78,22 +79,42 @@ function getLabDeviceLocalOffset(deviceId: string, indexInZone: number, totalInZ
 }
 
 // The sandbox slab is a MAP seen from above, not a shelf: a device that
-// reported a location stands where that location is. The projection is the
-// same equirectangular one the globe's texture uses, laid onto the floor —
-// x runs west to east, z runs north to south — scaled so the whole world
-// fits the slab (42 units wide, 26-unit grid).
-const LAB_MAP_HALF_WIDTH = 13;
-const LAB_MAP_HALF_DEPTH = 8;
-
-/** Where a device with a reported location stands on the sandbox slab. */
-function labMapPosition(lat: number, lng: number): [number, number, number] {
-  return [(lng / 180) * LAB_MAP_HALF_WIDTH, 0.22, -(lat / 90) * LAB_MAP_HALF_DEPTH];
-}
+// reported a location stands where that location is. The projection lives in
+// sandboxMap.ts, next to the one that paints the map, so the two are checked
+// against each other (web/scripts/sandboxmap.check.mjs).
 
 /** True when the device reported a real location (not the unset default). */
 function hasReportedLocation(member: Pick<MeshMember, 'geo_city' | 'geo_lat' | 'geo_lng'>): boolean {
   return member.geo_city !== '未登记' && (member.geo_lat !== 0 || member.geo_lng !== 0);
 }
+
+/**
+ * Where a device stands on the slab: on its reported location, or — for one
+ * that reported nothing — on the old ring around its zone platform. The scene
+ * and the camera both ask here. They used to work it out separately, and the
+ * camera flew to the ring while the device stood on the map.
+ */
+function labStandPosition(
+  member: MeshMember,
+  zone: MeshZone | undefined,
+  indexInZone: number,
+  totalInZone: number
+): [number, number, number] {
+  if (hasReportedLocation(member)) return labMapPosition(member.geo_lat, member.geo_lng);
+  const ring = getLabDeviceLocalOffset(member.device_id, indexInZone, totalInZone);
+  return [
+    (zone ? zone.position_3d[0] : 0) + ring[0],
+    ring[1],
+    (zone ? zone.position_3d[2] : 0) + ring[2],
+  ];
+}
+
+// Sandbox camera poses. The slab is a map, so a region preset is a place on
+// it, seen from one fixed isometric angle. The whole map is seen the way a
+// wall map is — from the south, tilted down — because no isometric corner
+// view can fit all 360° of longitude at a readable size.
+const LAB_CAMERA_OFFSET: [number, number, number] = [5.8, 6.1, 5.8];
+const LAB_WHOLE_MAP_CAMERA: [number, number, number] = [0, 38, 32];
 
 /**
  * Converts geographic (lat, lng) in degrees to 3D Cartesian coordinates on a sphere of given radius.
@@ -408,29 +429,41 @@ function createRimLightMaterial(): THREE.ShaderMaterial {
  * location, so it has to show the ground those locations are on — a white
  * grid under a device pinned to São Paulo says nothing about São Paulo.
  *
- * The canvas is painted in the same equirectangular frame as the globe's
- * texture, then mapped onto the floor with x = west→east and y = north→south,
- * which is exactly the frame labMapPosition() computes with.
+ * The canvas is square because the slab is; the map keeps its 2:1 aspect in a
+ * band across the middle (sandboxMap.ts) and is never stretched to fill the
+ * square. It used to be: the mosaic was pulled over the whole slab while the
+ * devices used a narrower frame, and the device labelled Frankfurt stood on
+ * the Sahara.
  */
 function buildLabMapTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const W = 2048;
-  const H = 1024;
+  const H = 2048;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d')!;
+  const bandTop = MAP_BAND_TOP * H;
+  const bandHeight = MAP_BAND_HEIGHT * H;
 
-  const toX = (lng: number) => ((lng + 180) / 360) * W;
-  const toY = (lat: number) => ((90 - lat) / 180) * H;
+  const toX = (lng: number) => mapCanvasPoint(0, lng, W, H)[0];
+  const toY = (lat: number) => mapCanvasPoint(lat, 0, W, H)[1];
   const countryRings = loadCountryRings(0.08);
 
   const paint = (satellite: HTMLImageElement | null) => {
+    // Off the map there is no ground to show: the slab's own dark surface,
+    // which the grid is drawn over.
+    ctx.fillStyle = '#101d2e';
+    ctx.fillRect(0, 0, W, H);
     if (satellite) {
-      ctx.drawImage(satellite, 0, 0, W, H);
+      ctx.drawImage(satellite, 0, bandTop, W, bandHeight);
     } else {
       ctx.fillStyle = '#0e3a6e';
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillRect(0, bandTop, W, bandHeight);
     }
+    // A hairline where the map ends.
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, bandTop + 1, W - 2, bandHeight - 2);
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
     ctx.lineWidth = 1.1;
     ctx.lineJoin = 'round';
@@ -764,10 +797,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         if (dev && zone) {
           const zPeers = effectiveMembers.filter((m) => m.zone_id === zone.zone_id);
           const idxInZ = Math.max(0, zPeers.findIndex((m) => m.device_id === dev.device_id));
-          const offset = getLabDeviceLocalOffset(dev.device_id, idxInZ, zPeers.length);
-          const wx = zone.position_3d[0] + offset[0];
-          const wy = zone.position_3d[1] + offset[1];
-          const wz = zone.position_3d[2] + offset[2];
+          const [wx, wy, wz] = labStandPosition(dev, zone, idxInZ, zPeers.length);
           _targetLookAt.set(wx, wy + 0.3, wz);
           _targetCameraPos.set(wx + 4.8, wy + 4.6, wz + 4.8);
           cameraAnimatingRef.current = true;
@@ -776,24 +806,22 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         }
       }
 
-      if (selectedZoneId) {
-        const zone = zones.find((z) => z.zone_id === selectedZoneId);
-        if (zone) {
-          const [zx, zy, zz] = zone.position_3d;
-          _targetLookAt.set(zx, zy + 0.4, zz);
-          _targetCameraPos.set(zx + 6.8, zy + 6.5, zz + 6.8);
-          cameraAnimatingRef.current = true;
-          setCameraPreset('zone');
-          return;
-        }
-      }
-
-      _targetLookAt.set(0, 0.2, 0.2);
-      _targetCameraPos.set(11.5, 10.2, 11.5);
+      // A zone's devices are spread over the map, so a zone is seen the way
+      // the whole map is.
+      _targetLookAt.set(0, 0.2, 0);
+      _targetCameraPos.set(...LAB_WHOLE_MAP_CAMERA);
       cameraAnimatingRef.current = true;
-      setCameraPreset('global');
+      setCameraPreset(selectedZoneId ? 'zone' : 'global');
     }
   }, [selectedZoneId, selectedDeviceId, viewMode, zones, effectiveMembers]);
+
+  /** Points the sandbox camera at a place on the map. */
+  const flyLabTo = (lat: number, lng: number) => {
+    const [tx, ty, tz] = labMapPosition(lat, lng);
+    _targetLookAt.set(tx, ty + 0.2, tz);
+    _targetCameraPos.set(tx + LAB_CAMERA_OFFSET[0], ty + LAB_CAMERA_OFFSET[1], tz + LAB_CAMERA_OFFSET[2]);
+    cameraAnimatingRef.current = true;
+  };
 
   const handleSetCameraPreset = (preset: 'global' | 'apac' | 'euro') => {
     setCameraPreset(preset);
@@ -814,17 +842,13 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       if (preset === 'global') {
         onSelectDevice(null);
         onSelectZone(null);
-        _targetLookAt.set(0, 0.2, 0.2);
-        _targetCameraPos.set(11.5, 10.2, 11.5);
+        _targetLookAt.set(0, 0.2, 0);
+        _targetCameraPos.set(...LAB_WHOLE_MAP_CAMERA);
         cameraAnimatingRef.current = true;
       } else if (preset === 'apac') {
-        _targetLookAt.set(4.0, 0.4, 2.0);
-        _targetCameraPos.set(9.8, 6.5, 7.8);
-        cameraAnimatingRef.current = true;
+        flyLabTo(22.3, 116);
       } else if (preset === 'euro') {
-        _targetLookAt.set(-4.0, 0.4, 2.0);
-        _targetCameraPos.set(1.8, 6.5, 7.8);
-        cameraAnimatingRef.current = true;
+        flyLabTo(49.5, 11.5);
       }
     }
   };
@@ -1980,17 +2004,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         const zone = current.zones.find((z) => z.zone_id === member.zone_id);
         const zonePeers = current.members.filter((m) => m.zone_id === member.zone_id);
         const idxInZone = Math.max(0, zonePeers.findIndex((m) => m.device_id === member.device_id));
-        if (hasReportedLocation(member)) {
-          const [mx, my, mz] = labMapPosition(member.geo_lat, member.geo_lng);
-          dNode.labPos.set(mx, my, mz);
-        } else {
-          const labOffset = getLabDeviceLocalOffset(member.device_id, idxInZone, zonePeers.length);
-          dNode.labPos.set(
-            (zone ? zone.position_3d[0] : 0) + labOffset[0],
-            labOffset[1],
-            (zone ? zone.position_3d[2] : 0) + labOffset[2]
-          );
-        }
+        dNode.labPos.set(...labStandPosition(member, zone, idxInZone, zonePeers.length));
         dNode.labLabelPos.set(dNode.labPos.x, dNode.labPos.y + 1.25, dNode.labPos.z);
 
         const targetPos = isGlobeMode ? dNode.globePos : dNode.labPos;
