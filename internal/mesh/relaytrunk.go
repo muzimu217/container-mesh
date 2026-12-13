@@ -2887,6 +2887,39 @@ func relayRefusal(rec relayRecord) error {
 // seconds, not minutes.
 const relayJoinSendTimeout = 5 * time.Second
 
+// relayTargetDialTimeout bounds ONE dial of the target's leg: the fresh
+// session the trunk opens towards the target after it grants a request.
+//
+// ★ THE DIAL IS THE ONLY STEP OF A GRANTED REQUEST WITH NO CEILING OF ITS
+// OWN. On a joiner leg it is conn.OpenStreamSync, and quic-go puts no
+// limit on how long a stream open may wait for credit: a member whose
+// reads have stalled never completes the open, and the request's slot —
+// one of DefaultRelayMaxStreams — was held forever. A few frozen members
+// drained the whole quota, and every later relay was refused for quota
+// while the trunk carried nothing. (The M5-1 remainder; guarded by
+// TestASluggishTargetLegCannotHoldATrunkSlotForever.)
+//
+// The bound lives on the DIAL alone, not on the caller's context: the
+// caller's context is the RELAY's lifetime (the serve watches it after
+// the splice starts, to end the flow when it ends), and a bounded
+// lifetime would cut healthy, long-running relays off mid-transfer.
+// Deriving the dial's context from the caller's keeps an outer
+// cancellation working on the dial too.
+//
+// THE VALUE is the relay handshake's budget — 30 s, the same number
+// relayHandshakeTimeout bounds the end-to-end handshake with. It is not
+// borrowed by accident: the requester's own answer window is exactly that
+// long (OpenRelay reads the trunk's answer under a relayHandshakeTimeout
+// read deadline), so a dial that gives up any later can only be answered
+// by a requester that has already timed out — the slot would be spent
+// with nobody left to tell. It also leaves the direct-dial fallback
+// untouched: that path's own budget (quicHandshakeTimeout + 10 s) is the
+// same 30 s and its transport ceiling (15 s) fires first, so on a healthy
+// path this constant is never the word. A joiner open is sub-round-trip;
+// what this number buys is that a frozen leg costs the slot seconds, not
+// forever — the same trade relayJoinSendTimeout already made for writes.
+const relayTargetDialTimeout = 30 * time.Second
+
 // relayJoinSession is a Session whose bytes ride ONE stream of a member's
 // join connection — the trunk's handle on a target leg it opened through
 // the joiners table.
@@ -3430,7 +3463,22 @@ func (t *RelayTrunk) ServeRequesterWithFirstFormat(ctx context.Context, sess Ses
 	// must never interleave. It is also what makes ending one relay not
 	// end the target's membership of the trunk (defect E of the
 	// round-61 real-machine report).
-	tgt, err := t.dialTargetWith(ctx, open.To, open.Kind, dialer)
+	//
+	// ★ THE DIAL IS BOUNDED, AND THE BOUND IS NOT THE CALLER'S CONTEXT.
+	// (The M5-1 remainder.) The caller's context below is the RELAY's
+	// lifetime — the serve watches it at the end of this function, after
+	// the splice starts, to end the flow when it ends — and on the
+	// production path (serveRequester) it has no deadline at all: a
+	// requester's connection lives as long as its relay. Handed to the
+	// dial as-is, a joiner leg whose stream open never completes held the
+	// request's slot forever, and enough frozen members refused every
+	// later relay for quota. So the dial phase carries its own budget
+	// (relayTargetDialTimeout): the request fails into the unavailable
+	// refusal right below, the slot is released, and the caller's context
+	// keeps governing the relay's lifetime alone.
+	dialCtx, cancelDial := context.WithTimeout(ctx, relayTargetDialTimeout)
+	tgt, err := t.dialTargetWith(dialCtx, open.To, open.Kind, dialer)
+	cancelDial()
 	if err != nil {
 		t.releaseStream()
 		// The CAUSE goes to the requester.
