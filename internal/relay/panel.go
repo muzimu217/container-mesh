@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,6 +139,57 @@ type PanelData struct {
 	NetworkName string `json:"network_name"`
 }
 
+// The panel read API's per-IP budgets.
+//
+// The heaviest legitimate cadence is one panel page polling every 5s, one
+// request per tick: 12 reads/min per client (panel-lite.html's POLL_MS and
+// the cockpit's LIVE_POLL_MS are both 5000; the probe is an operator click
+// and single-flight server-side). apiReadsPerMin is 20x that — a real
+// panel never sees a 429, while a scripted flood drains the burst in
+// seconds. Failed token attempts get their own strict bucket: ten a minute
+// is far beyond a human retyping a credential and hopeless against a
+// random token, so guessing online buys nothing.
+const (
+	apiReadsPerMin        = 240
+	apiReadsInflight      = 8
+	apiFailedTokensPerMin = 10
+)
+
+// The budget names are what the 429 body and log line distinguish: the two
+// buckets need different client reactions (back off and retry vs. fix the
+// token).
+const (
+	panelReadBudget        = "panel reads"
+	panelFailedTokenBudget = "failed token attempts"
+)
+
+// apiTooMany answers a refused panel API request: 429 with Retry-After and
+// a body naming the budget that refused it.
+func (s *Server) apiTooMany(w http.ResponseWriter, ip, why string, retry time.Duration, budget string) {
+	if retry < time.Second {
+		retry = time.Second
+	}
+	secs := int(retry / time.Second)
+	if retry%time.Second != 0 {
+		secs++
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	// The body names the budget in the /ws convention ("too many requests"
+	// for a dry bucket, "too many connections" for the in-flight cap); the
+	// failed-token bucket gets its own name so a misconfigured panel is not
+	// told to back off when the token is what is wrong. The log line has
+	// the ip and the reason — never the token itself.
+	body := "too many requests"
+	if budget == panelFailedTokenBudget {
+		body = "too many failed token attempts"
+	}
+	if why == whyConcurrency {
+		body = "too many connections"
+	}
+	s.log.Warn("panel api rate limited", "ip", ip, "budget", budget, "why", why)
+	http.Error(w, body, http.StatusTooManyRequests)
+}
+
 // SetPanelToken enables the panel's data surface at runtime.
 //
 // The relay mounts /panel and /api/mesh when discovery is enabled, but the
@@ -248,12 +300,25 @@ func (s *Server) serveEmbedded(w http.ResponseWriter, r *http.Request, body []by
 // a query parameter would leak the token into access logs and Referers
 // (see panelAuthorized below). The comparison is constant time so a
 // wrong token cannot be probed byte by byte.
+//
+// Rate limiting: per-IP budgets (apiReadsPerMin and apiFailedTokensPerMin,
+// defined with the budget constants above). A failed token attempt spends
+// the strict guess bucket before the 401 goes out; an authenticated read
+// spends the generous read bucket, and building the whole roster payload is
+// bounded per address like every other read on this server.
 func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "GET only", http.StatusMethodNotAllowed)
 		return
 	}
+	ip := s.apiReads.clientIP(r)
 	if !s.panelAuthorized(r) {
+		// A failed attempt is charged before the 401: the first few wrong
+		// tokens still get the honest refusal, a flood of them gets 429.
+		if ok, retry := s.apiFails.chargeRate(ip); !ok {
+			s.apiTooMany(w, ip, whyRate, retry, panelFailedTokenBudget)
+			return
+		}
 		// 401 with a hint: the operator needs to know a token is missing,
 		// not that the endpoint is forbidden.
 		//
@@ -268,6 +333,11 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "panel token required: send the X-Panel-Token header", http.StatusUnauthorized)
 		return
 	}
+	if ok, why, retry := s.apiReads.acquireRetry(ip); !ok {
+		s.apiTooMany(w, ip, why, retry, panelReadBudget)
+		return
+	}
+	defer s.apiReads.release(ip)
 	s.mu.Lock()
 	members := s.discoMembers
 	disco := s.disco
