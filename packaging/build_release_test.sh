@@ -202,6 +202,14 @@ run_builder() {
 # check_refusal <builder> <what> <target> [<fragment of the refusal message>]
 # Returns 0 when the builder refused and never reached its delete line.
 # Prints why and returns 1 otherwise.
+#
+# The fourth argument names the refusal message. It may also be an
+# either-or list separated by " OR ": a target can be refused by different
+# gates on different layouts (the same absolute path is an ancestor of the
+# repository on one machine and unrelated to it on another), and pinning
+# ONE message would make the test platform-dependent. The dangerous
+# outcome — a refusal, never a delete request — is what is pinned; the
+# list says which gates are acceptable answers.
 check_refusal() {
     builder=$1
     what=$2
@@ -216,10 +224,20 @@ check_refusal() {
         printf 'the builder exited %s for %s (%s); a refusal exits 2:\n%s\n' "$RC" "$what" "$target" "$OUTPUT"
         return 1
     fi
-    case "$OUTPUT" in
-        *"$want"*) return 0 ;;
-    esac
-    printf 'the builder refused %s (%s), but not with "%s":\n%s\n' "$what" "$target" "$want" "$OUTPUT"
+    alt=${want%%" OR "*}
+    while [ -n "$alt" ]; do
+        case "$OUTPUT" in
+            *"$alt"*) return 0 ;;
+        esac
+        if [ "$alt" = "$want" ]; then
+            break
+        fi
+        want=${want#" OR "*}
+        want=${want#" OR "*}
+        want=${want#*" OR "}
+        alt=${want%%" OR "*}
+    done
+    printf 'the builder refused %s (%s), but not with any of: "%s":\n%s\n' "$what" "$target" "$want" "$OUTPUT"
     return 1
 }
 
@@ -305,8 +323,16 @@ expect_whitelist_outcome() {
     esac
 }
 
-refuse "a top-level user directory" "/Users" "rm -rf would delete the repository"
-refuse "the real home directory" "$HOME" "rm -rf would delete the repository"
+# The top-level directories and the real home are refused WHEREVER they
+# sit relative to the repository, but WHICH gate answers depends on the
+# layout: when the checkout lives under them (macOS: $HOME=/Users), the
+# repository fence's ancestor rule fires first and names the repository;
+# anywhere else (Linux CI: /Users is unrelated to /home/runner/...), the
+# whitelist's temporary-directory rule answers instead. Both refusals are
+# rc=2 with no delete request — the dangerous outcome is what is pinned,
+# the either-or list names the gates that may catch it.
+refuse "a top-level user directory" "/Users" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "the real home directory" "$HOME" "rm -rf would delete the repository OR must be under a temporary directory"
 refuse "a directory inside the real home" "$HOME/src"
 refuse "the current directory" "." "rm -rf would delete the repository"
 refuse "the parent directory" ".." "rm -rf would delete the repository"

@@ -557,6 +557,15 @@ func applyMutation(t *testing.T, path, old, new string) {
 // for no benefit.
 func copyRepoForMutation(t *testing.T, src, dst string) {
 	t.Helper()
+	// The destination root is created HERE, before the walk: the walk only
+	// MkdirAlls subdirectories, so on a clean checkout whose first
+	// alphabetically-visited entry is a FILE (Linux CI: .dockerignore;
+	// macOS got away with it because untracked .atomcode/.auto directories
+	// sort earlier and created the root as a side effect), the first
+	// WriteFile would open a destination that does not exist yet.
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatalf("create the copy root %s: %v", dst, err)
+	}
 	skip := map[string]bool{
 		".git": true, "dist": true, "web": true, "out": true,
 		"node_modules": true, "marketing": true, ".zcode": true,
