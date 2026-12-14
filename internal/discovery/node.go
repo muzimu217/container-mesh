@@ -729,9 +729,19 @@ type GeoInfo struct {
 func (g GeoInfo) has() bool { return g.Region != "" || g.City != "" || g.Lat != 0 || g.Lng != 0 }
 
 // Snapshot returns who is online right now, in stable (sorted) order.
+//
+// Presence here is LIVENESS, not history: a heartbeat older than
+// MemberTimeout leaves the member out, even while its entry still sits in
+// the node's maps because the sweep has not reached it yet — or its sweep
+// scheduler is broken (measured on the studio anchor: a dead member read
+// as "online" on the panel for over an hour because every consumer trusted
+// presence in this slice). The bound is the SAME one BuildSnapshot applies,
+// so every reader of this slice — the panel's online map, the probe API's
+// endpoint lookup — answers one question with one rule.
 func (n *Node) Snapshot() []OnlineMember {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	now := n.now()
 	ids := make([]identity.DeviceID, 0, len(n.lastSeen))
 	for id := range n.lastSeen {
 		ids = append(ids, id)
@@ -743,10 +753,14 @@ func (n *Node) Snapshot() []OnlineMember {
 	}
 	out := make([]OnlineMember, 0, len(ids))
 	for _, id := range ids {
+		t := n.lastSeen[id]
+		if now.Sub(t) > MemberTimeout {
+			continue
+		}
 		out = append(out, OnlineMember{
 			DeviceID:  id,
 			Endpoints: append([]string(nil), n.endpts[id]...),
-			LastSeen:  n.lastSeen[id],
+			LastSeen:  t,
 		})
 	}
 	return out

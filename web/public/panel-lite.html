@@ -228,6 +228,8 @@
   .pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--status-offline); font-style: normal; }
   .pill.on { color: var(--status-online); background: rgba(5,150,105,0.12); }
   .pill.on i { background: var(--status-online); }
+  /* 两根轴各管一样：形状=角色（锚点方点、成员圆点），颜色=状态（在线绿、离线灰）。 */
+  .pill.anchor i { border-radius: 2px; }
   .badge {
     font-size: 11px; padding: 2px 8px; border-radius: 6px; margin-left: 8px;
     background: var(--accent-cyan-soft); color: var(--accent-cyan); white-space: nowrap;
@@ -387,7 +389,7 @@
       var tr = document.createElement("tr");
       var st = document.createElement("td");
       var pill = document.createElement("span");
-      pill.className = "pill" + (m.online ? " on" : "");
+      pill.className = "pill" + (m.online ? " on" : "") + (m.is_anchor ? " anchor" : "");
       var dot = document.createElement("i");
       pill.appendChild(dot);
       pill.appendChild(document.createTextNode(m.online ? "在线" : "离线"));

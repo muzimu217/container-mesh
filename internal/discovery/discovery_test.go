@@ -292,8 +292,15 @@ func expectNoSignal(t *testing.T, what string) {
 func TestNodeSnapshotSorted(t *testing.T) {
 	f := newFixture(t, 3)
 	n := NewNode(f.members)
-	n.Register(announceFor(f.devices[2], []string{"a:1"}), testNow)
-	n.Register(announceFor(f.devices[0], []string{"b:2"}), testNow)
+	// The clock rides WITH the fixture now: Snapshot applies the same
+	// MemberTimeout bound BuildSnapshot does, so a heartbeat stamped at a
+	// fixed 2026 date reads as offline under the real wall clock. The read
+	// path is liveness, not history — that is the contract under test, so
+	// the fixture moves onto the node's own clock instead.
+	current := testNow
+	n.SetClock(func() time.Time { return current })
+	n.Register(announceFor(f.devices[2], []string{"a:1"}), current)
+	n.Register(announceFor(f.devices[0], []string{"b:2"}), current)
 
 	snap := n.Snapshot()
 	if len(snap) != 2 {
