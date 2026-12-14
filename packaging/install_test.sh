@@ -57,8 +57,17 @@ case "$url" in
         ;;
     https://api.fixture.invalid/repos/*/releases*)
         # The release API: the installer falls back to it when
-        # /releases/latest/download is 404.
-        src="$FIXTURE_ROOT/api-releases.json"
+        # /releases/latest/download is 404. The suffix after /releases
+        # picks the answer: plain /releases serves api-releases.json (as
+        # before), /releases-NAME serves api-releases-NAME.json, so each
+        # scenario below plants the response it is testing.
+        # A planted api-down file makes the API a transport failure — what
+        # a blocked network or an exhausted hourly budget looks like here.
+        if [ -f "$FIXTURE_ROOT/api-down" ]; then
+            printf 'curl: (22) The requested URL returned error: 403\n' >&2
+            exit 22
+        fi
+        src="$FIXTURE_ROOT/api-releases${url##*/releases}.json"
         ;;
     *) exit 1 ;;
 esac
@@ -119,6 +128,222 @@ CMESH_BASE_URL=https://fixture.invalid/releases CMESH_INSTALL="$prerelease_root"
 assert_link "$prerelease_root/current" versions/v1.0.0-rc1
 cmp "$TMP/releases/download/v1.0.0-rc1/$prerelease_asset" "$prerelease_root/current/cmesh"
 # The standby tree comes back for the later tests.
+mv "$TMP/releases/latest-standby" "$TMP/releases/latest"
+
+# ---------------------------------------------------------------------------
+# ★ THE API'S LIST ORDER IS NOT THE PUBLISHED ORDER. (Muse, alpha id=490.)
+#
+# The fallback above installs the FIRST release the API lists. On the real
+# machine the list came back rc3, rc2, rc5, rc1 — GitHub orders /releases
+# by the release's created_at, and rc5 was CREATED long before it was
+# PUBLISHED — so the default install quietly landed on rc3 while rc5 was
+# the newest release, and exited 0. A default that silently goes three
+# rcs back is wrong AND silent, the worst combination a default can have.
+#
+# The fixture below replays that list exactly: created_at descending
+# (rc3 > rc2 > rc5 > rc1), rc5 carrying the newest published_at, served
+# pretty-printed in GitHub's field order (tag_name first, with draft/
+# prerelease/created_at/published_at after it). The installer must land
+# on rc5 — by published_at, never by list position — and the run must be
+# free of awk warnings (gawk and mawk answer the old parser's `\"` escape
+# with "regexp escape sequence", and an installer that warns on every
+# Linux box is teaching its users to ignore warnings).
+for v in rc2 rc3 rc5; do
+    mkdir -p "$TMP/releases/download/v1.0.0-$v"
+    asset="cmesh-v1.0.0-$v-${fixture_os}-${fixture_arch}"
+    printf 'fake cmesh binary for %s/%s (%s)\n' "$fixture_os" "$fixture_arch" "$v" \
+        > "$TMP/releases/download/v1.0.0-$v/$asset"
+    sum=$(shasum -a 256 "$TMP/releases/download/v1.0.0-$v/$asset" | awk '{print $1}')
+    printf '%s  %s\n' "$sum" "$asset" > "$TMP/releases/download/v1.0.0-$v/SHA256SUMS"
+done
+cat > "$TMP/api-releases-order.json" <<'EOF'
+[
+  {
+    "tag_name": "v1.0.0-rc3",
+    "draft": false,
+    "prerelease": true,
+    "created_at": "2026-11-10T10:00:00Z",
+    "published_at": "2026-11-12T10:00:00Z"
+  },
+  {
+    "tag_name": "v1.0.0-rc2",
+    "draft": false,
+    "prerelease": true,
+    "created_at": "2026-11-05T10:00:00Z",
+    "published_at": "2026-11-06T10:00:00Z"
+  },
+  {
+    "tag_name": "v1.0.0-rc5",
+    "draft": false,
+    "prerelease": true,
+    "created_at": "2026-10-01T10:00:00Z",
+    "published_at": "2026-12-01T10:00:00Z"
+  },
+  {
+    "tag_name": "v1.0.0-rc1",
+    "draft": false,
+    "prerelease": true,
+    "created_at": "2026-09-01T10:00:00Z",
+    "published_at": "2026-09-02T10:00:00Z"
+  }
+]
+EOF
+mv "$TMP/releases/latest" "$TMP/releases/latest-standby"
+if ! CMESH_BASE_URL=https://fixture.invalid/releases CMESH_INSTALL="$TMP/order-install" \
+    CMESH_RELEASE_API=https://api.fixture.invalid/repos/muzimu217/container-mesh/releases-order \
+    PATH="$TMP/bin:$PATH" sh "$ROOT/packaging/install.sh" >"$TMP/order.out" 2>&1; then
+    printf '%s\n' 'the installer could not resolve the newest release from the ordered API list' >&2
+    cat "$TMP/order.out" >&2
+    exit 1
+fi
+grep -q 'using release v1.0.0-rc5' "$TMP/order.out" || {
+    printf '%s\n' 'the installer did not pick the newest PUBLISHED release (rc5) from the API list rc3,rc2,rc5,rc1' >&2
+    cat "$TMP/order.out" >&2
+    exit 1
+}
+assert_link "$TMP/order-install/current" versions/v1.0.0-rc5
+cmp "$TMP/releases/download/v1.0.0-rc5/cmesh-v1.0.0-rc5-${fixture_os}-${fixture_arch}" \
+    "$TMP/order-install/current/cmesh"
+if grep -q 'regexp escape sequence' "$TMP/order.out"; then
+    printf '%s\n' 'the release parsing emitted an awk regexp escape warning' >&2
+    cat "$TMP/order.out" >&2
+    exit 1
+fi
+mv "$TMP/releases/latest-standby" "$TMP/releases/latest"
+
+# ---------------------------------------------------------------------------
+# ★ WHEN NOTHING INSTALLABLE COMES BACK, THE INSTALL MUST SAY SO.
+#
+# A list of only drafts — what GitHub answers while a release is being
+# prepared — must not resolve to whatever the first line happens to parse
+# into. The honest failure names the versions it saw and tells the
+# operator to pin one: "nothing installable, pin CMESH_VERSION" beats a
+# wrong pick or a cryptic exit about checksums.
+cat > "$TMP/api-releases-drafts.json" <<'EOF'
+[
+  {
+    "tag_name": "v1.0.0-rc4",
+    "draft": true,
+    "prerelease": false,
+    "created_at": "2026-12-10T10:00:00Z",
+    "published_at": null
+  }
+]
+EOF
+mv "$TMP/releases/latest" "$TMP/releases/latest-standby"
+if CMESH_BASE_URL=https://fixture.invalid/releases CMESH_INSTALL="$TMP/drafts-install" \
+    CMESH_RELEASE_API=https://api.fixture.invalid/repos/muzimu217/container-mesh/releases-drafts \
+    PATH="$TMP/bin:$PATH" sh "$ROOT/packaging/install.sh" >"$TMP/drafts.out" 2>&1; then
+    printf '%s\n' 'the installer resolved a DRAFT-only release list into an install' >&2
+    cat "$TMP/drafts.out" >&2
+    exit 1
+fi
+grep -q 'CMESH_VERSION' "$TMP/drafts.out" || {
+    printf '%s\n' 'the installer refused a drafts-only list without telling the operator how to pin a version' >&2
+    cat "$TMP/drafts.out" >&2
+    exit 1
+}
+grep -q 'v1.0.0-rc4' "$TMP/drafts.out" || {
+    printf '%s\n' 'the installer did not say which versions the API listed' >&2
+    cat "$TMP/drafts.out" >&2
+    exit 1
+}
+mv "$TMP/releases/latest-standby" "$TMP/releases/latest"
+
+# ---------------------------------------------------------------------------
+# ★ A RESOLVED TAG GOES INTO URLS, SO IT MEETS THE SAME ALPHABET AS
+# CMESH_VERSION.
+#
+# CMESH_VERSION is refused when it carries characters outside the tag
+# alphabet, but the tag the API answered with used to flow into
+# $BASE_URL/download/<tag>/... unchecked: a lying or compromised API
+# response could put spaces, slashes or ".." into the fetch URL. The
+# resolution result is now checked against the same alphabet before it
+# is used anywhere.
+cat > "$TMP/api-releases-badtag.json" <<'EOF'
+[
+  {
+    "tag_name": "v1.0.0 /../../../etc",
+    "draft": false,
+    "prerelease": true,
+    "created_at": "2026-12-10T10:00:00Z",
+    "published_at": "2026-12-11T10:00:00Z"
+  }
+]
+EOF
+mv "$TMP/releases/latest" "$TMP/releases/latest-standby"
+if CMESH_BASE_URL=https://fixture.invalid/releases CMESH_INSTALL="$TMP/badtag-install" \
+    CMESH_RELEASE_API=https://api.fixture.invalid/repos/muzimu217/container-mesh/releases-badtag \
+    PATH="$TMP/bin:$PATH" sh "$ROOT/packaging/install.sh" >"$TMP/badtag.out" 2>&1; then
+    printf '%s\n' 'the installer accepted an unsafe version tag from the release API' >&2
+    cat "$TMP/badtag.out" >&2
+    exit 1
+fi
+grep -q 'unsafe version tag' "$TMP/badtag.out" || {
+    printf '%s\n' 'the installer refused the API answer without saying the TAG was unsafe' >&2
+    cat "$TMP/badtag.out" >&2
+    exit 1
+}
+mv "$TMP/releases/latest-standby" "$TMP/releases/latest"
+
+# ---------------------------------------------------------------------------
+# ★ SEVERAL RELEASES ON ONE LINE CANNOT BE ATTRIBUTED RECORD BY RECORD.
+#
+# The parser reads one field per line — the shape GitHub answers this
+# script's curl with. Run against a compacted answer (two releases on a
+# single line — the shape some other API clients print), it reads the
+# flags of the WHOLE line against the FIRST tag on it and quietly resolves
+# to that first tag: list order again, the bug above in a second coat, with
+# exit status 0. A shape the parser cannot attribute must refuse, name what
+# it saw, and point at CMESH_VERSION.
+cat > "$TMP/api-releases-oneline.json" <<'EOF'
+[{"tag_name":"v1.0.0-rc3","draft":false,"prerelease":true,"published_at":"2026-12-02T10:12:35Z"},{"tag_name":"v1.0.0-rc5","draft":false,"prerelease":true,"published_at":"2026-12-13T15:37:43Z"}]
+EOF
+mv "$TMP/releases/latest" "$TMP/releases/latest-standby"
+if CMESH_BASE_URL=https://fixture.invalid/releases CMESH_INSTALL="$TMP/oneline-install" \
+    CMESH_RELEASE_API=https://api.fixture.invalid/repos/muzimu217/container-mesh/releases-oneline \
+    PATH="$TMP/bin:$PATH" sh "$ROOT/packaging/install.sh" >"$TMP/oneline.out" 2>&1; then
+    printf '%s\n' 'the installer resolved a compacted release list (two releases on one line) into an install' >&2
+    cat "$TMP/oneline.out" >&2
+    exit 1
+fi
+if grep -q 'using release' "$TMP/oneline.out"; then
+    printf '%s\n' 'the installer picked a release from a list it cannot read record by record' >&2
+    cat "$TMP/oneline.out" >&2
+    exit 1
+fi
+grep -q 'per line' "$TMP/oneline.out" && grep -q 'v1.0.0-rc3' "$TMP/oneline.out" &&
+    grep -q 'v1.0.0-rc5' "$TMP/oneline.out" && grep -q 'CMESH_VERSION' "$TMP/oneline.out" || {
+    printf '%s\n' 'the installer refused the compacted list without naming the shape, the tags it saw, and how to pin one' >&2
+    cat "$TMP/oneline.out" >&2
+    exit 1
+}
+mv "$TMP/releases/latest-standby" "$TMP/releases/latest"
+
+# ---------------------------------------------------------------------------
+# ★ WHEN THE RELEASE API DOES NOT ANSWER, THE WAY FORWARD IS NAMED.
+#
+# GitHub allows an unauthenticated caller 60 requests an hour, counted per
+# public address: everyone behind one office, campus or VPN exit shares
+# that budget, and it runs out while the API itself is up. The old message
+# called that "unreachable" and stopped — a new user on a shared egress
+# following the README was stuck with no next step. The message has to
+# offer the one route that needs no API call at all: a pinned version.
+touch "$TMP/api-down"
+mv "$TMP/releases/latest" "$TMP/releases/latest-standby"
+if CMESH_BASE_URL=https://fixture.invalid/releases CMESH_INSTALL="$TMP/apidown-install" \
+    CMESH_RELEASE_API=https://api.fixture.invalid/repos/muzimu217/container-mesh/releases \
+    PATH="$TMP/bin:$PATH" sh "$ROOT/packaging/install.sh" >"$TMP/apidown.out" 2>&1; then
+    printf '%s\n' 'the installer installed something although the release API did not answer' >&2
+    cat "$TMP/apidown.out" >&2
+    exit 1
+fi
+grep -q 'CMESH_VERSION' "$TMP/apidown.out" || {
+    printf '%s\n' 'the installer gave up on the release API without telling the operator how to install without it' >&2
+    cat "$TMP/apidown.out" >&2
+    exit 1
+}
+rm "$TMP/api-down"
 mv "$TMP/releases/latest-standby" "$TMP/releases/latest"
 
 # The committed version directory must be traversable by someone who does

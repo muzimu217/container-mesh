@@ -634,25 +634,115 @@ if ! fetch "$sums_url" "$tmpdir/SHA256SUMS"; then
     say "  no published release at the latest URL; asking the release API"
     api_url="${CMESH_RELEASE_API:-https://api.github.com/repos/muzimu217/container-mesh/releases}"
     if ! fetch "$api_url" "$tmpdir/releases.json"; then
-        die "cannot fetch the release checksums, and the release API is unreachable"
+        # "Unreachable" is only one of the causes. GitHub answers an
+        # unauthenticated caller from a budget of 60 requests an hour
+        # counted per public address, and everyone behind one office,
+        # campus or VPN exit shares it — it runs out while the API is up
+        # (a 403, observed on a shared egress). Either way the way forward
+        # is the same: a pinned version needs no API call at all.
+        die "cannot fetch the release checksums, and the release API did not answer (it may be unreachable, or this address is out of GitHub's hourly budget for unauthenticated callers — a shared egress runs out of it); set CMESH_VERSION to install a specific release without the API"
     fi
-    # The newest release that is neither a draft nor a prerelease, and if
-    # there is none, the newest prerelease. Both are "a release"; the
-    # order is the order GitHub's own UI uses.
+    # The newest PUBLISHED release, decided by published_at — NOT by the
+    # position in the API's list. (Muse, alpha id=490: the live API listed
+    # rc3, rc2, rc5, rc1 — GitHub orders /releases by the release's
+    # created_at, and rc5 was created long before it was published — so
+    # taking the first entry silently installed rc3 while rc5 was the
+    # newest release, with exit status 0. A default that silently goes
+    # three rcs back is wrong AND silent.)
+    #
+    # The rule: newest published_at wins, a stable release still beats a
+    # prerelease, and a draft is never installable.
+    #
+    # The parsing premise is GitHub's pretty-printed response: one field
+    # per line, and tag_name FIRST inside a release object with draft/
+    # prerelease/published_at after it — the shape the API really sends.
+    # A release's fields belong to the tag collected BEFORE them, so a
+    # record is committed when the NEXT tag_name names the following
+    # release (or at the end of input); draft/prerelease/published_at are
+    # only ever read while their release's tag is pending, and nothing
+    # between two tag_names carries those names. (The old parser read the
+    # flags as it went, so at the FIRST tag_name they were still unset and
+    # every release looked stable — first-in-list always won.) The `"`
+    # inside the character classes is written bare: `\"` in a regex
+    # literal is an undefined escape that gawk and mawk answer with
+    # "regexp escape sequence" on every run.
+    awk_status=0
     resolved=$(awk '
-        /"draft":/ { d = ($0 ~ /"draft": *true/) ? 1 : 0 }
-        /"prerelease":/ { p = ($0 ~ /"prerelease": *true/) ? 1 : 0 }
-        /"tag_name":/ {
-            if (match($0, /"tag_name": *"[^\"]+"/)) {
-                v = substr($0, RSTART, RLENGTH)
-                sub(/^"tag_name": *"/, "", v); sub(/"$/, "", v)
-                if (d == 0 && p == 0) { print v; exit }
-                if (best == "") best = v
+        BEGIN { pend = ""; draft = 0; pre = 0; pub = ""; n = 0; many = 0; inline = 0; total = 0 }
+        /"draft":/ { draft = ($0 ~ /"draft": *true/) ? 1 : 0 }
+        /"prerelease":/ { pre = ($0 ~ /"prerelease": *true/) ? 1 : 0 }
+        /"published_at":/ {
+            if (match($0, /"published_at": *"[^"]+"/)) {
+                pub = substr($0, RSTART, RLENGTH)
+                sub(/^"published_at": *"/, "", pub); sub(/"$/, "", pub)
             }
         }
-        END { if (best != "") print best }
-    ' "$tmpdir/releases.json" | head -1)
-    [ -n "$resolved" ] || die "the release API named no installable release"
+        /"tag_name":/ {
+            # One release per line is the premise of this parser: the flags
+            # read on a line belong to the tag read on the lines before it.
+            # A line that names several releases, or a tag that shares its
+            # line with release flags while more releases follow, cannot be
+            # attributed that way — read on, it resolves to the first tag it
+            # saw, which is list order again, the bug this parser replaced.
+            # Such an answer is refused (exit 3) and a version must be
+            # pinned by hand. One release alone on one line is still read:
+            # everything on that line is its own.
+            k = gsub(/"tag_name":/, "&")
+            if (k > 1) many = 1
+            total += k
+            if ($0 ~ /"(draft|prerelease|published_at)":/) inline = 1
+            if (match($0, /"tag_name": *"[^"]+"/)) {
+                v = substr($0, RSTART, RLENGTH)
+                sub(/^"tag_name": *"/, "", v); sub(/"$/, "", v)
+                if (pend != "" && draft != 1) {
+                    n++; tag[n] = pend; stable[n] = (pre == 0); when[n] = pub
+                }
+                pend = v
+            }
+        }
+        END {
+            if (many || (inline && total > 1)) exit 3
+            if (pend != "" && draft != 1) {
+                n++; tag[n] = pend; stable[n] = (pre == 0); when[n] = pub
+            }
+            best = ""
+            for (i = 1; i <= n; i++)
+                if (stable[i] && (best == "" || when[i] > when[best])) best = i
+            if (best == "")
+                for (i = 1; i <= n; i++)
+                    if (!stable[i] && (best == "" || when[i] > when[best])) best = i
+            if (best != "") print tag[best]
+        }
+    ' "$tmpdir/releases.json") || awk_status=$?
+    # Every tag the answer names, whatever its shape — what the operator
+    # can pin.
+    available=$(awk '
+        {
+            s = $0
+            while (match(s, /"tag_name": *"[^"]+"/)) {
+                v = substr(s, RSTART, RLENGTH)
+                sub(/^"tag_name": *"/, "", v); sub(/"$/, "", v)
+                print v
+                s = substr(s, RSTART + RLENGTH)
+            }
+        }
+    ' "$tmpdir/releases.json" | tr '\n' ' ')
+    if [ "$awk_status" = 3 ]; then
+        die "the release API's answer is not one release per line, so no version can be chosen from it (it listed: ${available:-nothing}); set CMESH_VERSION to one of those tags"
+    fi
+    if [ -z "$resolved" ]; then
+        # Nothing installable came back — a draft-only repo, or an answer
+        # the parser could not read. The install FAILS here, naming what it
+        # saw: "pin CMESH_VERSION to one of these" is an instruction,
+        # while a wrong-version install with exit 0 is a lie.
+        die "the release API named no installable release (drafts are never installed; it listed: ${available:-nothing}); set CMESH_VERSION to one of those tags"
+    fi
+    # The tag goes into $BASE_URL/download/<tag>/... — the same URLs
+    # CMESH_VERSION is screened against at the top of the script, so the
+    # API's answer meets the same alphabet before it reaches any fetch.
+    case $resolved in
+        *[!A-Za-z0-9._+-]*) die "the release API returned an unsafe version tag: $resolved" ;;
+    esac
     say "  using release $resolved"
     VERSION=$resolved
     asset_base="cmesh-${VERSION}-${os}-${arch}${suffix}"
