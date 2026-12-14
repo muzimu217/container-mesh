@@ -480,7 +480,7 @@ export default function App() {
         />
         <div
           className={`cmesh-orb cmesh-orb-a -top-36 -left-28 w-[520px] h-[520px] blur-3xl ${
-            isGlassDarkShell ? 'bg-sky-500/20' : 'bg-sky-400/28'
+            isGlassDarkShell ? 'bg-violet-500/22' : 'bg-fuchsia-400/26'
           }`}
           style={{
             animationPlayState: ambientIntensity === 0 ? 'paused' : 'running',
