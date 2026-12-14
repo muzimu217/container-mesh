@@ -584,6 +584,15 @@ func deviceTLS(
 		Certificates: []tls.Certificate{*cert},
 		NextProtos:   []string{directALPN},
 		ClientAuth:   tls.RequireAnyClientCert,
+		// Session resumption stays off (M5-17). Measured, in the probe
+		// test named below: a resumed handshake re-fires the
+		// VerifyConnection pin over the session's STORED chain (the pin
+		// holds — go1.27 feeds it the original peer certificates), but it
+		// never consults GetCertificate, so per-hello SNI selection — the
+		// cross-network half M5-16 owes — does not happen on resumption.
+		// quic-go issues session tickets by default; with tickets off,
+		// resumption has nothing to resume and no question is left open.
+		SessionTicketsDisabled: true,
 	}
 	if keyLog != nil {
 		cfg.KeyLogWriter = *keyLog
