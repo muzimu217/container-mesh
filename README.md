@@ -52,10 +52,11 @@ install -m 0755 cmesh-v1.0.0-rc5-linux-amd64 ~/.local/bin/cmesh
 > 意味着「清单里有、实际没有」不会被发现——请确认你**下载的那一行**在输出里
 > 显示为 `OK`。
 
-也可以自行构建（无 CGO、单静态二进制）：
+也可以自行构建（无 CGO、单静态二进制；`-trimpath` 让二进制里不嵌构建机的绝对路径，
+发布脚本用的正是同一组参数）：
 
 ```bash
-go build -o cmesh ./cmd/cm
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o cmesh ./cmd/cm
 ```
 
 发布件覆盖 linux/amd64、linux/arm64、darwin/amd64、darwin/arm64、windows/amd64、
@@ -201,6 +202,12 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Panel-Token: <令牌>' \
 正式部署用 `--panel-token-file` 或 `CMESH_PANEL_TOKEN`——别把令牌放进命令行，
 同机任何用户都能从 `/proc/<pid>/cmdline` 读到它。
 
+读取按来源 IP 限速（`/api/mesh` 与 `/api/probe` 合计一个预算）：带对令牌的读取
+240 次/分钟/IP（面板每 5 秒轮询一次 = 12 次/分钟，预算是它的 20 倍，正常面板
+碰不到）；错误令牌的尝试另有更紧的 10 次/分钟/IP。超限回 429，带 `Retry-After`，
+正文说明是哪个预算（`too many requests` = 读取超了，`too many failed token
+attempts` = 令牌错得太多）；拒绝只记来源 IP 与原因，日志里没有令牌。
+
 ## 3. 网里能做什么
 
 > **设备 ID 放最后**：这些命令的位置参数是设备 ID，写在旗标前面会被当成
@@ -214,7 +221,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Panel-Token: <令牌>' \
 | 测吞吐 | `cmesh bench --device-passphrase <口令> --size 100MB --rate 0 <deviceID>` | 独立吞吐测试流，双向；不写业务文件，QUIC 重传计数不可观测时明确输出 `n/a`；与 ping 同一套直连优先路由，经中继时输出 `link=relay` |
 | 发消息 | `cmesh msg --device-passphrase <口令> --text "…" <deviceID>` | 对端常驻进程实时打印 |
 | 传文件 | `cmesh send-to --device-passphrase <口令> --file PATH <deviceID>` | 流式传输（直连优先，不通走中继），sha256 校验；**仅常规文件** |
-| 传目录 | `cmesh send --relay ws://<锚点>:18090/ws --code <配对码> --file DIR` / `cmesh recv --relay ws://<锚点>:18090/ws --code <配对码> --out DIR` | 走 relay 配对通道：目录按 tar 打包，权限逐位保留（0700 不会被放宽成 0755） |
+| 传目录 | `cmesh send --relay ws://<锚点>:18090/ws --code <配对码> --file DIR` / `cmesh recv --relay ws://<锚点>:18090/ws --code <配对码> --out DIR` | 走 relay 配对通道：目录按 tar 打包，权限逐位保留（0700 不会被放宽成 0755）。脚本化用法加 `--stay=false`——校验完成即自行退出（布尔旗标取值必须用 `=`，`--stay false` 会被拒绝为 rc=2） |
 | 远程诊断 | `cmesh run <deviceID> @info` | 内置只读动词（`@info/@disk/@mem/@cat/@ls`），退出码透传 |
 | 远程执行 | `cmesh exec --device-passphrase <口令> <deviceID> -- <程序> [参数…]` | 在成员上起一个程序，stdout、stderr、退出码原样返回。对端没有 shell，参数按原样传入；子进程拿不到本机的 cmesh 密钥变量。`--timeout` 只管连接，不限制命令运行多久。直连不通时走中继 |
 

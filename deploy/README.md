@@ -7,7 +7,7 @@
 ## 0. 一分钟本机验证（无任何部署）
 
 ```bash
-go build -o cmesh ./cmd/cm
+CGO_ENABLED=0 go build -trimpath -o cmesh ./cmd/cm
 ./cmesh relay --addr :9000 &                 # 终端 1
 ./cmesh recv --relay ws://127.0.0.1:9000/ws --code hello-world &  # 终端 2
 ./cmesh send --relay ws://127.0.0.1:9000/ws --code hello-world \
