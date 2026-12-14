@@ -460,10 +460,71 @@ const (
 // is the last word.
 const quicTransportHandshakeTimeout = 15 * time.Second
 
+// dialBudgetMargin is the room every dial budget adds on top of the
+// handshake base (quicHandshakeTimeout): the stream open and the hello/ack
+// exchange that follow the QUIC handshake also have to fit inside the
+// caller's budget, so the budget stays the last word after the transport's
+// own ceiling (quicTransportHandshakeTimeout) has fired first.
+const dialBudgetMargin = 10 * time.Second
+
+// dialBudget is the caller's budget for ONE dial attempt. It is one
+// number on purpose: the direct dial's default (DialConfig.HandshakeTimeout),
+// the relay dial's budget (dialRelayOne) and the bench harness's budget all
+// wait under this constant, so the order the budget test pins is a single
+// fact:
+//
+//	quicTransportHandshakeTimeout (15 s) < quicHandshakeTimeout (20 s) < dialBudget (30 s)
+const dialBudget = quicHandshakeTimeout + dialBudgetMargin
+
+// quicMaxIdleTimeout is how long a QUIC connection hears NOTHING before
+// quic-go closes it. It bounds a peer that died silently: the session ends
+// and the next write or read fails, instead of blocking forever on a
+// socket nobody is going to answer.
+const quicMaxIdleTimeout = 10 * time.Second
+
+// quicKeepAlivePeriod is how often a keep-alive packet goes out on an
+// otherwise quiet connection. It must stay SHORTER than quicMaxIdleTimeout:
+// the keep-alive is what resets the idle clock, so a healthy but idle
+// session (an exec command thinking before its first output, a listener
+// waiting for work) is not mistaken for a dead one. Pinned by the timeout
+// layer test.
+const quicKeepAlivePeriod = 3 * time.Second
+
+// Business-phase deadlines. Each bounds one step of an established link's
+// protocol — the handshake's phases above are done by the time any of
+// these runs. All are give-ups on a PEER's answer, so each reads as
+// "slow" to the caller it names, never as "absent".
+const (
+	// resumeAckWriteTimeout bounds the receiver's answer to a resume offer.
+	resumeAckWriteTimeout = 10 * time.Second
+	// dialAckTimeout bounds the wait for the peer's "ok" after the hello
+	// on a fresh direct link (the same one-line exchange helloTimeout
+	// bounds on the listener's side).
+	dialAckTimeout = 10 * time.Second
+	// sendMessageAckTimeout bounds the wait for a one-shot message's
+	// delivery ack.
+	sendMessageAckTimeout = 10 * time.Second
+	// fileAckTimeout bounds the wait for the receiver's answer to the
+	// file header ("ok <offset>").
+	fileAckTimeout = 15 * time.Second
+	// fileVerdictTimeout bounds the wait for the receiver's final verdict
+	// after the last byte ("done"/"err: …" — it may carry a hash of the
+	// whole file).
+	fileVerdictTimeout = 30 * time.Second
+	// fileChunkWriteTimeout is the rolling per-chunk write deadline of the
+	// file body: long enough for any honest link short of total
+	// congestion, short enough that a dead receiver surfaces within a
+	// minute of the last progress.
+	fileChunkWriteTimeout = 60 * time.Second
+	// echoPingWaitTimeout bounds how long the listener's ping-echo loop
+	// waits for the NEXT ping before it gives the link up as finished.
+	echoPingWaitTimeout = 30 * time.Second
+)
+
 func quicConfig() *quic.Config {
 	return tracingConfig(&quic.Config{
-		MaxIdleTimeout:  10 * time.Second,
-		KeepAlivePeriod: 3 * time.Second,
+		MaxIdleTimeout:  quicMaxIdleTimeout,
+		KeepAlivePeriod: quicKeepAlivePeriod,
 		// The HANDSHAKE has its own timeout, and quic-go's default for it
 		// is FIVE SECONDS (MaxIdleTimeout does not cover it — that one
 		// applies only AFTER the handshake completes). On a loaded machine
@@ -1302,7 +1363,7 @@ func receiveFile(from identity.DeviceID, br *bufio.Reader, st Session, cfg Liste
 		h.ResumeFrom = have
 	}
 
-	_ = st.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	_ = st.SetWriteDeadline(time.Now().Add(resumeAckWriteTimeout))
 	// ★ The ack carries the offset the RECEIVER already has — but only
 	// when there IS one.
 	//
@@ -1463,7 +1524,7 @@ func meshLinkUnsupported(err error) bool {
 func echoPings(br *bufio.Reader, st Session) error {
 	buf := make([]byte, pingRecordSize)
 	for {
-		_ = st.SetReadDeadline(time.Now().Add(30 * time.Second))
+		_ = st.SetReadDeadline(time.Now().Add(echoPingWaitTimeout))
 		if _, err := io.ReadFull(br, buf); err != nil {
 			return nil // hang-up or timeout is a normal end
 		}
@@ -1543,7 +1604,7 @@ func DialDirect(ctx context.Context, cfg DialConfig) (*Link, error) {
 		// The budget must outlast the handshake quicConfig allows
 		// (quicTransportHandshakeTimeout). A shorter one cancels the
 		// handshake before it can finish.
-		cfg.HandshakeTimeout = quicHandshakeTimeout + 10*time.Second
+		cfg.HandshakeTimeout = dialBudget
 	}
 	// Defense in depth for D-1: a wildcard endpoint in the member view can
 	// only come from a peer that announced 0.0.0.0 — dialing it would hit
@@ -1712,7 +1773,7 @@ func dialOneRaw(ctx context.Context, addr *net.UDPAddr, cfg DialConfig, tlsCfg *
 	if _, err := fmt.Fprintf(st, "%s\n", line); err != nil {
 		return abandon(fmt.Errorf("send hello: %w", err))
 	}
-	_ = st.SetReadDeadline(time.Now().Add(10 * time.Second))
+	_ = st.SetReadDeadline(time.Now().Add(dialAckTimeout))
 	br := bufio.NewReader(st)
 	ackLine, err := readLine(br, MaxHelloBytes)
 	if err != nil {
@@ -1783,7 +1844,7 @@ func SendMsg(ctx context.Context, cfg DialConfig, texts []string) error {
 	if err := link.Session().Close(); err != nil {
 		return fmt.Errorf("mesh: close send side: %w", err)
 	}
-	_ = link.Session().SetReadDeadline(time.Now().Add(10 * time.Second))
+	_ = link.Session().SetReadDeadline(time.Now().Add(sendMessageAckTimeout))
 	// The cap is MaxHelloBytes, not 16: the success receipt is four
 	// bytes ("done"), but the FAILURE line carries the reason ("err:
 	// frame of 65537 bytes exceeds the 65536 byte cap"), and a cap of
@@ -1852,7 +1913,7 @@ func SendFile(ctx context.Context, cfg DialConfig, path string) (FileHeader, err
 	// "ok" for a fresh transfer, "ok <n>" when the receiver holds a
 	// partial file. The RECEIVER's count is the one that counts — it is
 	// the one holding the bytes.
-	_ = link.Session().SetReadDeadline(time.Now().Add(15 * time.Second))
+	_ = link.Session().SetReadDeadline(time.Now().Add(fileAckTimeout))
 	if ack, err := readLine(link.br, MaxHelloBytes); err != nil {
 		return h, fmt.Errorf("mesh: read file ack: %w", err)
 	} else if !bytes.HasPrefix(ack, []byte("ok")) {
@@ -1872,7 +1933,7 @@ func SendFile(ctx context.Context, cfg DialConfig, path string) (FileHeader, err
 	if err := sendFileBody(ctx, link.Session(), f, h.Size-h.ResumeFrom); err != nil {
 		return h, fmt.Errorf("mesh: send body: %w", err)
 	}
-	_ = link.Session().SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = link.Session().SetReadDeadline(time.Now().Add(fileVerdictTimeout))
 	verdict, err := readLine(link.br, MaxHelloBytes)
 	if err != nil {
 		return h, fmt.Errorf("mesh: read verdict: %w", err)
@@ -1902,10 +1963,11 @@ func sendFileBody(ctx context.Context, st Session, f *os.File, size int64) error
 		if _, err := io.ReadFull(f, buf[:n]); err != nil {
 			return err
 		}
-		// Rolling deadline: 60 s per chunk — long enough for any honest
-		// link short of total congestion, short enough that a dead
-		// receiver surfaces within a minute of the last progress.
-		_ = st.SetWriteDeadline(time.Now().Add(60 * time.Second))
+		// Rolling deadline: fileChunkWriteTimeout per chunk — long enough
+		// for any honest link short of total congestion, short enough
+		// that a dead receiver surfaces within a minute of the last
+		// progress.
+		_ = st.SetWriteDeadline(time.Now().Add(fileChunkWriteTimeout))
 		if _, err := st.Write(buf[:n]); err != nil {
 			return err
 		}
@@ -2194,7 +2256,6 @@ func dialRelayOne(ctx context.Context, addr *net.UDPAddr, dev *identity.Device, 
 	// So the budget is the handshake base PLUS a margin for the stream
 	// opening that follows it: it is the last word, after the transport's
 	// own ceiling.
-	dialBudget := quicHandshakeTimeout + 10*time.Second
 	cctx, cancel := context.WithTimeout(ctx, dialBudget)
 	defer cancel()
 	qc, err := quic.Dial(cctx, udp, addr, tlsCfg, quicConfig())

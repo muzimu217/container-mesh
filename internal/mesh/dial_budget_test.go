@@ -2,7 +2,6 @@ package mesh
 
 import (
 	"testing"
-	"time"
 )
 
 // TestTheDialBudgetOutlastsTheHandshake pins the relationship between
@@ -48,6 +47,13 @@ import (
 // handshake timeout", and the test pinned the two numbers being EQUAL.
 // That was the shape of this defect: "one number" was mistaken for
 // "consistent", and consistency here is the ORDER.)
+//
+// The budget is the dialBudget constant itself — one number the direct
+// dial's default, the relay dial and the bench harness all wait under.
+// The test reads that constant, not a formula it re-derives: an earlier
+// version recomputed "quicHandshakeTimeout + 10 s" here and asserted
+// against its own sum, so editing the real budget left it green. A test
+// that re-derives its expectation pins nothing.
 func TestTheDialBudgetOutlastsTheHandshake(t *testing.T) {
 	// The QUIC config's handshake timeout — the transport's OWN ceiling.
 	cfg := quicConfig()
@@ -60,30 +66,25 @@ func TestTheDialBudgetOutlastsTheHandshake(t *testing.T) {
 			cfg.HandshakeIdleTimeout, quicTransportHandshakeTimeout)
 	}
 
-	// THE ORDER THAT MATTERS: the transport must give up BEFORE the
-	// caller's budget, or the budget's margin is unreachable.
+	// THE ORDER THAT MATTERS, strict at both steps:
+	//
+	//	quicTransportHandshakeTimeout < quicHandshakeTimeout < dialBudget
+	//
+	// The transport must give up BEFORE the caller's budget, or the
+	// budget's margin is unreachable. The base must stay shorter than
+	// the budget too, or the "+ margin" is decorative again — the
+	// handshake eats the whole budget and the stream open that follows
+	// it runs on an already-expired context.
 	if cfg.HandshakeIdleTimeout >= quicHandshakeTimeout {
 		t.Fatalf("the transport's handshake timeout is %s, not shorter than the %s "+
 			"the dial budget is derived from: the transport would give up first and "+
 			"the dialer's margin could never be spent",
 			cfg.HandshakeIdleTimeout, quicHandshakeTimeout)
 	}
-
-	// The direct dial's default budget.
-	dc := DialConfig{}
-	if dc.HandshakeTimeout <= 0 {
-		dc.HandshakeTimeout = quicHandshakeTimeout + 10*time.Second
-	}
-	if dc.HandshakeTimeout <= cfg.HandshakeIdleTimeout {
-		t.Fatalf("the direct dial's budget is %s, not longer than the %s handshake "+
-			"it waits for: the handshake is cancelled before it can finish",
-			dc.HandshakeTimeout, cfg.HandshakeIdleTimeout)
-	}
-
-	// The relay dial's budget.
-	relayBudget := quicHandshakeTimeout + 10*time.Second
-	if relayBudget <= cfg.HandshakeIdleTimeout {
-		t.Fatalf("the relay dial's budget is %s, not longer than the %s handshake "+
-			"it waits for", relayBudget, cfg.HandshakeIdleTimeout)
+	if quicHandshakeTimeout >= dialBudget {
+		t.Fatalf("the dial budget is %s, not longer than the %s handshake base it "+
+			"is derived from: the budget's margin is decorative and the handshake "+
+			"eats the whole budget",
+			dialBudget, quicHandshakeTimeout)
 	}
 }

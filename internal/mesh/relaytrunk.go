@@ -983,8 +983,8 @@ const (
 	// the poisoning the relay's own big-file test exists to catch.
 	//
 	// Ten seconds is generous for an answer (the transport's own idle
-	// timeout is ten seconds too) and short enough that a stuck relay
-	// does not hold a quota slot for long.
+	// timeout, quicMaxIdleTimeout, is ten seconds too) and short enough
+	// that a stuck relay does not hold a quota slot for long.
 	relayTeardownGrace = 10 * time.Second
 	// relayTeardownPoll is how often the idle time is re-checked. It is
 	// short enough that a resumed transfer is noticed quickly.
