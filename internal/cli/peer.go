@@ -24,8 +24,33 @@ import (
 // for the partner) before the node rotates to the next relay.
 const pairWindowDefault = 60 * time.Second
 
+// defaultStderrIsTerminal is the stdlib char-device check on the file's
+// Stat mode — no extra dependency (the earlier decision against
+// golang.org/x/term stands).
+var defaultStderrIsTerminal = func(w *os.File) bool {
+	fi, err := w.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+// stderrIsTerminal says whether a progress printer's output behaves like
+// an interactive terminal. It is a variable so tests can pin either
+// branch without a pty; production code never reassigns it.
+var stderrIsTerminal = defaultStderrIsTerminal
+
 // progressPrinter renders a single-line progress indicator on w.
+//
+// A w that is not a terminal (a redirected file, a captured pipe) gets
+// nothing at all: every "\r…" frame redraws the same line on a screen but
+// becomes its own line in a capture, so one long transfer turns into
+// pages of noise. The completion lines callers print after the transfer
+// ("file verified by receiver: …") are separate and unaffected.
 func progressPrinter(w *os.File) func(done, total int64) {
+	if !stderrIsTerminal(w) {
+		return func(done, total int64) {}
+	}
 	var lastPct int64 = -1
 	last := time.Now()
 	return func(done, total int64) {
@@ -44,6 +69,20 @@ func progressPrinter(w *os.File) func(done, total int64) {
 			fmt.Fprintln(w)
 		}
 	}
+}
+
+// strayPositional builds the usage error for an argument flag.Parse left
+// over. When it is "true" or "false" it is almost certainly the value of
+// a boolean flag written with a space ("--stay false"): Go bool flags
+// take a value only with '=', so the flag stayed at its default AND the
+// value was dropped — the one-shot the caller meant did not happen.
+func strayPositional(cmd, arg string) error {
+	if arg == "true" || arg == "false" {
+		return fmt.Errorf("unexpected argument %q: boolean flags take a value "+
+			"only with '=', e.g. --stay=false", arg)
+	}
+	return fmt.Errorf("unexpected argument %q: %s takes no positional arguments",
+		arg, cmd)
 }
 
 func humanBytes(n int64) string {
@@ -197,9 +236,13 @@ func runSend(args []string) error {
 	addCommon(fs, &cf)
 	file := fs.String("file", "", "file or directory to transfer (optional)")
 	message := fs.String("message", "", "message to send after connecting (optional)")
-	stay := fs.Bool("stay", true, "keep the session open for further messages")
+	stay := fs.Bool("stay", true,
+		"keep the session open for further messages; --stay=false exits once the transfer is verified")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
+	}
+	if fs.NArg() > 0 {
+		return ExitError{Code: 2, Err: strayPositional("send", fs.Arg(0))}
 	}
 	if *file == "" && *message == "" && !*stay {
 		return ExitError{Code: 2, Err: errors.New("nothing to do: pass --file and/or --message, or keep --stay=true to chat")}
@@ -300,7 +343,8 @@ func runRecv(args []string) error {
 	var cf commonFlags
 	addCommon(fs, &cf)
 	out := fs.String("out", ".", "directory for received files")
-	stay := fs.Bool("stay", true, "keep the session open after the transfer")
+	stay := fs.Bool("stay", true,
+		"keep the session open after the transfer; --stay=false exits once the file is verified")
 	message := fs.String("message", "", "message to send after connecting (optional)")
 	maxSize := fs.Int64("max-file-size", 0,
 		"reject inbound files larger than this many bytes (0 = default 16 GiB, negative = unlimited)")
@@ -310,6 +354,9 @@ func runRecv(args []string) error {
 		"overwrite an existing file with the same name (default: refuse)")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
+	}
+	if fs.NArg() > 0 {
+		return ExitError{Code: 2, Err: strayPositional("recv", fs.Arg(0))}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
