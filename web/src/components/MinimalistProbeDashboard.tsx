@@ -625,7 +625,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                 className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0 shadow-xs"
               >
                 <Globe className="w-3.5 h-3.5" />
-                <span>3D 拓扑</span>
+                <span>网络地图</span>
               </button>
             </div>
           </div>
