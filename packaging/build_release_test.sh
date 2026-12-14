@@ -351,9 +351,13 @@ refuse "the system volume" "/System" "rm -rf would delete the repository OR must
 refuse "the temporary directory itself" "$INHERITED_TMPDIR" "is the temporary directory itself"
 # /tmp is a temporary directory, but not the one in use: on macOS it is a
 # symlink to /private/tmp while TMPDIR is under /var/folders. Where /tmp IS
-# the directory in use, the case above already covers it.
+# the directory in use, the case above already covers it. WHICH gate
+# refuses it is layout-dependent exactly as for the top-level directories:
+# a checkout that itself lives under /tmp (a worktree in /tmp/cm-...) makes
+# /tmp an ancestor of the repository, so the repository fence names the
+# repository there, and every other layout gets the whitelist's message.
 if [ "$(cd /tmp 2>/dev/null && pwd -P || true)" != "$(cd "$INHERITED_TMPDIR" 2>/dev/null && pwd -P || true)" ]; then
-    refuse "/tmp, a temporary directory but not the one in use" "/tmp"
+    refuse "/tmp, a temporary directory but not the one in use" "/tmp" "rm -rf would delete the repository OR must be under a temporary directory"
 fi
 
 # ---------------------------------------------------------------------------
@@ -420,8 +424,26 @@ load_bearing() {
     reached=$((reached + 1))
 }
 
-load_bearing "$NOGUARD" "a top-level user directory" "/Users"
-load_bearing "$NOGUARD" "the real home directory" "$HOME"
+# The NOGUARD copy's repository lives under the scratch directory. When the
+# scratch sits under $HOME (e.g. TMPDIR=/home/u/.cache/...), $HOME — and
+# therefore /Users on macOS — is an ANCESTOR OF THE COPY, and the fence
+# (intact in this whitelist-stripped copy) refuses those targets before the
+# delete line no matter what the whitelist would have done. Those two cases
+# are doubly guarded there and prove nothing through the NOGUARD copy, so
+# they are skipped; the /tmp case below still carries the whitelist-only
+# proof, because a copy inside $HOME is never under /tmp. (Measured: on a
+# 2-core runner with TMPDIR=/home/agentuser/.hermes/cache/scratch the
+# unconditional $HOME case failed "for the wrong reason"; the same layout on
+# macOS fails the /Users case first.)
+case "$INHERITED_TMPDIR" in
+    "$HOME"|"$HOME"/*)
+        : # scratch inside the home: /Users and $HOME doubly guarded, skip
+        ;;
+    *)
+        load_bearing "$NOGUARD" "a top-level user directory" "/Users"
+        load_bearing "$NOGUARD" "the real home directory" "$HOME"
+        ;;
+esac
 load_bearing "$NOGUARD" "etc, symbolic" "/etc"
 load_bearing "$NOGUARD" "usr" "/usr"
 load_bearing "$NOGUARD" "the root" "/"
