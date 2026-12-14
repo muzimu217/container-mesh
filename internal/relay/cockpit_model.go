@@ -166,7 +166,7 @@ type CockpitPayload struct {
 // The single zone of a self-hosted deployment.
 const (
 	cockpitZoneID   = "zone_self_hosted"
-	cockpitZoneName = "自托管私有网络 · 本部署"
+	cockpitZoneName = "私有中转网络 · 本部署"
 	cockpitZoneCode = "ZONE-01 / SELF-HOSTED"
 	// notRegistered is what cmesh says about a device's location, because
 	// cmesh does not collect one.
@@ -192,7 +192,7 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 	// while nobody has opted in.
 	zoneLoc, zoneGeo, zoneDesc := "本部署 · 成员地理位置未登记",
 		"地理未登记 · cmesh 不采集位置信息",
-		"本网络的所有成员都在同一个自托管部署中；成员之间的地理位置未被采集。"
+		"本网络的所有成员都在同一个私有部署中；成员之间的地理位置未被采集。中转服务由具备公网条件的节点按需提供。"
 	if len(rows) > 0 {
 		reported := 0
 		var cities []string
@@ -233,7 +233,7 @@ func buildCockpitPayload(rows []PanelMember, accountID identity.DeviceID, roster
 			ZoneID:        cockpitZoneID,
 			ZoneName:      cockpitZoneName,
 			ZoneCode:      cockpitZoneCode,
-			Environment:   "自托管部署 (Self-Hosted Deployment)",
+			Environment:   "私有部署 (Self-Hosted Deployment)",
 			LocationLabel: zoneLoc,
 			GeoCoordLabel: zoneGeo,
 			Description:   zoneDesc,

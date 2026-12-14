@@ -40,7 +40,7 @@ export const zh = {
   'skeleton.slot1': '在线节点 / 名册总数',
   'skeleton.slot2': '全网实时上下行速率',
   'skeleton.slot3': '累计总流量 & 通道结构',
-  'skeleton.slot4': '自托管信任锚点',
+  'skeleton.slot4': '中转节点',
 
   'strip.prompt1': '输入面板凭证载入数据 · 启动发现节点的终端会打印 ',
   'strip.prompt2': '，请勿外传',
@@ -90,7 +90,7 @@ export const zh = {
   'boundary.part1Intro':
     '以下能力已在 `cmesh` 核心架构中验证完成，并在本客户端容器详情检视器中提供真实交互闭环：',
   'boundary.cap1': '用户态私有组网（不要求 root、不要求 CAP_NET_ADMIN、不依赖 TUN）',
-  'boundary.cap2': '自托管锚点与设备名册发现（account_id / roster_version / endpoints）',
+  'boundary.cap2': '中转节点与设备名册发现（account_id / roster_version / endpoints）',
   'boundary.cap3': '容器间点对点加密消息发送（Userspace Message Stream）',
   'boundary.cap4': '大文件分片流式传输与 SHA-256 校验',
   'boundary.cap5': '真实按需 RTT 往返延迟探测（不编造后台常驻虚假曲线）',

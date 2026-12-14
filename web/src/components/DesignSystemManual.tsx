@@ -265,13 +265,13 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-slate-700">
                   <tr>
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">自托管发现锚点 (`spec-example-anchor`)</td>
+                    <td className="py-2.5 px-3 font-semibold text-slate-900">中转发现节点 (`spec-example-anchor`)</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">In Roster（示意）</td>
                     <td className="py-2.5 px-3 font-mono text-emerald-700">Online</td>
                     <td className="py-2.5 px-3 font-mono">2 个公网端点</td>
                     <td className="py-2.5 px-3 font-mono text-sky-700">direct (Anchor)</td>
                     <td className="py-2.5 px-3 font-mono text-sky-700">◈ 在线 · 核心锚点</td>
-                    <td className="py-2.5 px-3">用户自托管信任中心，负责名册同步与受限环境中继兜底。</td>
+                    <td className="py-2.5 px-3">具备公网条件的中转节点，负责名册同步与受限环境中继兜底。</td>
                   </tr>
                   <tr>
                     <td className="py-2.5 px-3 font-semibold text-slate-900">在线直连容器 (`spec-example-container`)</td>
@@ -298,7 +298,7 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
                     <td className="py-2.5 px-3 font-mono text-amber-700">无公网直连端点</td>
                     <td className="py-2.5 px-3 font-mono text-amber-700">relay (锚点转发)</td>
                     <td className="py-2.5 px-3 font-mono text-amber-700">⇄ 在线 · 锚点中继</td>
-                    <td className="py-2.5 px-3">无公网入站条件，当前经由自托管锚点安全中继通信。</td>
+                    <td className="py-2.5 px-3">无公网入站条件，当前经由中转节点安全中继通信。</td>
                   </tr>
                   <tr>
                     <td className="py-2.5 px-3 font-semibold text-slate-900">离线归档设备 (`spec-example-archive`)</td>

@@ -2478,7 +2478,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       </div>
 
       {/* Top-Left Global Holographic Earth Hierarchy Breadcrumb & Quick Geolocation Locator */}
-      <div className="absolute top-3.5 left-3.5 z-10 flex flex-col gap-1.5 max-w-[calc(100%-180px)]">
+      <div className="absolute top-3.5 left-3.5 z-40 flex flex-col gap-1.5 max-w-[calc(100%-180px)]">
         <div className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-slate-200 px-3 py-1.5 rounded-md shadow-xs text-xs">
           {/* 3D View Mode Switcher: Holographic Globe vs Isometric Lab */}
           <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded mr-1">
@@ -2616,7 +2616,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       </div>
 
       {/* Top-Right Status & 3D Archetype Legend */}
-      <div className="hidden sm:flex absolute top-3.5 right-3.5 z-20 items-center gap-1.5 bg-white/80 hover:bg-white border border-slate-200/80 px-2.5 py-1 rounded-md shadow-2xs text-xs transition-all">
+      <div className="hidden sm:flex absolute top-3.5 right-3.5 z-40 items-center gap-1.5 bg-white/80 hover:bg-white border border-slate-200/80 px-2.5 py-1 rounded-md shadow-2xs text-xs transition-all">
         {[
           {
             glyph: '◈',
@@ -2664,7 +2664,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
       {/* Geolocation Target Lock Telemetry HUD */}
       {selectedDevice && (
-        <div className="absolute bottom-16 left-3.5 z-20 bg-slate-900/95 text-white border border-sky-500/60 px-3.5 py-2.5 rounded-md shadow-md text-xs max-w-xs">
+        <div className="absolute bottom-16 left-3.5 z-40 bg-slate-900/95 text-white border border-sky-500/60 px-3.5 py-2.5 rounded-md shadow-md text-xs max-w-xs">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 text-sky-400 font-mono font-semibold">
               <Crosshair className="w-3.5 h-3.5 shrink-0" />
@@ -2686,7 +2686,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
       {/* Active Communication Toast Banner in 3D Viewport */}
       {activeCommEvent && (
-        <div className="absolute top-22 left-3.5 z-20 flex items-center gap-2 bg-sky-950 text-white px-3.5 py-2 rounded-md shadow-md text-xs font-mono">
+        <div className="absolute top-22 left-3.5 z-40 flex items-center gap-2 bg-sky-950 text-white px-3.5 py-2 rounded-md shadow-md text-xs font-mono">
           <Radio className="w-3.5 h-3.5 text-sky-400 shrink-0" />
           <span>{activeCommEvent.label}</span>
         </div>
@@ -3045,7 +3045,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
       {/* Collapsible Bottom Control Dock */}
       <div
-        className="absolute left-1/2 bottom-3 z-10 -translate-x-1/2 transition-transform duration-200"
+        className="absolute left-1/2 bottom-3 z-40 -translate-x-1/2 transition-transform duration-200"
         style={{
           maxWidth: 'min(960px, 96vw)',
         }}

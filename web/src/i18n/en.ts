@@ -42,7 +42,7 @@ export const en: Dict = {
   'skeleton.slot1': 'Online nodes / roster total',
   'skeleton.slot2': 'Network up/down rate',
   'skeleton.slot3': 'Total traffic & channel mix',
-  'skeleton.slot4': 'Self-hosted anchor',
+  'skeleton.slot4': 'Relay node',
 
   'strip.prompt1': 'Enter the panel credential to load data · printed by the discovery node at startup (',
   'strip.prompt2': ') — keep it private',
@@ -92,7 +92,7 @@ export const en: Dict = {
   'boundary.part1Intro':
     'The following capabilities are verified in the `cmesh` core and exposed as real interactive flows in this client\'s container detail inspector:',
   'boundary.cap1': 'Userspace private networking (no root, no CAP_NET_ADMIN, no TUN required)',
-  'boundary.cap2': 'Self-hosted anchors and device roster discovery (account_id / roster_version / endpoints)',
+  'boundary.cap2': 'Relay nodes and device roster discovery (account_id / roster_version / endpoints)',
   'boundary.cap3': 'Peer-to-peer encrypted messaging between containers (Userspace Message Stream)',
   'boundary.cap4': 'Chunked streaming transfer for large files with SHA-256 verification',
   'boundary.cap5': 'Real on-demand RTT round-trip probing (no fabricated always-on curves)',

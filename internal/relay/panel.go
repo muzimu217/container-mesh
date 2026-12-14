@@ -375,7 +375,7 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		row.RttMicros = disco.Rtt(id)
 		switch {
 		case row.IsAnchor:
-			row.RoleLabel = "自托管锚点 / 发现节点"
+			row.RoleLabel = "中转节点 / 发现节点"
 		case row.Online:
 			row.RoleLabel = "网络成员"
 		default:
@@ -402,7 +402,7 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		// next to the selected node.
 		switch {
 		case row.IsAnchor:
-			row.EnvNote = "自托管锚点 · 本机发现节点"
+			row.EnvNote = "中转节点 · 本机发现节点"
 		case !row.Online:
 			row.EnvNote = "当前离线 · 仍保留名册席位（最后在线 " + row.LastSeenRel + "）"
 		case row.Transport == "relay":

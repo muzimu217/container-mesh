@@ -242,7 +242,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
         label: '公网锚点',
         dotClass: 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]',
         tone: isDark ? 'text-sky-400' : 'text-sky-700',
-        transportText: '自托管锚点 (Direct)',
+        transportText: '中转节点 (Direct)',
       };
     }
     if (!hasEndpoints) {
@@ -594,7 +594,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           {/* Hero Stat 4: Self-Hosted Anchor & 3D Cockpit Jump */}
           <div className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}>
             <div className="flex items-center justify-between text-xs">
-              <span className={textMutedClass}>自托管信任锚点</span>
+              <span className={textMutedClass}>中转节点</span>
               <span
                 className={`font-mono text-[11px] font-semibold ${
                   meshData.is_cached

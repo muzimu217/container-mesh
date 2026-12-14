@@ -281,3 +281,9 @@ html {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.75);
 }
+
+/* Theme-aware scrollbars (v1.1) */
+@media (prefers-color-scheme: dark) {
+  ::-webkit-scrollbar-thumb { background: rgba(139, 132, 255, 0.35); }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(139, 132, 255, 0.6); }
+}
