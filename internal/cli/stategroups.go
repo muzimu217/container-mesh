@@ -159,6 +159,15 @@ type joinNetworkSpec struct {
 	Name     string // "" means the default network (the state root itself)
 	Cred     string // inline credential ("name=cmesh1.…")
 	CredFile string // credential file path ("name=@/path")
+	// TrunkEndpoint/TrunkID attach THIS network's relay trunk (stage one's
+	// answer to "how do peers reach a pure-outbound member"): the group
+	// process dials the trunk and keeps that connection open so the anchor
+	// can reach it BACK over it (D73). Empty = no trunk for this network;
+	// a network without a trunk is visible and can reach others, but is
+	// not reachable for relayed sessions. Set via --network-trunk
+	// <name>=<endpoint>,<trunk-device-id>.
+	TrunkEndpoint string
+	TrunkID       string
 }
 
 // parseJoinNetworkValue parses one --network flag value:

@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,5 +195,94 @@ func TestMultiNetworkJoinFailsFastWhenOneNetworkCannotEnroll(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 90*time.Second {
 		t.Fatalf("fail-fast did not bound the run: %v", elapsed)
+	}
+}
+
+// TestParseJoinNetworkTrunk: the per-network trunk flag value carries three
+// things — the network name, the trunk's UDP endpoint, and the trunk's
+// device ID the join is pinned against. Any half of the value is a usage
+// error, never a silent partial.
+func TestParseJoinNetworkTrunk(t *testing.T) {
+	id := "abc234567abc2345" // 16 chars of the device-ID alphabet
+	name, endpoint, trunkID, err := parseJoinNetworkTrunk("alpha=127.0.0.1:4500," + id)
+	if err != nil {
+		t.Fatalf("a well-formed trunk value must parse: %v", err)
+	}
+	if name != "alpha" || endpoint != "127.0.0.1:4500" || trunkID != id {
+		t.Fatalf("parsed = (%q, %q, %q)", name, endpoint, trunkID)
+	}
+	bad := []struct{ what, value string }{
+		{"no name separator", "alpha127.0.0.1:4500," + id},
+		{"no trunk device ID", "alpha=127.0.0.1:4500"},
+		{"no endpoint", "alpha=," + id},
+		{"bad network name", "ALPHA=127.0.0.1:4500," + id},
+		{"bad device ID", "alpha=127.0.0.1:4500,not-a-device-id"},
+	}
+	for _, tc := range bad {
+		if _, _, _, err := parseJoinNetworkTrunk(tc.value); err == nil {
+			t.Fatalf("%s must be a usage error (got a clean parse)", tc.what)
+		}
+	}
+}
+
+// TestAttachTrunksRejectsOrphans: a trunk for a network the same join does
+// not name would silently never connect — the operator would find out from
+// a peer's side. Orphans are refused by name; a matching trunk lands on its
+// spec; a name given twice is refused.
+func TestAttachTrunksRejectsOrphans(t *testing.T) {
+	id := "abc234567abc2345"
+	specs := []joinNetworkSpec{{Name: "a"}, {Name: "b"}}
+	out, err := attachTrunks(specs, []string{"b=10.0.0.9:4500," + id})
+	if err != nil {
+		t.Fatalf("a matching trunk must attach: %v", err)
+	}
+	if out[1].TrunkEndpoint != "10.0.0.9:4500" || out[1].TrunkID != id {
+		t.Fatalf("the trunk landed on the wrong spec: %+v", out[1])
+	}
+	if out[0].TrunkEndpoint != "" {
+		t.Fatalf("a network without a trunk must stay bare: %+v", out[0])
+	}
+	if _, err := attachTrunks(specs, []string{"c=10.0.0.9:4500," + id}); err == nil {
+		t.Fatal("a trunk for an unjoined network name must be refused")
+	} else if !strings.Contains(err.Error(), "c") {
+		t.Fatalf("the orphan refusal must name the network:\n%v", err)
+	}
+	if _, err := attachTrunks(specs, []string{"a=10.0.0.9:4500," + id, "a=10.0.0.10:4500," + id}); err == nil {
+		t.Fatal("two trunks on one network must be refused")
+	}
+}
+
+// TestTheSavedConfigCarriesTheTrunk: a trunk join persists its trunk into
+// the group's saved configuration, so a bare re-entry after a reboot comes
+// back REACHABLE for relayed sessions instead of silently pure-outbound
+// (the shape the adversarial review flagged as H2 for the endpoint field).
+func TestTheSavedConfigCarriesTheTrunk(t *testing.T) {
+	id := "abc234567abc2345"
+	cfg := discoveryConfig{
+		AccountID:      "acc",
+		DiscoveryAddrs: []string{"127.0.0.1:18090"},
+		TrunkEndpoint:  "10.0.0.9:4500",
+		TrunkID:        id,
+		SavedAt:        time.Now(),
+	}
+	blob, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back discoveryConfig
+	if err := json.Unmarshal(blob, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back.TrunkEndpoint != cfg.TrunkEndpoint || back.TrunkID != cfg.TrunkID {
+		t.Fatalf("the trunk did not survive the save: %+v", back)
+	}
+	// A trunk-less join must not grow trunk keys: the omission rule keeps
+	// old config files byte-shaped the way they were.
+	bare, err := json.Marshal(discoveryConfig{AccountID: "acc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bare), "trunk") {
+		t.Fatalf("a trunk-less config must not carry trunk keys: %s", bare)
 	}
 }

@@ -191,7 +191,7 @@
 
 | 编号 | 任务 | 验收 |
 |---|---|---|
-| **M5-16** | 一机多网 | 身份按目录 / 连接按参数 / 监听按证书三层隔离；SNI 按握手选身份（设计稿 `design/MULTI-HOMING.md`） **★ 简单版主体已在树内（commit f75039e/2271e13/593008f，全部 internal/cli，internal/mesh 零改动）：`groups/&lt;name&gt;` 身份目录 + 多网 join 编排（fail-fast）+ status/overview 全网枚举 + 七个 one-shot 命令 `--network` 寻址 + 双网 E2E；★ 2026-12-14 补齐四个零测试守卫（同钥拒绝/纯出站旗标拒绝/每网锁/入网失败连坐——各带变异红证据，ROUND-LOG ㉙）；剩余：per-network trunk（唯一实质缺口）、SNI 入站（阶段二）、REQUIREMENTS R 编号登记** |
+| **M5-16** | 一机多网 | 身份按目录 / 连接按参数 / 监听按证书三层隔离；SNI 按握手选身份（设计稿 `design/MULTI-HOMING.md`） **★ 简单版主体已在树内（commit f75039e/2271e13/593008f，全部 internal/cli，internal/mesh 零改动）：`groups/&lt;name&gt;` 身份目录 + 多网 join 编排（fail-fast）+ status/overview 全网枚举 + 七个 one-shot 命令 `--network` 寻址 + 双网 E2E；★ 2026-12-14 补齐四个零测试守卫（同钥拒绝/纯出站旗标拒绝/每网锁/入网失败连坐——各带变异红证据，ROUND-LOG ㉙）；剩余：SNI 入站（阶段二）、E2E trunk 用例（锚侧夹具下轮）、REQUIREMENTS R 编号登记 **｜ ★ per-network trunk 落地（2026-12-15 凌晨，ROUND-LOG ㉚）：`--network-trunk <name>=<endpoint>,<id>` 可重复 + per-group joinRelayTrunk（生命周期骑 runCtx 随 fail-fast 收）+ saved-config 持久化/重入自恢复 + `--no-exec` 在 multi 路径接管（原被静默忽略）；解析/孤儿/重名/往返守卫绿 + 变异红** |
 | **M5-17** | TLS 会话恢复加固 | 会话恢复不得绕过 `GetCertificate`；恢复路径同样做身份钉；多身份下恢复串号被拒 **★ 不变量铺路落地（2026-12-14，ROUND-LOG ㉗⑸⑼）：`deviceTLS` 无 `ClientSessionCache`（客户端单侧闸，tripwire 钉 + 变异红验证）；三臂探针实测——恢复握手完全跳过 GetCertificate（SNI 选证书在恢复路径不发生）、身份钉在恢复路径承重（go1.27 喂会话内存链双向钉重触发）；★ 同日更正：原「服务端票据必须显式关」被实测推翻——`SessionTicketsDisabled: true` 在 QUIC 服务端配置上是工具链地雷（go1.24 容错 / go1.27 起每次服务端握手 panic "where's my session ticket"，ROUND-LOG ㉗⑼），tripwire 改钉该旗标恒 false，恢复闸只剩客户端无缓存；剩余：多身份串号半边等 M5-16** |
 | **M5-18** | 凭证滚动续期 | 一年期凭证自动续期；续期失败有可操作错误；续期期间成员不中断 |
 | **M5-19** | 多身份共存真机 | 三身份同时在线；跨身份不可见；退出与再入网 |

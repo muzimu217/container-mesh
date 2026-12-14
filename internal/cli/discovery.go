@@ -503,12 +503,17 @@ func runInvite(args []string) error {
 // (oh-no-agent, defect B-3: a credential-joined device could not ping, msg,
 // send-to or run at all).
 type discoveryConfig struct {
-	Invite         string    `json:"invite,omitempty"`
-	AccountID      string    `json:"account_id,omitempty"`
-	AccountPub     []byte    `json:"account_pub,omitempty"`
-	DiscoveryAddrs []string  `json:"discovery_addrs,omitempty"`
-	Endpoints      []string  `json:"endpoints,omitempty"`
-	SavedAt        time.Time `json:"saved_at"`
+	Invite         string   `json:"invite,omitempty"`
+	AccountID      string   `json:"account_id,omitempty"`
+	AccountPub     []byte   `json:"account_pub,omitempty"`
+	DiscoveryAddrs []string `json:"discovery_addrs,omitempty"`
+	Endpoints      []string `json:"endpoints,omitempty"`
+	// The per-network relay trunk (M5-16), carried so a bare re-entry
+	// after a reboot restores reachability for relayed sessions instead
+	// of silently downgrading to pure outbound.
+	TrunkEndpoint string    `json:"trunk_endpoint,omitempty"`
+	TrunkID       string    `json:"trunk_id,omitempty"`
+	SavedAt       time.Time `json:"saved_at"`
 }
 
 // invite rebuilds the invite view later commands need.
@@ -824,6 +829,12 @@ func runJoin(args []string) error {
 	// <state>/groups/<name>. The orchestration lives in joinnetwork.go.
 	var networkFlags multiNetworkFlagValue
 	fs.Var(&networkFlags, "network", "network this process joins, repeatable for several networks at once: <name> re-enters a network already joined from its saved configuration, <name>=<credential> or <name>=@<cred-file> joins with a credential; stage one is outbound-only (several networks in one process cannot bind --listen)")
+	// The per-network relay trunk (M5-16): <name>=<endpoint>,<trunk-device-
+	// id>, repeatable — each named network dials ITS OWN trunk so the anchor
+	// of that network can reach this pure-outbound member back over it.
+	// The name must match a --network flag on the same join.
+	var networkTrunks multiNetworkFlagValue
+	fs.Var(&networkTrunks, "network-trunk", "attach a relay trunk to one named network of a multi-network join, repeatable: <name>=<endpoint>,<trunk-device-id> (the name must match a --network flag; without a trunk a network's member is visible and can reach others but is not reachable for relayed sessions)")
 	// Optional self-reported label. It travels in the node's signed
 	// announces and reaches every member's view and the panel; views fall
 	// back to the device ID when it is empty, never to a blank label.
@@ -958,7 +969,7 @@ func runJoin(args []string) error {
 					rejoinCtx, rejoinStop = testCtx, testCancel
 				}
 				defer rejoinStop()
-				return runJoinMultiNetwork(rejoinCtx, root, specs, rejoinPass, announceOpts)
+				return runJoinMultiNetwork(rejoinCtx, root, specs, rejoinPass, announceOpts, *noExec)
 			}
 			return ExitError{Code: 2, Err: errors.New(
 				"usage: cmesh join [flags] <invite-string> | cmesh join --cred <credential> (the invite goes last: flag parsing stops at the first positional argument)")}
@@ -999,6 +1010,11 @@ func runJoin(args []string) error {
 				*relayTrunk != "" || *relayTrunkID != "", *once); err != nil {
 				return ExitError{Code: 2, Err: err}
 			}
+			attached, terr := attachTrunks(networkSpecs, networkTrunks)
+			if terr != nil {
+				return ExitError{Code: 2, Err: terr}
+			}
+			networkSpecs = attached
 			multiPass, perr := readPassphrase(*pass, "device passphrase")
 			if perr != nil {
 				return ExitError{Code: 1, Err: perr}
@@ -1011,7 +1027,7 @@ func runJoin(args []string) error {
 				multiCtx, multiStop = testCtx, testCancel
 			}
 			defer multiStop()
-			return runJoinMultiNetwork(multiCtx, dir, networkSpecs, multiPass, announceOpts)
+			return runJoinMultiNetwork(multiCtx, dir, networkSpecs, multiPass, announceOpts, *noExec)
 		}
 	}
 

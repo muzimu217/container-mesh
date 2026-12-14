@@ -168,13 +168,90 @@ type joinAnnounceOpts struct {
 	Geo         discovery.GeoInfo
 }
 
+// parseJoinNetworkTrunk parses one --network-trunk flag value:
+//
+//	<name>=<endpoint>,<trunk-device-id>
+//
+// The name must match an existing --network spec (checked when the trunks
+// are attached); the endpoint is the trunk's UDP address, and the trunk
+// device ID is pinned against the join (same rule as --relay-trunk-id: a
+// member that does not know which anchor it is joining must not join an
+// arbitrary one).
+func parseJoinNetworkTrunk(value string) (name, endpoint, trunkID string, err error) {
+	eq := strings.Index(value, "=")
+	if eq < 0 {
+		return "", "", "", fmt.Errorf(
+			"--network-trunk needs <name>=<endpoint>,<trunk-device-id> (got %q: no name separator)", value)
+	}
+	name, rest := value[:eq], value[eq+1:]
+	if err := validNetworkName(name); err != nil {
+		return "", "", "", fmt.Errorf("--network-trunk %s: %w", name, err)
+	}
+	comma := strings.Index(rest, ",")
+	if comma < 0 {
+		return "", "", "", fmt.Errorf(
+			"--network-trunk %s needs <endpoint>,<trunk-device-id> (got %q: no trunk device ID)", name, rest)
+	}
+	endpoint, trunkID = rest[:comma], rest[comma+1:]
+	if endpoint == "" || trunkID == "" {
+		return "", "", "", fmt.Errorf(
+			"--network-trunk %s needs both an endpoint and a trunk device ID (got %q)", name, rest)
+	}
+	if !identity.DeviceID(trunkID).Valid() {
+		return "", "", "", fmt.Errorf(
+			"--network-trunk %s: %q is not a valid trunk device ID", name, trunkID)
+	}
+	return name, endpoint, trunkID, nil
+}
+
+// attachTrunks merges parsed --network-trunk values into the network specs.
+// A trunk for a name that has no --network spec is a usage error: a trunk
+// silently attached to nothing would never connect, and the operator would
+// only find out from a peer's side.
+func attachTrunks(specs []joinNetworkSpec, trunkValues []string) ([]joinNetworkSpec, error) {
+	if len(trunkValues) == 0 {
+		return specs, nil
+	}
+	byName := make(map[string]string, len(trunkValues))
+	for _, v := range trunkValues {
+		name, endpoint, trunkID, err := parseJoinNetworkTrunk(v)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := byName[name]; dup {
+			return nil, fmt.Errorf("--network-trunk %s given twice: one network carries one trunk", name)
+		}
+		byName[name] = endpoint + "," + trunkID
+	}
+	out := make([]joinNetworkSpec, len(specs))
+	copy(out, specs)
+	for i := range out {
+		if tr, ok := byName[out[i].Name]; ok {
+			comma := strings.Index(tr, ",")
+			out[i].TrunkEndpoint, out[i].TrunkID = tr[:comma], tr[comma+1:]
+			delete(byName, out[i].Name)
+		}
+	}
+	var orphans []string
+	for name := range byName {
+		orphans = append(orphans, name)
+	}
+	if len(orphans) > 0 {
+		sort.Strings(orphans)
+		return nil, fmt.Errorf(
+			"--network-trunk names a network no --network flag joins: %s (a trunk without its network would silently never connect)",
+			strings.Join(orphans, ", "))
+	}
+	return out, nil
+}
+
 // runJoinMultiNetwork joins every named network from THIS process, one
 // goroutine each. A network whose entry fails before it is a member cancels
 // the others (fail fast: half a multi-network join is worse than none — the
 // operator believes the machine is in networks it never reached). Networks
 // that ARE members leave gracefully when the process lifetime ends or when
 // a sibling's failure cancels the shared context.
-func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string, opts joinAnnounceOpts) error {
+func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool) error {
 	if len(specs) == 0 {
 		return errors.New("no networks to join")
 	}
@@ -186,7 +263,7 @@ func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSp
 		wg.Add(1)
 		go func(spec joinNetworkSpec) {
 			defer wg.Done()
-			if err := runJoinNetworkGroup(runCtx, root, spec, pass, opts); err != nil {
+			if err := runJoinNetworkGroup(runCtx, root, spec, pass, opts, noExec); err != nil {
 				errCh <- err
 			}
 		}(spec)
@@ -227,7 +304,7 @@ func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSp
 // process: entry (credential enrollment or saved-configuration re-entry),
 // discovery client, view reporting, and the graceful leave. It returns only
 // when the context ends — a member is resident — or with an entry failure.
-func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts) error {
+func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool) error {
 	label := spec.Name
 	if label == "" {
 		label = defaultNetworkName
@@ -302,6 +379,13 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		if err != nil {
 			return fmt.Errorf("network %s: saved join configuration is unusable: %w", label, err)
 		}
+		// Re-entry restores the saved trunk: a machine that rebooted into a
+		// bare `cmesh join` must come back reachable for relayed sessions,
+		// not silently pure-outbound (the saved configuration is the
+		// authoritative record of what this network's join carried).
+		if spec.TrunkEndpoint == "" && cfg.TrunkEndpoint != "" {
+			spec.TrunkEndpoint, spec.TrunkID = cfg.TrunkEndpoint, cfg.TrunkID
+		}
 	}
 
 	// Stage one is PURE OUTBOUND: no listener, nothing announced. The
@@ -337,6 +421,8 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		AccountPub:     inv.AccountPub,
 		DiscoveryAddrs: inv.DiscoveryAddrs,
 		Endpoints:      nil,
+		TrunkEndpoint:  spec.TrunkEndpoint,
+		TrunkID:        spec.TrunkID,
 		SavedAt:        time.Now(),
 	}); err != nil {
 		return fmt.Errorf("network %s: %w", label, err)
@@ -353,6 +439,19 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 	go func() { _ = cl.Run(runCtx) }()
 	if credJoined != nil {
 		go certRenewLoop(runCtx, credJoined, dev, enrollTransport())
+	}
+
+	// THIS network's relay trunk (M5-16): the group dials the trunk and
+	// keeps the connection open so the anchor of THIS network can reach
+	// this pure-outbound member back over it (D73). Each network dials its
+	// own; the trunk's lifetime rides the group's runCtx, so a fail-fast
+	// cancellation tears it down with the bounded exit the loop already
+	// has — a sibling's failure cannot leave a trunk dialed into a network
+	// the process has left. The parser (parseJoinNetworkTrunk) enforces
+	// both halves of the value; the flag cannot have half of it.
+	if spec.TrunkEndpoint != "" {
+		fmt.Fprintf(os.Stderr, "[%s]   trunk    %s (device %s)\n", label, spec.TrunkEndpoint, spec.TrunkID)
+		go joinRelayTrunk(runCtx, dev, resolver, identity.DeviceID(spec.TrunkID), spec.TrunkEndpoint, filepath.Join(dir, "inbox"), noExec)
 	}
 
 	gracefulLeave := func() {
