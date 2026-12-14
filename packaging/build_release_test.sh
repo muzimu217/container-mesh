@@ -342,12 +342,12 @@ refuse "the repository root itself" "$ROOT" "rm -rf would delete the repository"
 # is the whitelist's own message.
 refuse "the root" "/"
 expect_whitelist_outcome "~"
-refuse "etc, symbolic" "/etc"
+refuse "etc, symbolic" "/etc" "rm -rf would delete the repository OR must be under a temporary directory"
 refuse "etc, physical" "/private/etc" "refusing to build"
-refuse "usr" "/usr"
-refuse "var" "/var"
-refuse "home" "/home"
-refuse "the system volume" "/System"
+refuse "usr" "/usr" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "var" "/var" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "home" "/home" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "the system volume" "/System" "rm -rf would delete the repository OR must be under a temporary directory"
 refuse "the temporary directory itself" "$INHERITED_TMPDIR" "is the temporary directory itself"
 # /tmp is a temporary directory, but not the one in use: on macOS it is a
 # symlink to /private/tmp while TMPDIR is under /var/folders. Where /tmp IS
