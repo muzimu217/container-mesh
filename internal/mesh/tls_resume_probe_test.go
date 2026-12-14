@@ -126,7 +126,6 @@ func runResumeArm(t *testing.T, clientAuth tls.ClientAuthType, chainFreePins boo
 			return nil
 		}
 	}
-	srvCfg.SessionTicketsDisabled = false // the measurement needs tickets ON
 	srvCfg.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		probe.getCertCalls.Add(1)
 		return &srvCert, nil

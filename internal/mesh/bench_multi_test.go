@@ -64,6 +64,7 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -490,17 +491,31 @@ func TestBenchMultiStreamsShareOneConnection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
-	conns := runMulti(t, "bare clean conns n=4", ctx, cfg, BenchMultiConfig{
-		Mode: BenchMultiConns, Flows: 4, Size: multiTableSize,
-	})
-	streams := runMulti(t, "bare clean streams n=4", ctx, cfg, BenchMultiConfig{
-		Mode: BenchMultiStreams, Flows: 4, Size: multiTableSize,
-	})
-	ratio := streams.ThroughputMiBPerSec / conns.ThroughputMiBPerSec
-	t.Logf("bare clean ratio streams n=4 / conns n=4 = %.2fx (one shared window, four streams)", ratio)
+	// The ratio is a scheduling measurement, and a single round on a busy
+	// machine carries one-off spikes: measured, the same commit ran 0.55
+	// on one CI runner round and green on another with the mesh package
+	// byte-identical between them — this guard is the environment canary,
+	// so one unlucky pairing of two rounds must not flip it. Three
+	// interleaved rounds and the MEDIAN ratio decide: a one-round spike in
+	// either direction cannot move the median past the threshold, and a
+	// real collapse (the shaped-wire cell sits far below) fails all three.
+	const rounds = 3
+	ratios := make([]float64, 0, rounds)
+	for i := 0; i < rounds; i++ {
+		conns := runMulti(t, fmt.Sprintf("bare clean conns n=4 (round %d/%d)", i+1, rounds), ctx, cfg, BenchMultiConfig{
+			Mode: BenchMultiConns, Flows: 4, Size: multiTableSize,
+		})
+		streams := runMulti(t, fmt.Sprintf("bare clean streams n=4 (round %d/%d)", i+1, rounds), ctx, cfg, BenchMultiConfig{
+			Mode: BenchMultiStreams, Flows: 4, Size: multiTableSize,
+		})
+		ratios = append(ratios, streams.ThroughputMiBPerSec/conns.ThroughputMiBPerSec)
+	}
+	sort.Float64s(ratios)
+	ratio := ratios[len(ratios)/2]
+	t.Logf("bare clean median ratio streams n=4 / conns n=4 over %d rounds = %.2fx (rounds %v) (one shared window, four streams)", rounds, ratio, ratios)
 	if ratio < 0.6 {
-		t.Fatalf("streams n=4 = %.1f MiB/s vs conns n=4 = %.1f MiB/s (ratio %.2f): on a loss-free path one cwnd should feed four streams, yet the aggregate collapsed",
-			streams.ThroughputMiBPerSec, conns.ThroughputMiBPerSec, ratio)
+		t.Fatalf("median streams/conns ratio over %d rounds = %.2f (rounds %v): on a loss-free path one cwnd should feed four streams, yet the aggregate collapsed",
+			rounds, ratio, ratios)
 	}
 }
 

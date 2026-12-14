@@ -584,15 +584,23 @@ func deviceTLS(
 		Certificates: []tls.Certificate{*cert},
 		NextProtos:   []string{directALPN},
 		ClientAuth:   tls.RequireAnyClientCert,
-		// Session resumption stays off (M5-17). Measured, in the probe
-		// test named below: a resumed handshake re-fires the
-		// VerifyConnection pin over the session's STORED chain (the pin
-		// holds — go1.27 feeds it the original peer certificates), but it
-		// never consults GetCertificate, so per-hello SNI selection — the
-		// cross-network half M5-16 owes — does not happen on resumption.
-		// quic-go issues session tickets by default; with tickets off,
-		// resumption has nothing to resume and no question is left open.
-		SessionTicketsDisabled: true,
+		// Session resumption has ONE gate, and it is on the CLIENT side:
+		// this config ships no ClientSessionCache, so no mesh client ever
+		// offers a PSK and the server's tickets are inert (a resumed
+		// handshake needs a cached session; the probe test named below
+		// measured that without a cache the client never resumes — and
+		// that a resumed handshake re-fires the VerifyConnection pin over
+		// the session's STORED chain, so even a resumed link re-validated
+		// its peer). Do NOT "harden" by setting SessionTicketsDisabled
+		// here: on a quic-go SERVER config that flag is a toolchain
+		// landmine — go1.24's crypto/tls returns the
+		// "session ticket keys unavailable" error quic-go tolerates, but
+		// go1.27 returns bare nil from SendSessionTicket, and quic-go
+		// v0.55.0 then panics "crypto/tls bug: where's my session
+		// ticket?" on every server handshake (measured: the bench died
+		// under go1.27.2 while CI, pinned to go1.24, stayed green). The
+		// tripwire TestProductionTLSKeepsSessionResumptionOff pins the
+		// client gate and THIS flag's false.
 	}
 	if keyLog != nil {
 		cfg.KeyLogWriter = *keyLog
