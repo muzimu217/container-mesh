@@ -180,6 +180,9 @@ export const zhTW: Dict = {
   'topo.fallbackNotice': '目前環境不支援 3D 渲染，已切換為簡圖檢視',
   'topo.relayNode': '中轉節點',
   'topo.regularNode': '一般節點',
+  'topo.viewMap': '地圖',
+  'topo.viewGraph': '簡圖',
+  'topo.unlocatedDevices': '{count} 台無定位裝置',
 
   'detail.state': '網路狀態',
   'detail.membership': '成員資格',

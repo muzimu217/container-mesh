@@ -180,6 +180,9 @@ export const en: Dict = {
   'topo.fallbackNotice': '3D rendering is unavailable in this environment; switched to the simplified graph view',
   'topo.relayNode': 'Relay node',
   'topo.regularNode': 'Standard node',
+  'topo.viewMap': 'Map',
+  'topo.viewGraph': 'Diagram',
+  'topo.unlocatedDevices': '{count} devices without location',
 
   'detail.state': 'Network status',
   'detail.membership': 'Membership',

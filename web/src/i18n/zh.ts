@@ -178,6 +178,9 @@ export const zh = {
   'topo.fallbackNotice': '当前环境不支持 3D 渲染，已切换简图视图',
   'topo.relayNode': '中转节点',
   'topo.regularNode': '普通节点',
+  'topo.viewMap': '地图',
+  'topo.viewGraph': '简图',
+  'topo.unlocatedDevices': '{count} 台无定位设备',
 
   'detail.state': '组网状态',
   'detail.membership': '成员关系',

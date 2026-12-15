@@ -180,6 +180,9 @@ export const ja: Dict = {
   'topo.fallbackNotice': 'この環境では 3D レンダリングを利用できないため、簡易図ビューに切り替えました',
   'topo.relayNode': '中継ノード',
   'topo.regularNode': '通常ノード',
+  'topo.viewMap': '地図',
+  'topo.viewGraph': '構成図',
+  'topo.unlocatedDevices': '{count} 台の位置情報なし端末',
 
   'detail.state': 'ネットワーク状態',
   'detail.membership': '所属',

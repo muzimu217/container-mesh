@@ -180,6 +180,9 @@ export const es: Dict = {
   'topo.fallbackNotice': 'Este entorno no admite renderizado 3D; se cambió a la vista de diagrama simplificada',
   'topo.relayNode': 'Nodo de retransmisión',
   'topo.regularNode': 'Nodo estándar',
+  'topo.viewMap': 'Mapa',
+  'topo.viewGraph': 'Esquema',
+  'topo.unlocatedDevices': '{count} dispositivos sin ubicación',
 
   'detail.state': 'Estado de la red',
   'detail.membership': 'Pertenencia',
