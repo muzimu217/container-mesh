@@ -13,7 +13,8 @@ package cli
 //     PURE OUTBOUND. Inbound links to a multi-network process need the
 //     per-handshake certificate routing (SNI), which is the core listener
 //     change stage one explicitly avoids.
-//   - no per-group relay trunk or endpoint overrides.
+//   - no per-group direct endpoint overrides. Each network may use its own
+//     outbound relay connection to receive sessions.
 //
 // The outbound side needs no mesh-package changes at all: every dial
 // carries its identity as a parameter (DialConfig.Device /
@@ -26,12 +27,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/muzimu217/container-mesh/internal/credential"
@@ -117,13 +119,9 @@ func networkViewSig(cl *discovery.Client) string {
 // keys per network are the whole point — and the passphrase check is best
 // effort by design: a network whose device file answers to a DIFFERENT
 // passphrase simply cannot be compared here and is skipped.
-func refuseSharedIdentity(root, dir, network, pass string) error {
-	own, err := identity.LoadDevice(identity.IdentityPath(dir, identity.DeviceFileName), pass)
-	if err != nil {
-		// No usable identity in THIS directory yet (a fresh join creates
-		// one afterwards) — nothing to compare.
-		return nil
-	}
+// Use the identity already loaded under the join lock. Loading it a second
+// time would allocate another Argon2 workspace during startup.
+func refuseSharedIdentity(root, dir, network, pass string, own identity.DeviceID) error {
 	var others []string
 	if root != dir {
 		others = append(others, root)
@@ -146,14 +144,14 @@ func refuseSharedIdentity(root, dir, network, pass string) error {
 		if err != nil {
 			continue
 		}
-		if own.ID() == odev.ID() {
+		if own == odev.ID() {
 			oname := filepath.Base(other)
 			if other == root {
 				oname = defaultNetworkName
 			}
 			return fmt.Errorf(
 				"network %s would hold the same device identity (%s) as network %s: one key per network, "+
-					"or revoking the device in one network could not spare the other", network, own.ID(), oname)
+					"or revoking the device in one network could not spare the other", network, own, oname)
 		}
 	}
 	return nil
@@ -168,66 +166,146 @@ type joinAnnounceOpts struct {
 	Geo         discovery.GeoInfo
 }
 
+// parseJoinNetworkTrunk parses one --network-trunk flag value:
+//
+//	<name>=<endpoint>,<trunk-device-id>
+//
+// The name must match an existing --network spec (checked when the trunks
+// are attached); the endpoint is the trunk's UDP address, and the trunk
+// device ID is pinned against the join (same rule as --relay-trunk-id: a
+// member that does not know which anchor it is joining must not join an
+// arbitrary one).
+func parseJoinNetworkTrunk(value string) (name, endpoint, trunkID string, err error) {
+	eq := strings.Index(value, "=")
+	if eq < 0 {
+		return "", "", "", fmt.Errorf(
+			"--network-trunk needs <name>=<endpoint>,<trunk-device-id> (got %q: no name separator)", value)
+	}
+	name, rest := value[:eq], value[eq+1:]
+	if err := validNetworkName(name); err != nil {
+		return "", "", "", fmt.Errorf("--network-trunk %s: %w", name, err)
+	}
+	comma := strings.Index(rest, ",")
+	if comma < 0 {
+		return "", "", "", fmt.Errorf(
+			"--network-trunk %s needs <endpoint>,<trunk-device-id> (got %q: no trunk device ID)", name, rest)
+	}
+	endpoint, trunkID = rest[:comma], rest[comma+1:]
+	if endpoint == "" || trunkID == "" {
+		return "", "", "", fmt.Errorf(
+			"--network-trunk %s needs both an endpoint and a trunk device ID (got %q)", name, rest)
+	}
+	if err := validateNetworkTrunk(endpoint, trunkID); err != nil {
+		return "", "", "", fmt.Errorf("--network-trunk %s: %w", name, err)
+	}
+	return name, endpoint, trunkID, nil
+}
+
+// Check the same pair on initial join and re-entry, without doing DNS I/O.
+func validateNetworkTrunk(endpoint, trunkID string) error {
+	host, port, err := net.SplitHostPort(endpoint)
+	if err != nil || host == "" || strings.ContainsAny(host, " \t\r\n/\\,?#@") {
+		return fmt.Errorf("expected a relay host:port, got %q", endpoint)
+	}
+	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+		return errors.New("relay port must be a number from 1 to 65535")
+	}
+	if !identity.DeviceID(trunkID).Valid() {
+		return fmt.Errorf("%q is not a valid trunk device ID", trunkID)
+	}
+	return nil
+}
+
+// attachTrunks merges parsed --network-trunk values into the network specs.
+// A trunk for a name that has no --network spec is a usage error: a trunk
+// silently attached to nothing would never connect, and the operator would
+// only find out from a peer's side.
+func attachTrunks(specs []joinNetworkSpec, trunkValues []string) ([]joinNetworkSpec, error) {
+	if len(trunkValues) == 0 {
+		return specs, nil
+	}
+	byName := make(map[string]string, len(trunkValues))
+	for _, v := range trunkValues {
+		name, endpoint, trunkID, err := parseJoinNetworkTrunk(v)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := byName[name]; dup {
+			return nil, fmt.Errorf("--network-trunk %s given twice: one network carries one trunk", name)
+		}
+		byName[name] = endpoint + "," + trunkID
+	}
+	out := make([]joinNetworkSpec, len(specs))
+	copy(out, specs)
+	for i := range out {
+		if tr, ok := byName[out[i].Name]; ok {
+			comma := strings.Index(tr, ",")
+			out[i].TrunkEndpoint, out[i].TrunkID = tr[:comma], tr[comma+1:]
+			delete(byName, out[i].Name)
+		}
+	}
+	var orphans []string
+	for name := range byName {
+		orphans = append(orphans, name)
+	}
+	if len(orphans) > 0 {
+		sort.Strings(orphans)
+		return nil, fmt.Errorf(
+			"--network-trunk names a network no --network flag joins: %s (a trunk without its network would silently never connect)",
+			strings.Join(orphans, ", "))
+	}
+	return out, nil
+}
+
 // runJoinMultiNetwork joins every named network from THIS process, one
 // goroutine each. A network whose entry fails before it is a member cancels
 // the others (fail fast: half a multi-network join is worse than none — the
 // operator believes the machine is in networks it never reached). Networks
 // that ARE members leave gracefully when the process lifetime ends or when
 // a sibling's failure cancels the shared context.
-func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string, opts joinAnnounceOpts) error {
+func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool) error {
 	if len(specs) == 0 {
 		return errors.New("no networks to join")
 	}
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
-	errCh := make(chan error, len(specs))
-	var wg sync.WaitGroup
+	// One result per group, including success. A separate completion signal
+	// could win the select while the last error was still buffered.
+	results := make(chan error, len(specs))
 	for _, spec := range specs {
-		wg.Add(1)
 		go func(spec joinNetworkSpec) {
-			defer wg.Done()
-			if err := runJoinNetworkGroup(runCtx, root, spec, pass, opts); err != nil {
-				errCh <- err
-			}
+			results <- runJoinNetworkGroup(runCtx, root, spec, pass, opts, noExec)
 		}(spec)
 	}
-	allDone := make(chan struct{})
-	go func() { wg.Wait(); close(allDone) }()
 	var firstErr error
-	for {
+	var deadline <-chan time.Time
+	stopping := runCtx.Done()
+	for remaining := len(specs); remaining > 0; {
 		select {
-		case err := <-errCh:
-			if firstErr == nil {
+		case err := <-results:
+			remaining--
+			if err != nil && firstErr == nil {
 				firstErr = err
-				// Fail fast: the sibling groups leave gracefully through
-				// their own context handling.
 				runCancel()
 			}
-		case <-allDone:
-			return firstErr
-		case <-ctx.Done():
-			// The process lifetime is over; the runners are in their
-			// bounded graceful leaves. Give them the leave budget plus
-			// margin, then report.
-			runCancel()
-			select {
-			case err := <-errCh:
-				if firstErr == nil {
-					firstErr = err
-				}
-			case <-allDone:
-			case <-time.After(gracefulLeaveTimeout + 5*time.Second):
+		case <-stopping:
+			stopping = nil
+			deadline = time.After(gracefulLeaveTimeout + 5*time.Second)
+		case <-deadline:
+			if firstErr != nil {
+				return firstErr
 			}
-			return firstErr
+			return fmt.Errorf("timed out waiting for %d network(s) to leave", remaining)
 		}
 	}
+	return firstErr
 }
 
 // runJoinNetworkGroup is ONE network's member lifecycle inside the shared
 // process: entry (credential enrollment or saved-configuration re-entry),
 // discovery client, view reporting, and the graceful leave. It returns only
 // when the context ends — a member is resident — or with an entry failure.
-func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts) error {
+func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool) error {
 	label := spec.Name
 	if label == "" {
 		label = defaultNetworkName
@@ -241,10 +319,6 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		return err
 	}
 	defer unlock()
-
-	if err := refuseSharedIdentity(root, dir, label, pass); err != nil {
-		return err
-	}
 
 	var inv discovery.Invite
 	var dev *identity.Device
@@ -265,6 +339,9 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		dev, err = ensureDeviceIdentity(dir, pass)
 		if err != nil {
 			return fmt.Errorf("network %s: %w", label, err)
+		}
+		if err := refuseSharedIdentity(root, dir, label, pass, dev.ID()); err != nil {
+			return err
 		}
 		if dev.ID() == cred.Public.AccountID {
 			return fmt.Errorf("network %s: this device's ID equals the account ID; a credential introduces a device, it does not make one an account", label)
@@ -289,6 +366,9 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		if err != nil {
 			return fmt.Errorf("network %s: %w", label, err)
 		}
+		if err := refuseSharedIdentity(root, dir, label, pass, dev.ID()); err != nil {
+			return err
+		}
 		cfgPath := filepath.Join(dir, "discovery.json")
 		blob, err := os.ReadFile(cfgPath)
 		if err != nil {
@@ -302,12 +382,17 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		if err != nil {
 			return fmt.Errorf("network %s: saved join configuration is unusable: %w", label, err)
 		}
+		// A bare restart must not relax the policy saved for this network.
+		noExec = noExec || cfg.NoExec
+		if spec.TrunkEndpoint == "" && (cfg.TrunkEndpoint != "" || cfg.TrunkID != "") {
+			if err := validateNetworkTrunk(cfg.TrunkEndpoint, cfg.TrunkID); err != nil {
+				return fmt.Errorf("network %s: invalid saved trunk: %w", label, err)
+			}
+			spec.TrunkEndpoint, spec.TrunkID = cfg.TrunkEndpoint, cfg.TrunkID
+		}
 	}
 
-	// Stage one is PURE OUTBOUND: no listener, nothing announced. The
-	// device is visible and can reach others; it is reachable itself only
-	// through a trunk in ITS OWN network (run that network as its own join
-	// process with --relay-trunk until stage two).
+	// No direct listener: incoming transfers require this network's trunk.
 	resolver := &liveViewResolver{accountPub: []byte(inv.AccountPub)}
 	cl, err := discovery.NewClient(withDiscoveryClientTransport(discovery.ClientConfig{
 		Addrs:                 inv.DiscoveryAddrs,
@@ -337,6 +422,9 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		AccountPub:     inv.AccountPub,
 		DiscoveryAddrs: inv.DiscoveryAddrs,
 		Endpoints:      nil,
+		TrunkEndpoint:  spec.TrunkEndpoint,
+		TrunkID:        spec.TrunkID,
+		NoExec:         noExec,
 		SavedAt:        time.Now(),
 	}); err != nil {
 		return fmt.Errorf("network %s: %w", label, err)
@@ -349,7 +437,8 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 	// departure must run BEFORE the run loop is torn down (same shape as
 	// the single-network join).
 	runCtx, stopRun := context.WithCancel(ctx)
-	defer stopRun()
+	var trunk memberTrunk
+	defer trunk.stopAndWait(stopRun)
 	go func() { _ = cl.Run(runCtx) }()
 	if credJoined != nil {
 		go certRenewLoop(runCtx, credJoined, dev, enrollTransport())
@@ -377,6 +466,10 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		select {
 		case <-cl.Updates():
 			if cl.Joined() {
+				if spec.TrunkEndpoint != "" && trunk.done == nil && ctx.Err() == nil {
+					fmt.Fprintf(os.Stderr, "[%s]   trunk    %s (device %s)\n", label, spec.TrunkEndpoint, spec.TrunkID)
+					trunk.start(runCtx, dev, resolver, identity.DeviceID(spec.TrunkID), spec.TrunkEndpoint, filepath.Join(dir, "inbox"), noExec)
+				}
 				if approvedAt.IsZero() {
 					approvedAt = time.Now()
 					fmt.Fprintf(os.Stderr, "%sin the network: this device is a member\n", networkViewPrefix(label))
@@ -419,8 +512,7 @@ func rejectMultiNetworkServingFlags(listen, endpoints int, relayTrunk, once bool
 	}
 	if relayTrunk {
 		return errors.New(
-			"--relay-trunk is per network and stage one does not wire it for multi-network joins; " +
-				"run that network as its own join process with --relay-trunk")
+			"--relay-trunk is ambiguous: specify one trunk per network with --network-trunk <name>=<host:port>,<trunk-device-id>")
 	}
 	if once {
 		return errors.New(

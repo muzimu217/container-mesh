@@ -58,20 +58,9 @@ const (
 	whyConcurrency = "concurrency"
 )
 
-// acquireWhy reserves one connection slot for ip, reporting WHY on refusal:
-// the in-flight cap ("concurrency") or the token bucket ("rate"). It returns
-// false with the reason when the IP is over either budget.
-func (l *ipLimiter) acquireWhy(ip string) (bool, string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	now := l.now()
-	st, ok := l.state[ip]
-	if !ok {
-		st = &ipState{tokens: float64(l.perMin), last: now}
-		l.state[ip] = st
-	}
-
+// refillLocked brings st's token count up to date for now. Caller holds
+// the lock.
+func (l *ipLimiter) refillLocked(st *ipState, now time.Time) {
 	// Refill: perMin tokens per minute.
 	elapsed := now.Sub(st.last).Seconds()
 	if elapsed > 0 {
@@ -82,16 +71,72 @@ func (l *ipLimiter) acquireWhy(ip string) (bool, string) {
 		st.last = now
 	}
 	st.seen = now
+}
+
+// retryAfterLocked reports how long until the dry bucket can serve one more
+// request. Caller holds the lock.
+func (l *ipLimiter) retryAfterLocked(st *ipState) time.Duration {
+	need := (1 - st.tokens) / (float64(l.perMin) / 60.0)
+	return time.Duration(need * float64(time.Second))
+}
+
+// acquireWhy reserves one connection slot for ip, reporting WHY on refusal:
+// the in-flight cap ("concurrency") or the token bucket ("rate"). It returns
+// false with the reason when the IP is over either budget.
+func (l *ipLimiter) acquireWhy(ip string) (bool, string) {
+	ok, why, _ := l.acquireRetry(ip)
+	return ok, why
+}
+
+// acquireRetry reserves one connection slot like acquireWhy and additionally
+// reports how long the caller should wait before trying again (zero on
+// success; one second under the concurrency cap, where no refill applies).
+// The panel read API uses the wait to fill its 429's Retry-After header.
+func (l *ipLimiter) acquireRetry(ip string) (bool, string, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := l.now()
+	st, ok := l.state[ip]
+	if !ok {
+		st = &ipState{tokens: float64(l.perMin), last: now}
+		l.state[ip] = st
+	}
+	l.refillLocked(st, now)
 
 	if st.inflight >= l.maxCon {
-		return false, whyConcurrency
+		return false, whyConcurrency, time.Second
 	}
 	if st.tokens < 1 {
-		return false, whyRate
+		return false, whyRate, l.retryAfterLocked(st)
 	}
 	st.tokens--
 	st.inflight++
-	return true, ""
+	return true, "", 0
+}
+
+// chargeRate spends one token WITHOUT taking an in-flight slot, reporting
+// how long until the bucket can serve again when it is dry. The panel API's
+// failed-token budget uses it: a wrong-token request is answered at once,
+// so there is no connection to hold and only the token count bounds
+// guessing.
+func (l *ipLimiter) chargeRate(ip string) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	now := l.now()
+	st, ok := l.state[ip]
+	if !ok {
+		st = &ipState{tokens: float64(l.perMin), last: now}
+		l.state[ip] = st
+	}
+	l.refillLocked(st, now)
+
+	if st.tokens < 1 {
+		return false, l.retryAfterLocked(st)
+	}
+	st.tokens--
+	return true, 0
 }
 
 // acquire reserves one connection slot for ip. It returns false when the IP is

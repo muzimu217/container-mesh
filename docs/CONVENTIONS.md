@@ -64,8 +64,8 @@ go vet ./...
 go build ./...
 go test ./... -race -count=1
 bash tests/run-tests.sh --quick
-GOOS=linux GOARCH=amd64 go build ./cmd/cm
-GOOS=linux GOARCH=arm64 go build ./cmd/cm
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/cm
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/cm
 ```
 
 ### 1.2 已推送的 PR 不随意改动

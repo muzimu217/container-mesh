@@ -157,7 +157,19 @@ func installFrom(base, version, dir string) error {
 		}
 		resolved, apiErr := resolveLatestRelease(client)
 		if apiErr != nil {
-			return fmt.Errorf("cannot fetch the release checksums (%v), and the release API is unreachable: %w", err, apiErr)
+			// "Unreachable" is only one of the causes: GitHub answers an
+			// unauthenticated caller from a budget of 60 requests an hour
+			// counted per public address, and a shared egress runs out of
+			// it while the API is up. Either way the way forward is the
+			// same: a pinned version needs no API call at all.
+			return fmt.Errorf("cannot fetch the release checksums (%v), and the release API did not answer: %w — it may be unreachable, or this address is out of GitHub's hourly budget for unauthenticated callers (a shared egress runs out of it); set CMESH_VERSION to install a specific release without the API", err, apiErr)
+		}
+		// The tag goes into a URL, so it meets the same alphabet as
+		// CMESH_VERSION before anything is fetched with it: a lying or
+		// compromised API answer must not put spaces, slashes or ".."
+		// into a fetch URL.
+		if !safeVersion(resolved) {
+			return fmt.Errorf("the release API named a release whose tag is not a usable release tag: %q", resolved)
 		}
 		fmt.Printf("  no published release at the latest URL; using release %s\n", resolved)
 		version = resolved
@@ -244,9 +256,10 @@ func releaseAPIEndpoint() string {
 
 // release is one entry of the release API's list.
 type release struct {
-	TagName    string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
+	TagName     string `json:"tag_name"`
+	Draft       bool   `json:"draft"`
+	Prerelease  bool   `json:"prerelease"`
+	PublishedAt string `json:"published_at"`
 }
 
 // parseReleases reads the release API's JSON list.
@@ -260,25 +273,54 @@ func parseReleases(body []byte) ([]release, error) {
 
 // pickInstallableRelease returns the tag to install.
 //
-// The order is the order GitHub's own UI uses: the newest release that
-// is neither a draft nor a prerelease, and if there is none, the
-// newest prerelease. Both are "a release" — and while this project
-// publishes only prereleases, the newest prerelease is what a user
-// following the README must get.
+// ★ THE LIST ORDER IS NOT THE PUBLISHED ORDER. (Muse, alpha id=490, on
+// the shell installer; the same defect sat here.) GitHub lists /releases
+// by created_at, and v1.0.0-rc5 was created long before it was published,
+// so the list came back rc3, rc2, rc5, rc1 — and a picker that took the
+// first release it met installed rc3 with exit status 0 while rc5 was the
+// newest.
+//
+// So the newest PUBLISHED release wins, decided by published_at: a stable
+// release first, then a prerelease. A draft is never installable.
+// published_at is an RFC 3339 timestamp in UTC from GitHub, so comparing
+// the text is comparing the dates. A release without one (null — what a
+// draft sends) is older than any dated release.
 func pickInstallableRelease(releases []release) string {
-	best := ""
+	best, bestAt := "", ""
+	bestPre, bestPreAt := "", ""
 	for _, r := range releases {
 		if r.TagName == "" || r.Draft {
 			continue
 		}
 		if !r.Prerelease {
-			return r.TagName
+			if best == "" || r.PublishedAt > bestAt {
+				best, bestAt = r.TagName, r.PublishedAt
+			}
+			continue
 		}
-		if best == "" {
-			best = r.TagName
+		if bestPre == "" || r.PublishedAt > bestPreAt {
+			bestPre, bestPreAt = r.TagName, r.PublishedAt
 		}
 	}
-	return best
+	if best != "" {
+		return best
+	}
+	return bestPre
+}
+
+// listedTags names every tag the API listed, for an error message: what
+// the operator can pin.
+func listedTags(releases []release) string {
+	var tags []string
+	for _, r := range releases {
+		if r.TagName != "" {
+			tags = append(tags, r.TagName)
+		}
+	}
+	if len(tags) == 0 {
+		return "nothing"
+	}
+	return strings.Join(tags, " ")
 }
 
 // resolveLatestRelease asks the release API for the newest installable
@@ -294,7 +336,12 @@ func resolveLatestRelease(client *http.Client) (string, error) {
 	}
 	tag := pickInstallableRelease(releases)
 	if tag == "" {
-		return "", fmt.Errorf("the release API named no installable release")
+		// Nothing installable came back — a list of only drafts, what
+		// GitHub answers while a release is being prepared. The install
+		// fails here, naming what it saw: "pin CMESH_VERSION to one of
+		// these" is an instruction, while a wrong-version install is a
+		// lie.
+		return "", fmt.Errorf("the release API named no installable release (drafts are never installed; it listed %s); set CMESH_VERSION to one of those tags", listedTags(releases))
 	}
 	return tag, nil
 }

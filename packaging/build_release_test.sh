@@ -80,6 +80,9 @@ grep -q 'must be under a temporary directory' "$BUILDER" || \
 grep -q '^rm -rf "\$OUT_ABS"$' "$BUILDER" || \
     refuse_to_run 'the builder no longer deletes with the single line rm -rf "$OUT_ABS"; the stub PATH only covers a bare rm.'
 
+grep -q 'release hygiene gate' "$BUILDER" || \
+    refuse_to_run 'the builder no longer carries its release hygiene gate; the post-build check is what refuses a binary built without -trimpath, with DWARF left in, with builder-absolute paths, or without the -X version stamp. (The functional proof that the gate refuses a dirty build is in build_release_guard_test.go, which runs the real toolchain.)'
+
 # redirs returns the line with its quoted strings and ${...} groups removed,
 # so that a ">" left in the result is a redirection and not a character in a
 # message (the usage text says "<version> <outdir>", and that is not a
@@ -199,6 +202,14 @@ run_builder() {
 # check_refusal <builder> <what> <target> [<fragment of the refusal message>]
 # Returns 0 when the builder refused and never reached its delete line.
 # Prints why and returns 1 otherwise.
+#
+# The fourth argument names the refusal message. It may also be an
+# either-or list separated by " OR ": a target can be refused by different
+# gates on different layouts (the same absolute path is an ancestor of the
+# repository on one machine and unrelated to it on another), and pinning
+# ONE message would make the test platform-dependent. The dangerous
+# outcome — a refusal, never a delete request — is what is pinned; the
+# list says which gates are acceptable answers.
 check_refusal() {
     builder=$1
     what=$2
@@ -213,10 +224,20 @@ check_refusal() {
         printf 'the builder exited %s for %s (%s); a refusal exits 2:\n%s\n' "$RC" "$what" "$target" "$OUTPUT"
         return 1
     fi
-    case "$OUTPUT" in
-        *"$want"*) return 0 ;;
-    esac
-    printf 'the builder refused %s (%s), but not with "%s":\n%s\n' "$what" "$target" "$want" "$OUTPUT"
+    alt=${want%%" OR "*}
+    while [ -n "$alt" ]; do
+        case "$OUTPUT" in
+            *"$alt"*) return 0 ;;
+        esac
+        if [ "$alt" = "$want" ]; then
+            break
+        fi
+        want=${want#" OR "*}
+        want=${want#" OR "*}
+        want=${want#*" OR "}
+        alt=${want%%" OR "*}
+    done
+    printf 'the builder refused %s (%s), but not with any of: "%s":\n%s\n' "$what" "$target" "$want" "$OUTPUT"
     return 1
 }
 
@@ -250,25 +271,93 @@ refuse() {
     refused=$((refused + 1))
 }
 
-refuse "a top-level user directory" "/Users"
-refuse "the real home directory" "$HOME"
+# THE RULE FOR THE RELATIVE AND REPOSITORY-SHAPED CASES.
+#
+# The repository fence in the builder refuses the repository itself and
+# every ancestor of it BEFORE the whitelist decides, in every layout — so
+# "." and ".." (which the builder resolves against the checkout it cds to)
+# and the checkout's own absolute path are plain refuse cases wherever the
+# repository lives. The one relative case still computed is the literal
+# "~" (arguments are not tilde-expanded; it resolves to root/~), whose
+# verdict still depends on where the repository lives: on a checkout under
+# the temporary directory the whitelist's accept arm owes it a logged
+# delete request for root/~, elsewhere a refusal.
+repo_physical=$(cd "$ROOT" && pwd -P)
+tmp_physical=$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P || true)
+[ -n "$tmp_physical" ] || tmp_physical=/private/tmp
+relative_accepted=0
+
+expect_whitelist_outcome() {
+    target=$1
+    resolved=$(cd "$ROOT/$target" 2>/dev/null && pwd -P 2>/dev/null) || true
+    # The builder's own resolution for a path that does not exist: the
+    # parent, then the last component appended. A literal "~" (arguments
+    # are not tilde-expanded) resolves that way to root/~.
+    if [ -z "$resolved" ]; then
+        resolved="$(cd "$ROOT/$(dirname "$target")" 2>/dev/null && pwd -P 2>/dev/null)/$(basename "$target")"
+    fi
+    if [ -z "$resolved" ] || [ "$resolved" = "/" ]; then
+        printf 'the case %s does not resolve from the repository root\n' "$target" >&2
+        exit 1
+    fi
+    case "$resolved" in
+        "$tmp_physical")
+            refuse "$target, resolving to the temporary directory itself" "$target" "is the temporary directory itself"
+            ;;
+        "$tmp_physical"/*)
+            run_builder "$BUILDER" "$target"
+            if [ "$RC" -eq 2 ]; then
+                printf 'the builder refused %s (it resolves to %s, under the temporary directory in use); the whitelist accepts that shape:\n%s\n' "$target" "$resolved" "$OUTPUT"
+                exit 1
+            fi
+            if [ "$REQUESTS" != "rm -rf $resolved" ]; then
+                printf 'the builder did not walk on to its delete line with the path %s resolves to\n' "$target" >&2
+                printf '  (rc=%s; delete requests: "%s"; want "rm -rf %s"):\n%s\n' "$RC" "$REQUESTS" "$resolved" "$OUTPUT" >&2
+                exit 1
+            fi
+            relative_accepted=$((relative_accepted + 1))
+            ;;
+        *)
+            refuse "$target" "$target"
+            ;;
+    esac
+}
+
+# The top-level directories and the real home are refused WHEREVER they
+# sit relative to the repository, but WHICH gate answers depends on the
+# layout: when the checkout lives under them (macOS: $HOME=/Users), the
+# repository fence's ancestor rule fires first and names the repository;
+# anywhere else (Linux CI: /Users is unrelated to /home/runner/...), the
+# whitelist's temporary-directory rule answers instead. Both refusals are
+# rc=2 with no delete request — the dangerous outcome is what is pinned,
+# the either-or list names the gates that may catch it.
+refuse "a top-level user directory" "/Users" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "the real home directory" "$HOME" "rm -rf would delete the repository OR must be under a temporary directory"
 refuse "a directory inside the real home" "$HOME/src"
-refuse "the current directory" "."
-refuse "the parent directory" ".."
+refuse "the current directory" "." "rm -rf would delete the repository"
+refuse "the parent directory" ".." "rm -rf would delete the repository"
+refuse "the repository root itself" "$ROOT" "rm -rf would delete the repository"
+# The root is refused by the whitelist (the fence's ancestor pattern is
+# "<absolute path>/*", which cannot match a bare "/"), so its expectation
+# is the whitelist's own message.
 refuse "the root" "/"
-refuse "a tilde" "~"
-refuse "etc, symbolic" "/etc"
+expect_whitelist_outcome "~"
+refuse "etc, symbolic" "/etc" "rm -rf would delete the repository OR must be under a temporary directory"
 refuse "etc, physical" "/private/etc" "refusing to build"
-refuse "usr" "/usr"
-refuse "var" "/var"
-refuse "home" "/home"
-refuse "the system volume" "/System"
+refuse "usr" "/usr" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "var" "/var" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "home" "/home" "rm -rf would delete the repository OR must be under a temporary directory"
+refuse "the system volume" "/System" "rm -rf would delete the repository OR must be under a temporary directory"
 refuse "the temporary directory itself" "$INHERITED_TMPDIR" "is the temporary directory itself"
 # /tmp is a temporary directory, but not the one in use: on macOS it is a
 # symlink to /private/tmp while TMPDIR is under /var/folders. Where /tmp IS
-# the directory in use, the case above already covers it.
+# the directory in use, the case above already covers it. WHICH gate
+# refuses it is layout-dependent exactly as for the top-level directories:
+# a checkout that itself lives under /tmp (a worktree in /tmp/cm-...) makes
+# /tmp an ancestor of the repository, so the repository fence names the
+# repository there, and every other layout gets the whitelist's message.
 if [ "$(cd /tmp 2>/dev/null && pwd -P || true)" != "$(cd "$INHERITED_TMPDIR" 2>/dev/null && pwd -P || true)" ]; then
-    refuse "/tmp, a temporary directory but not the one in use" "/tmp"
+    refuse "/tmp, a temporary directory but not the one in use" "/tmp" "rm -rf would delete the repository OR must be under a temporary directory"
 fi
 
 # ---------------------------------------------------------------------------
@@ -307,30 +396,85 @@ grep -q '^rm -rf "\$OUT_ABS"$' "$NOGUARD" || {
 # builder's first line cds to its own repository root, so a relative target
 # would name something other than what the real builder would name.
 reached=0
+# load_bearing <builder> <what> <target>: with <builder>'s guard stripped,
+# <target> must reach the delete line — the proof that the stripped guard
+# is what refused it on the real builder. The expected request path is
+# resolved the way <builder> resolves it: absolute targets as themselves,
+# relative ones against <builder>'s own repository root.
 load_bearing() {
-    what=$1
-    target=$2
-    resolved=$(cd "$target" 2>/dev/null && pwd -P 2>/dev/null || true)
+    builder=$1
+    what=$2
+    target=$3
+    brepo=$(cd "$(dirname "$builder")/.." && pwd -P)
+    case "$target" in
+        /*) resolved=$(cd "$target" 2>/dev/null && pwd -P 2>/dev/null || true) ;;
+        *) resolved=$(cd "$brepo/$target" 2>/dev/null && pwd -P 2>/dev/null || true) ;;
+    esac
     [ -n "$resolved" ] || \
         resolved="$(cd "$(dirname "$target")" 2>/dev/null && pwd -P 2>/dev/null)/$(basename "$target")"
-    if check_refusal "$NOGUARD" "$what" "$target" >"$SCRATCH/why" 2>&1; then
-        printf 'WITHOUT its whitelist the builder still refused %s (%s): the copy still guards, or this path never reaches the guard\n' "$what" "$target" >&2
+    if check_refusal "$builder" "$what" "$target" >"$SCRATCH/why" 2>&1; then
+        printf 'WITH its guard stripped the builder still refused %s (%s): the copy still guards, or this path never reaches the guard\n' "$what" "$target" >&2
         exit 1
     fi
     if ! grep -qF "reached its delete line for $what ($target): rm -rf $resolved" "$SCRATCH/why"; then
-        printf 'without the whitelist, %s (%s) failed for the wrong reason; wanted a delete request for %s:\n%s\n' \
+        printf 'with its guard stripped, %s (%s) failed for the wrong reason; wanted a delete request for %s:\n%s\n' \
             "$what" "$target" "$resolved" "$(cat "$SCRATCH/why")" >&2
         exit 1
     fi
     reached=$((reached + 1))
 }
 
-load_bearing "a top-level user directory" "/Users"
-load_bearing "the real home directory" "$HOME"
-load_bearing "etc, symbolic" "/etc"
-load_bearing "usr" "/usr"
-load_bearing "the root" "/"
-load_bearing "the temporary directory itself" "$INHERITED_TMPDIR"
+# The NOGUARD copy's repository lives under the scratch directory. When the
+# scratch sits under $HOME (e.g. TMPDIR=/home/u/.cache/...), $HOME — and
+# therefore /Users on macOS — is an ANCESTOR OF THE COPY, and the fence
+# (intact in this whitelist-stripped copy) refuses those targets before the
+# delete line no matter what the whitelist would have done. Those two cases
+# are doubly guarded there and prove nothing through the NOGUARD copy, so
+# they are skipped; the /tmp case below still carries the whitelist-only
+# proof, because a copy inside $HOME is never under /tmp. (Measured: on a
+# 2-core runner with TMPDIR=/home/agentuser/.hermes/cache/scratch the
+# unconditional $HOME case failed "for the wrong reason"; the same layout on
+# macOS fails the /Users case first.)
+case "$INHERITED_TMPDIR" in
+    "$HOME"|"$HOME"/*)
+        : # scratch inside the home: /Users and $HOME doubly guarded, skip
+        ;;
+    *)
+        load_bearing "$NOGUARD" "a top-level user directory" "/Users"
+        load_bearing "$NOGUARD" "the real home directory" "$HOME"
+        ;;
+esac
+load_bearing "$NOGUARD" "etc, symbolic" "/etc"
+load_bearing "$NOGUARD" "usr" "/usr"
+load_bearing "$NOGUARD" "the root" "/"
+# The temporary directory itself is doubly guarded now: the repository
+# fence refuses it for this copy (the copy's repository lives directly
+# under it), and the whitelist refuses it for every layout — so with the
+# whitelist stripped it still never reaches the delete line and cannot
+# prove the whitelist alone. /tmp is the whitelist-only shape instead,
+# wherever it is not the directory in use.
+if [ "$(cd /tmp 2>/dev/null && pwd -P || true)" != "$(cd "$INHERITED_TMPDIR" 2>/dev/null && pwd -P || true)" ]; then
+    load_bearing "$NOGUARD" "/tmp, a temporary directory but not the one in use" "/tmp"
+fi
+
+# 5a'. THE FENCE IS LOAD BEARING FOR THE REPOSITORY SHAPES. Strip the
+#      fence from a copy (whitelist intact) and hand it "." — the copy's
+#      own repository root. The whitelist accepts it, because the copy
+#      lives under the temporary directory; only the fence stood between
+#      that shape and the delete line, so the copy must now reach it.
+NOFENCE="$SCRATCH/nofence/build-release.sh"
+mkdir -p "$SCRATCH/nofence"
+awk '
+    /^REPO_PHYS=/ { skip = 1 }
+    skip == 1 && /^esac$/ { seen++; if (seen == 2) skip = 0; next }
+    skip == 1 { next }
+    { print }
+' "$BUILDER" > "$NOFENCE"
+if grep -q 'REPO_PHYS' "$NOFENCE"; then
+    printf 'the mutation did not apply: the repository fence is still in the copy\n' >&2
+    exit 1
+fi
+load_bearing "$NOFENCE" "the repository directory itself, fence stripped" "."
 
 # 5b. No accept arm: the legitimate path must now be refused. That is
 #     check_legit being able to tell a wall from a guard.
@@ -355,5 +499,5 @@ grep -qF 'refused the legitimate path' "$SCRATCH/why" || {
     exit 1
 }
 
-printf 'packaging build-release tests: ok (%d paths refused with no delete request; without the whitelist %d of them reach the delete line, logged and not executed; with no accept arm the legitimate path is refused)\n' \
-    "$refused" "$reached"
+printf 'packaging build-release tests: ok (%d paths refused with no delete request; the literal "~" resolved to %d accept-arm request(s) in this layout; with a guard stripped %d of them reach the delete line, logged and not executed; with no accept arm the legitimate path is refused)\n' \
+    "$refused" "$relative_accepted" "$reached"

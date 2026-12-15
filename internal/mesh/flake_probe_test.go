@@ -101,7 +101,7 @@ func TestFlakeProbeHandshakeBudgetIsTheTransportCeiling(t *testing.T) {
 	}
 	// The dialer's budget must OUTLAST the transport's ceiling, or the
 	// transport's message can never be the one that arrives.
-	dialerBudget := quicHandshakeTimeout + 10*time.Second
+	dialerBudget := dialBudget
 	if dialerBudget <= quicTransportHandshakeTimeout {
 		t.Fatalf("the dialer's budget (%s) does not outlast the transport's ceiling (%s)",
 			dialerBudget, quicTransportHandshakeTimeout)

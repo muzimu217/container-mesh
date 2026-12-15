@@ -2203,7 +2203,12 @@ func TestTrunkWithoutADialerRefusesWithAnActionableReason(t *testing.T) {
 // own does not have to join the trunk to be relayed through it.
 func TestTrunkWithADialerReachesAMemberThatHasNotJoined(t *testing.T) {
 	f := newTrunkFixture(t)
-	req, tgt := newPipeSessionPair()
+	// The two legs need independent peers. Connecting the trunk to both
+	// ends of one pipe feeds its own OPEN record back into the splice.
+	req, requester := newPipeSessionPair()
+	tgt, target := newPipeSessionPair()
+	t.Cleanup(func() { _ = requester.Close() })
+	t.Cleanup(func() { _ = target.Close() })
 	dialed := false
 	trunk, err := NewRelayTrunk(RelayTrunkConfig{
 		Self:    f.hub.ID(),
@@ -2217,6 +2222,7 @@ func TestTrunkWithADialerReachesAMemberThatHasNotJoined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(trunk.CloseAll)
 	if _, err := trunk.OpenFlow(context.Background(), RelayOpen{
 		From: f.alice.ID(),
 		To:   f.bob.ID(),
@@ -2227,6 +2233,11 @@ func TestTrunkWithADialerReachesAMemberThatHasNotJoined(t *testing.T) {
 	}
 	if !dialed {
 		t.Fatal("the trunk did not dial the member that has not joined")
+	}
+	_ = target.SetReadDeadline(time.Now().Add(5 * time.Second))
+	open, err := readRelayRecord(bufio.NewReader(target))
+	if err != nil || open.Type != uint8(wire.FrameMeshRelayOpen) || open.To != f.bob.ID() {
+		t.Fatalf("target got open type %d for %s, error %v", open.Type, open.To, err)
 	}
 }
 

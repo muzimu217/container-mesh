@@ -84,13 +84,21 @@ func (s *Server) SetProbeDevice(dev *identity.Device) {
 // Authentication reuses the panel's gate exactly (panelAuthorized): same
 // token, same header-only rule, same constant-time compare, same
 // WWW-Authenticate challenge naming the scheme the endpoint actually
-// reads.
+// reads. Rate limiting rides the same gate: failed token attempts spend
+// the panel's strict guess bucket, an accepted request spends the panel's
+// read bucket (one budget for the whole panel surface per IP — see the
+// constants in panel.go).
 func (s *Server) handleAPIProbe(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
 		return
 	}
+	ip := s.apiReads.clientIP(r)
 	if !s.panelAuthorized(r) {
+		if ok, retry := s.apiFails.chargeRate(ip); !ok {
+			s.apiTooMany(w, ip, whyRate, retry, panelFailedTokenBudget)
+			return
+		}
 		// Same challenge and body as /api/mesh: the hint names the header
 		// the endpoint reads, so a client that follows it gets through on
 		// the second try instead of a second 401.
@@ -98,6 +106,11 @@ func (s *Server) handleAPIProbe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "panel token required: send the X-Panel-Token header", http.StatusUnauthorized)
 		return
 	}
+	if ok, why, retry := s.apiReads.acquireRetry(ip); !ok {
+		s.apiTooMany(w, ip, why, retry, panelReadBudget)
+		return
+	}
+	defer s.apiReads.release(ip)
 	s.mu.Lock()
 	members := s.discoMembers
 	disco := s.disco

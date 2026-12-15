@@ -177,6 +177,14 @@ type Server struct {
 	readyOnce sync.Once
 
 	limiter *ipLimiter
+	// apiReads and apiFails are the panel read API's per-IP budgets
+	// (/api/mesh and /api/probe, see panel.go): generous for
+	// token-carrying reads, strict for failed token attempts. They are
+	// separate instances of the same limiter because one per-IP bucket
+	// cannot hold two budgets an order of magnitude apart, and sharing the
+	// /ws bucket would let panel polling displace pairing connections.
+	apiReads *ipLimiter
+	apiFails *ipLimiter
 
 	// Lifecycle of the HTTP serving stack. srvMu guards the three fields
 	// below. httpSrv is whatever HTTP server the relay is serving on —
@@ -296,7 +304,7 @@ func New(cfg Config) *Server {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &Server{
+	srv := &Server{
 		cfg:            cfg,
 		log:            cfg.Logger,
 		panelToken:     cfg.PanelToken,
@@ -305,11 +313,28 @@ func New(cfg Config) *Server {
 		rooms:          make(map[string]*room),
 		contested:      make(map[string]contestState),
 		limiter:        newIPLimiter(cfg.ConnectRatePerMin, cfg.MaxConnsPerIP),
+		apiReads:       newIPLimiter(apiReadsPerMin, apiReadsInflight),
+		apiFails:       newIPLimiter(apiFailedTokensPerMin, apiReadsInflight),
 		startedAt:      time.Now(),
 		ready:          make(chan struct{}),
 		streams:        make(map[identity.DeviceID]map[*wsconn.Conn]struct{}),
 		live:           make(map[*wsconn.Conn]struct{}),
 	}
+	// ONE trust decision for every limiter on the server: forwarded headers
+	// are believed only from these CIDRs, and all budgets must key on the
+	// same client address — a proxy list that reached the panel API but not
+	// pairing (or the reverse) would give one request two different
+	// answers. A malformed entry leaves every limiter trusting nobody
+	// (socket address authoritative), logged once.
+	if err := srv.limiter.setTrustedProxies(cfg.TrustedProxies); err != nil {
+		srv.log.Warn("relay: bad trusted proxy entry ignored; ws/mesh and panel api limiters will trust nobody", "err", err)
+	} else {
+		// The panel limiters share the pairing limiter's trust decision;
+		// the list was already validated, so these cannot fail.
+		_ = srv.apiReads.setTrustedProxies(cfg.TrustedProxies)
+		_ = srv.apiFails.setTrustedProxies(cfg.TrustedProxies)
+	}
+	return srv
 }
 
 // Handler returns the HTTP mux for the relay.
@@ -616,6 +641,8 @@ func (s *Server) StartMaintenance() {
 				// Keep entries for a few intervals so an active client is never
 				// forgotten mid-burst.
 				s.limiter.sweep(4 * interval)
+				s.apiReads.sweep(4 * interval)
+				s.apiFails.sweep(4 * interval)
 				s.sweepContested()
 			case <-stop:
 				return
@@ -882,7 +909,7 @@ func (s *Server) splice(roomID string, a, b *wsconn.Conn) {
 	var once sync.Once
 	shutdown := func(reason string) {
 		once.Do(func() {
-			s.log.Info("room closed", "room", roomID, "reason", reason)
+			s.log.Info("room closed", "room", redactRoom(roomID), "reason", reason)
 			_ = a.Close()
 			_ = b.Close()
 		})

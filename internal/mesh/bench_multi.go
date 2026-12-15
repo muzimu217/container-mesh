@@ -296,7 +296,7 @@ func dialBenchLink(ctx context.Context, cfg DialConfig, m BenchMultiConfig) (*be
 	}
 	timeout := cfg.HandshakeTimeout
 	if timeout <= 0 {
-		timeout = quicHandshakeTimeout + 10*time.Second
+		timeout = dialBudget
 	}
 	hctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

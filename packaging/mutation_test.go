@@ -331,6 +331,32 @@ dest="$INSTALL_DIR/versions/$VERSION"`,
 			testName:    "TestTheShippedUnitStartsUnderRealSystemdAndIsEnabled",
 		},
 		{
+			// ★ THE RELEASE HYGIENE GATE.
+			//
+			// After the builds and before the assembly, build-release.sh
+			// walks every produced binary and refuses the release when
+			// its build settings lack -trimpath=true (a plain build embeds
+			// the build machine's absolute paths — 200 such strings
+			// measured on this repository), when DWARF sections are still
+			// in it (-w never passed), when /Users/ or /home/ appears in
+			// its bytes, or when the -X version stamp is missing.
+			//
+			// ★ THE MUTATION empties the gate's iteration list, so the
+			// loop walks nothing and every binary passes unexamined.
+			//
+			// ★ AND THE GUARD THAT CATCHES IT goes RED:
+			// TestTheReleaseBuilderShipsCleanBinariesAndRefusesADirtyBuild
+			// copies the (mutated) builder, drops -trimpath from the
+			// copy's build line, and the release assembles anyway — the
+			// builder does not refuse it, so the test fails.
+			name:        "release-hygiene-gate",
+			file:        "packaging/build-release.sh",
+			old:         `for bin in "$BIN"/cmesh-*; do`,
+			new:         `for bin in $(true); do`,
+			testPackage: "./packaging/",
+			testName:    "TestTheReleaseBuilderShipsCleanBinariesAndRefusesADirtyBuild",
+		},
+		{
 			// ★ F5: THE SHIPPED UNIT NO LONGER STOPS GRACEFULLY.
 			//
 			// The wrapper turns the SIGTERM into exit 143 — the exact status
@@ -531,6 +557,15 @@ func applyMutation(t *testing.T, path, old, new string) {
 // for no benefit.
 func copyRepoForMutation(t *testing.T, src, dst string) {
 	t.Helper()
+	// The destination root is created HERE, before the walk: the walk only
+	// MkdirAlls subdirectories, so on a clean checkout whose first
+	// alphabetically-visited entry is a FILE (Linux CI: .dockerignore;
+	// macOS got away with it because untracked .atomcode/.auto directories
+	// sort earlier and created the root as a side effect), the first
+	// WriteFile would open a destination that does not exist yet.
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		t.Fatalf("create the copy root %s: %v", dst, err)
+	}
 	skip := map[string]bool{
 		".git": true, "dist": true, "web": true, "out": true,
 		"node_modules": true, "marketing": true, ".zcode": true,
@@ -558,6 +593,12 @@ func copyRepoForMutation(t *testing.T, src, dst string) {
 			return os.MkdirAll(target, 0o755)
 		}
 		if !info.Mode().IsRegular() {
+			return nil
+		}
+		// macOS scatters .DS_Store and can remove one between the walk's
+		// ReadDir and this open; it is a Finder artifact, not repo content,
+		// so a vanished one is skipped rather than failed on.
+		if info.Name() == ".DS_Store" {
 			return nil
 		}
 		raw, readErr := os.ReadFile(path)
