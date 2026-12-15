@@ -9,6 +9,7 @@ import {
 } from './data/liveMesh';
 import { type PanelLimit, scheduleAt } from './data/panelRequest';
 import { RetryNotice } from './components/RetryNotice';
+import { SplashOverlay, shouldShowSplash } from './components/SplashOverlay';
 import {
   DEFAULT_NETWORK_NAME,
   KeyringEntry,
@@ -169,6 +170,19 @@ function AddNetworkModal({
 }
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(shouldShowSplash);
+  const finishSplash = useCallback(() => setShowSplash(false), []);
+  return (
+    <>
+      {showSplash && <SplashOverlay onFinish={finishSplash} />}
+      <div className="contents" inert={showSplash}>
+        <Panel />
+      </div>
+    </>
+  );
+}
+
+function Panel() {
   const { t } = useLang();
   const [activeWorkspace, setActiveWorkspace] = useState<
     'standard' | 'cockpit' | 'spec' | 'boundary'

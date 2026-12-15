@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="连屿 IsleMesh">
+  <g fill="none" stroke="#717BFF" stroke-width="1.15">
+    <ellipse cx="12" cy="12" rx="11.7" ry="5.6" transform="rotate(-24 12 12)"/>
+    <circle cx="12" cy="12" r="8.7" fill="#10122E"/>
+  </g>
+  <path d="M6 12 10.5 6.8 13 10 15 8.4 18 12Z" fill="#F2F6FF"/>
+  <path d="M6.5 14.5Q9 12.8 12 14T17 13.7Q15 16.8 11.5 15.4T6.5 14.5Z" fill="#96B0FF"/>
+  <path d="M20.662065 12.811559A11.7 5.6 -24 0 1 6.807053 18.980208" fill="none" stroke="#8F7BFF" stroke-width="1.1"/>
+  <g fill="white" stroke="#202652" stroke-width=".45">
+    <circle cx="20.662065" cy="12.811559" r="1.25"/>
+    <circle cx="6.807053" cy="18.980208" r="1.25"/>
+    <circle cx="17.192947" cy="5.019792" r="1.25"/>
+  </g>
+</svg>
