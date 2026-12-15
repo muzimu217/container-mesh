@@ -17,7 +17,7 @@
 //     never travels in a URL.
 
 import type { MeshApiResponse, MeshMember } from './meshSnapshots';
-import type { Dict } from '../i18n/zh';
+import { zh, type Dict } from '../i18n/zh.ts';
 import { LIVE_POLL_MS, panelRequest, remainingSeconds, type PanelLimit, type RoomEndpoint } from './panelRequest.ts';
 
 export { LIVE_POLL_MS, type RoomEndpoint };
@@ -43,7 +43,7 @@ const ERR_UNREACHABLE: LiveErrorKey = 'data.errUnreachable';
  */
 export function shortDisplayName(member: Pick<MeshMember, 'device_id' | 'geo_city'>): string {
   const short = member.device_id.slice(0, 6).toUpperCase();
-  const city = member.geo_city && member.geo_city !== '未登记' ? member.geo_city : '';
+  const city = member.geo_city && member.geo_city !== zh['geo.unknown'] ? member.geo_city : '';
   return city ? `${city.toUpperCase()}-${short}` : short;
 }
 

@@ -72,7 +72,7 @@ function stitchRing(topo: TopoTopology, arcIdxs: number[]): Array<[number, numbe
 }
 
 // Decode a Polygon/MultiPolygon geometry into a list of polygons.
-function decodeGeometry(topo: TopoTopology, geom: any): DecodedPolygon[] {
+export function decodeGeometry(topo: TopoTopology, geom: any): DecodedPolygon[] {
   if (!geom) return [];
   switch (geom.type) {
     case 'Polygon':

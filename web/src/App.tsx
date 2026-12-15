@@ -60,6 +60,8 @@ import {
 } from 'lucide-react';
 import { useLang, type TKey } from './i18n';
 import { SettingsPanel } from './components/SettingsPanel';
+import { observeRtt, type RttHistory } from './data/rtt';
+import { localizeRoster } from './i18n/roster';
 
 /**
  * The skeleton painted in place of the data workspaces while no panel
@@ -173,7 +175,9 @@ export default function App() {
   >('standard');  // The roster starts EMPTY: the cockpit shows the real devices as soon as
   // the first answer arrives, and never paints the prototype's demo
   // numbers in the meantime.
-  const [meshData, setMeshData] = useState<MeshApiResponse>(EMPTY_ROSTER);
+  const [roster, setMeshData] = useState<MeshApiResponse>(EMPTY_ROSTER);
+  const meshData = useMemo(() => localizeRoster(roster, t), [roster, t]);
+  const [history, setHistory] = useState<RttHistory>(() => new Map());
   // 网络列表：本浏览器保存的各网络接入凭证（每条 = 接入点地址 + 面板凭证）。
   // 还没有任何凭证时，整个页面就是「添加网络」首屏。
   const [keyring, setKeyring] = useState<{ entries: KeyringEntry[]; activeId: string | null }>(
@@ -277,7 +281,11 @@ export default function App() {
         const result = await fetchLiveRoster(lastGood.current, activeEntry, signal);
         if (signal.aborted) return;
         const { data, needsToken, error, limit } = result;
-        if (!error && !limit) lastGood.current = data;
+        if (!error && !limit) {
+          const changed = lastGood.current && lastGood.current.account_id !== data.account_id;
+          setHistory(previous => observeRtt(changed ? new Map() : previous, data));
+          lastGood.current = data;
+        }
         setMeshData(data);
         setLimit(limit ?? null);
         setNeedsToken(needsToken);
@@ -313,6 +321,7 @@ export default function App() {
     const current = activeEntry;
     if (!current) return;
     const updated = { ...current, token: key };
+    setHistory(new Map());
     const entries = keyring.entries.map((e) => (e.id === current.id ? updated : e));
     setKeyring({ entries, activeId: current.id });
     persistKeyring(entries, current.id);
@@ -327,6 +336,7 @@ export default function App() {
       setKeyring({ entries, activeId });
       persistKeyring(entries, activeId);
       setMeshData(EMPTY_ROSTER);
+      setHistory(new Map());
       lastGood.current = null;
       setLimit(null);
       setTokenInput('');
@@ -704,7 +714,7 @@ export default function App() {
             </button>
             {showSettings && (
               <div
-                className={`absolute right-0 top-full mt-2 w-80 rounded-xl border shadow-xl z-50 ${
+                className={`absolute -right-10 top-full mt-2 w-[444px] max-w-[calc(100vw-2rem)] max-h-[80dvh] overflow-auto rounded-xl border shadow-xl z-50 ${
                   isGlassDarkShell
                     ? 'bg-slate-900 border-white/10 text-slate-200'
                     : 'bg-white border-slate-200 text-slate-900'
@@ -904,11 +914,8 @@ export default function App() {
                 className={`w-4 h-4 shrink-0 ${isGlassDarkShell ? 'text-amber-400' : 'text-amber-600'}`}
               />
               <span>
-                <strong>{t('banner.title')}</strong>（v
-                {meshData.roster_version} · {meshData.generated_at.slice(11, 19)} UTC）。
-                {t('banner.unaffected')}
-                <span className="font-mono font-bold">{retryCountdown}s</span>
-                {t('banner.retryTail')}
+                <strong>{t('banner.title')}</strong> (v{meshData.roster_version} · {meshData.generated_at.slice(11, 19)} UTC) ·{' '}
+                {t('banner.unaffected')} {t('banner.retryIn', { seconds: retryCountdown })}
               </span>
             </div>
             <button
@@ -929,7 +936,7 @@ export default function App() {
           unconditionally. While no key has been accepted (and no roster ever
           arrived) the data workspaces are replaced by the skeleton with its
           honest per-slot copy — the page never locks. */}
-      <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-6 py-5">
+      <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-2 sm:px-6 py-5">
         {/* MODE 1: STANDARD MINIMALIST PROBE DASHBOARD (UNIFIED GLASSMORPHISM) */}
         {waitingForRoster && <p className="text-center text-sm text-slate-500">{t('skeleton.rosterPending')}</p>}
         {activeWorkspace === 'standard' && panelLocked && !waitingForRoster && (
@@ -937,6 +944,7 @@ export default function App() {
         )}
         {activeWorkspace === 'standard' && !panelLocked && (
           <MinimalistProbeDashboard
+            history={history}
             key={keyring.activeId}
             meshData={meshData}
             selectedTeamId={selectedTeamId}
@@ -982,6 +990,7 @@ export default function App() {
             </div>
 
             <NestedHierarchyInspector
+              history={history}
               key={keyring.activeId}
               limit={limit}
               meshData={meshData}
@@ -1008,7 +1017,7 @@ export default function App() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-xs font-mono text-sky-700 font-semibold">
-                    REAL API CONTRACT & PRODUCT FACT BOUNDARIES
+                    {t('boundary.heading')}
                   </div>
                   <h2 className="text-xl font-bold text-slate-900 mt-1">
                     {t('boundary.title')}

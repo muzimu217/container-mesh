@@ -5,6 +5,8 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { MeshMember, MeshZone } from '../data/meshSnapshots';
 import { memberDisplayName, shortDisplayName } from '../data/liveMesh';
 import { MemberLegend, MemberStatus } from './MemberStatus';
+import { cityLabel, hasReportedLocation } from '../data/flag';
+import { useLang } from '../i18n';
 import { loadCountryRings, loadBlueMarbleImage } from './earthTextureData';
 import { labMapPosition, mapCanvasPoint, MAP_BAND_TOP, MAP_BAND_HEIGHT } from './sandboxMap';
 import {
@@ -28,7 +30,7 @@ import {
 interface IsometricMeshCockpitProps {
   zones: MeshZone[];
   members: MeshMember[];
-  /** Team (用户组) filter: 'all' | '__unassigned__' | a TeamID. */
+  /** Team filter: 'all' | '__unassigned__' | a TeamID. */
   selectedTeamId?: string | null;
   isCached: boolean;
   selectedZoneId: string | null;
@@ -84,10 +86,10 @@ function getLabDeviceLocalOffset(deviceId: string, indexInZone: number, totalInZ
 // sandboxMap.ts, next to the one that paints the map, so the two are checked
 // against each other (web/scripts/sandboxmap.check.mjs).
 
-/** True when the device reported a real location (not the unset default). */
-function hasReportedLocation(member: Pick<MeshMember, 'geo_city' | 'geo_lat' | 'geo_lng'>): boolean {
-  return member.geo_city !== '未登记' && (member.geo_lat !== 0 || member.geo_lng !== 0);
-}
+
+
+
+
 
 /**
  * Where a device stands on the slab: on its reported location, or — for one
@@ -605,6 +607,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
   onChangeAmbientIntensity,
   resolvedDark = true,
 }) => {
+  const { t } = useLang();
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   // Bumped when the team filter changes so the scene-building effect
   // re-runs and the 3D view redraws for the new group.
@@ -1188,7 +1191,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       // the Gulf of Guinea. Unregistered nodes keep their honest state:
       // they sit above the north pole, clearly off the map, until the
       // operator gives them a --geo-* flag.
-      const hasGeo = member.geo_city !== '未登记' && (member.geo_lat !== 0 || member.geo_lng !== 0);
+      const hasGeo = hasReportedLocation(member);
       const surfacePos = hasGeo
         ? latLngToVector3(member.geo_lat, member.geo_lng, GLOBE_RADIUS)
         : latLngToVector3(90, 0, GLOBE_RADIUS * 1.02);
@@ -2413,7 +2416,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         ref={canvasMountRef}
         className="relative z-10 w-full h-full cursor-grab active:cursor-grabbing"
         role="img"
-        aria-label={`三维名册视图：${members.length} 台设备（${members.filter((m) => m.online).length} 台在线），其中锚点 ${members.filter((m) => m.is_anchor).length} 台`}
+        aria-label={t('map.summary', { count: members.length, online: members.filter(m => m.online).length, anchors: members.filter(m => m.is_anchor).length })}
       />
 
       {/* The canvas draws its labels with fillText, so they are pixels, not
@@ -2425,15 +2428,15 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           a display:none node is not in the accessibility tree either. */}
       <div className="sr-only" data-testid="cockpit-canvas-mirror">
         <p>
-          锚点：{members.filter((m) => m.is_anchor).map((m) => memberDisplayName(m)).join('、') || '无'}
+          {t('status.anchor')}: {members.filter((m) => m.is_anchor).map((m) => memberDisplayName(m)).join('、') || t('env.no')}
         </p>
         <p>
-          在线设备：
-          {members.filter((m) => m.online).map((m) => memberDisplayName(m)).join('、') || '无'}
+          {t('status.online')}:
+          {members.filter((m) => m.online).map((m) => memberDisplayName(m)).join('、') || t('env.no')}
         </p>
         <p>
-          离线仍在册：
-          {members.filter((m) => !m.online).map((m) => memberDisplayName(m)).join('、') || '无'}
+          {t('status.offline')}:
+          {members.filter((m) => !m.online).map((m) => memberDisplayName(m)).join('、') || t('env.no')}
         </p>
       </div>
 
@@ -2449,10 +2452,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                   ? 'bg-sky-700 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
-              title="切换至全球地理视图"
+              title={t('map.globe')}
             >
               <Globe className="w-3 h-3" />
-              <span>全球地理视图</span>
+              <span>{t('map.globe')}</span>
             </button>
             <button
               onClick={() => setViewMode('isometric_lab')}
@@ -2461,10 +2464,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                   ? 'bg-sky-700 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
-              title="切换至等距机房沙盘视图"
+              title={t('map.lab')}
             >
               <Layers className="w-3 h-3" />
-              <span>等距沙盘</span>
+              <span>{t('map.lab')}</span>
             </button>
           </div>
 
@@ -2479,7 +2482,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span>全球总览 ({effectiveMembers.length} 台节点)</span>
+            <span>{t('map.overview')} ({effectiveMembers.length})</span>
           </button>
 
           {selectedZone && (
@@ -2506,7 +2509,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                 <Box className="w-3.5 h-3.5 text-sky-600" />
                 <span>{memberDisplayName(selectedDevice)}</span>
                 <span className="text-[10px] text-slate-500 font-normal">
-                  [{selectedDevice.geo_city} · {selectedDevice.geo_coord_label} · ID {selectedDevice.device_id}]
+                  [{cityLabel(selectedDevice, t)} · {selectedDevice.geo_coord_label} · ID {selectedDevice.device_id}]
                 </span>
               </span>
             </>
@@ -2522,10 +2525,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                 }
               }}
               className="ml-1 pl-2 border-l border-slate-200 flex items-center gap-1 text-slate-600 hover:text-sky-700 font-medium cursor-pointer"
-              title="点击返回上一级视图（也可直接点击 3D 空白处返回上级）"
+              title={t('map.back')}
             >
               <ArrowLeft className="w-3 h-3" />
-              <span>返回上级</span>
+              <span>{t('map.back')}</span>
             </button>
           )}
           <div className="sm:ml-auto text-slate-700"><MemberLegend /></div>
@@ -2535,7 +2538,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         <div className="flex items-center gap-1 overflow-x-auto bg-white/90 border border-slate-200/90 px-2.5 py-1 rounded-md shadow-2xs text-[11px]">
           <span className="flex shrink-0 items-center gap-1 text-slate-500 font-medium mr-1">
             <MapPin className="w-3 h-3 text-sky-600" />
-            <span>全球节点定位:</span>
+            <span>{t('map.locations')}:</span>
           </span>
           {effectiveMembers.map((m) => {
             const isSel = selectedDeviceId === m.device_id;
@@ -2556,10 +2559,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                     ? 'bg-slate-900 text-white font-semibold'
                     : 'hover:bg-slate-100 text-slate-700'
                 }`}
-                title={`点击定位至 ${m.geo_city} (${m.geo_coord_label}) — ${memberDisplayName(m)} · ${m.device_id}`}
+                title={`${t('map.focus', { city: cityLabel(m, t) })} (${m.geo_coord_label}) · ${memberDisplayName(m)} · ${m.device_id}`}
               >
                 <MemberStatus member={m} compact />
-                <span>{m.geo_city.split(' ')[0]}</span>
+                <span>{cityLabel(m, t)}</span>
                 <span className="opacity-65 text-[10px]">({shortDisplayName(m)})</span>
               </button>
             );
@@ -2568,12 +2571,12 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       </div>
 
       {/* Geolocation Target Lock Telemetry HUD */}
-      {selectedDevice && (
+      {selectedDevice && hasReportedLocation(selectedDevice) && (
         <div className="absolute bottom-16 left-3.5 z-40 bg-slate-900/95 text-white border border-sky-500/60 px-3.5 py-2.5 rounded-md shadow-md text-xs max-w-xs">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-1.5 text-sky-400 font-mono font-semibold">
               <Crosshair className="w-3.5 h-3.5 shrink-0" />
-              <span>已锁定地理坐标 · {selectedDevice.geo_city}</span>
+              <span>{t('map.lock')} · {cityLabel(selectedDevice, t)}</span>
             </div>
             <span className="font-mono text-[10px] text-slate-400 tabular-nums">
               {selectedDevice.geo_coord_label}
@@ -2644,10 +2647,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                 ? 'bg-slate-800/95'
                 : 'bg-emerald-950/95';
 
-              const cityShortName =
-                zoneMembers[0]?.geo_city.split(' ')[0] ||
-                zone.geo_coord_label.split('·')[1]?.trim() ||
-                zone.zone_code;
+              const cityShortName = zoneMembers[0] ? cityLabel(zoneMembers[0], t) : zone.zone_code;
+
+
+
 
               return (
                 <div
@@ -2667,7 +2670,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       onSelectDevice(null);
                     }}
                     className="group relative flex flex-col items-center cursor-pointer focus:outline-none"
-                    title={`区域聚合圆环：${cityShortName} 共有 ${zoneMembers.length} 台设备 (${zoneOnline} 台在线) · 点击或滚轮放大散开展示具体节点`}
+                    title={`${t('map.cluster')} · ${cityShortName} · ${zoneOnline}/${zoneMembers.length} ${t('status.online')} · ${t('map.expand')}`}
                   >
                     {/* Concentric Animated Regional Cluster Ring Icon ("区域聚合圆环") */}
                     <div className="relative flex items-center justify-center w-12 h-12">
@@ -2691,9 +2694,9 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                         <span className="font-mono text-xs font-extrabold leading-none text-white tabular-nums">
                           {zoneMembers.length}
                         </span>
-                        <span className="text-[8px] font-mono leading-none opacity-80 mt-0.5">
-                          台
-                        </span>
+
+
+
                       </div>
                     </div>
 
@@ -2702,7 +2705,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
                       <span className="text-[10px] font-semibold">{cityShortName}</span>
                       <span className="text-[10px] font-mono text-sky-300 tabular-nums">
-                        {zoneOnline}/{zoneMembers.length}在线
+                        {zoneOnline}/{zoneMembers.length} {t('status.online')}
                       </span>
                     </div>
 
@@ -2710,8 +2713,8 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                     {isZoneHovered && (
                       <div className="mt-1.5 px-2.5 py-2 rounded-md bg-slate-950/95 border border-sky-400/70 text-white shadow-xl text-left min-w-[190px]">
                         <div className="text-[10px] font-mono text-sky-300 font-semibold flex items-center justify-between">
-                          <span>◎ 区域聚合圆环 · {cityShortName}</span>
-                          <span>点击或放大散开</span>
+                          <span>◎ {t('map.cluster')} · {cityShortName}</span>
+                          <span>{t('map.expand')}</span>
                         </div>
                         <div className="mt-1 space-y-0.5 border-t border-white/10 pt-1">
                           {zoneMembers.map((m) => (
@@ -2769,7 +2772,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                           </span>
                           <span className="text-[10px] opacity-60">·</span>
                           <span className="font-mono text-[10px] tabular-nums text-emerald-300">
-                            {zoneOnline}/{zoneMembers.length} 台在线 (已散开)
+                            {zoneOnline}/{zoneMembers.length} {t('status.online')}
                           </span>
                         </div>
                         <div className="text-xs font-semibold whitespace-nowrap mt-0.5 flex items-center gap-1">
@@ -2778,10 +2781,10 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       </>
                     ) : (
                       <div className="flex items-center gap-1 whitespace-nowrap text-[10px] font-mono">
-                        <span>{zone.geo_coord_label.split('·')[1]?.trim() || zone.zone_code}</span>
+                        <span>{zone.zone_code}</span>
                         <span className="opacity-60">·</span>
                         <span className="tabular-nums">
-                          {zoneOnline}/{zoneMembers.length}台
+                          {zoneOnline}/{zoneMembers.length}
                         </span>
                       </div>
                     )}
@@ -2794,9 +2797,9 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                         handleSetCameraPreset('global');
                       }}
                       className="px-2 py-1.5 rounded bg-slate-900/95 hover:bg-slate-800 text-sky-300 border border-sky-500/60 text-[10px] font-mono whitespace-nowrap shadow-sm cursor-pointer"
-                      title="缩回全球视角并重新合并为区域聚合圆环"
+                      title={t('map.collapse')}
                     >
-                      ◎ 收起聚合
+                      ◎ {t('map.collapse')}
                     </button>
                   )}
                 </div>
@@ -2864,7 +2867,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       <div
                         className="space-y-0.5"
                         title={`${member.geo_coord_label} · ${
-                          hasEndpoints ? `端点 ${member.endpoints[0]}` : '无入站端点'
+                          hasEndpoints ? `${t('detail.endpoint')} ${member.endpoints[0]}` : t('status.noEndpoint')
                         }`}
                       >
                         <div className="flex items-center gap-1.5 text-xs font-mono">
@@ -2872,15 +2875,15 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                           <span className="font-bold text-white">{memberDisplayName(member)}</span>
                         </div>
                         <div className="text-[10px] text-slate-300 flex items-center gap-1.5 font-mono">
-                          <span className="text-sky-200 font-semibold">📍 {member.geo_city}</span>
-                          <span>· {hasEndpoints ? '有端点' : '无端点'}</span>
+                          <span className="text-sky-200 font-semibold">{cityLabel(member, t)}</span>
+                          <span>· {hasEndpoints ? t('dash.hasEndpoint') : t('dash.noEndpoint')}</span>
                         </div>
                       </div>
                     ) : (
                       <div className="flex items-center gap-1 text-[10px] font-mono">
                         <MemberStatus member={member} compact />
                         <span className="font-semibold text-slate-800">
-                          {member.geo_city.split(' ')[0]}
+                          {cityLabel(member, t)}
                         </span>
                         <span title={member.device_id} className="text-slate-500">
                           {memberDisplayName(member)}
@@ -2915,12 +2918,12 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
             {dockCollapsed ? (
               <>
                 <Maximize2 className="w-3 h-3" />
-                <span>▴ 展开全球地理视图控制栏</span>
+                <span>▴ {t('map.controls')}</span>
               </>
             ) : (
               <>
                 <Minimize2 className="w-3 h-3" />
-                <span>▾ 收起控制栏 (纯净视图)</span>
+                <span>▾ {t('map.hideControls')}</span>
               </>
             )}
           </button>
@@ -2937,7 +2940,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  全球总览
+                  {t('map.overview')}
                 </button>
                 <button
                   onClick={() => handleSetCameraPreset('apac')}
@@ -2947,7 +2950,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  亚太区 (港/日/新)
+                  {t('map.apac')}
                 </button>
                 <button
                   onClick={() => handleSetCameraPreset('euro')}
@@ -2957,7 +2960,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  欧洲区 (德/瑞)
+                  {t('map.europe')}
                 </button>
               </div>
 
@@ -2965,7 +2968,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
               {/* 3D Node Size Multiplier Slider */}
               <label className="flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap">
-                <span>节点体积</span>
+                <span>{t('map.scale')}</span>
                 <input
                   type="range"
                   min={0.6}
@@ -2984,7 +2987,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
               {/* Exploded NAT Glass & Regional Shield Slider */}
               <label className="flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap">
-                <span>护罩拆解</span>
+                <span>{t('map.explode')}</span>
                 <input
                   type="range"
                   min={0}
@@ -3004,9 +3007,9 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                   <span className="text-slate-300">|</span>
                   <label
                     className="flex items-center gap-1.5 text-xs text-slate-600 whitespace-nowrap"
-                    title="调节 3D 拓扑与全局毛玻璃背景的 cmesh-orb 流动态流光强度"
+                    title={t('nav.intensityHover')}
                   >
-                    <span>流光强度</span>
+                    <span>{t('nav.intensity')}</span>
                     <input
                       type="range"
                       min={0}
@@ -3032,7 +3035,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                   className="flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100 text-slate-700 cursor-pointer whitespace-nowrap"
                 >
                   <Compass className="w-3.5 h-3.5 text-sky-600" />
-                  <span>{autoRotateGlobe ? '地球自转: 开' : '地球自转: 关'}</span>
+                  <span>{autoRotateGlobe ? t('map.spinOn') : t('map.spinOff')}</span>
                 </button>
               )}
 
@@ -3042,7 +3045,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                 className="flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100 text-slate-700 cursor-pointer whitespace-nowrap"
               >
                 {showLabels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                <span>{showLabels ? '隐藏标签' : '显示标签'}</span>
+                <span>{showLabels ? t('map.hideLabels') : t('map.showLabels')}</span>
               </button>
 
               {/* Toggle Communication Flow Orbs */}
@@ -3051,7 +3054,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                 className="flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100 text-slate-700 cursor-pointer whitespace-nowrap"
               >
                 <Radio className="w-3.5 h-3.5 text-sky-600" />
-                <span>{showCommPulses ? '飞线脉冲: 开' : '飞线脉冲: 静默'}</span>
+                <span>{showCommPulses ? t('map.pulsesOn') : t('map.pulsesOff')}</span>
               </button>
 
               {/* Reset Selection */}
@@ -3061,7 +3064,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                   className="flex items-center gap-1 px-2.5 py-1 bg-sky-50 text-sky-700 hover:bg-sky-100 rounded font-medium cursor-pointer whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>重置全球视角</span>
+                  <span>{t('map.reset')}</span>
                 </button>
               )}
             </div>

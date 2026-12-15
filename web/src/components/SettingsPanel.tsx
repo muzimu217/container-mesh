@@ -7,7 +7,7 @@
 
 import { Monitor, Moon, Sun } from 'lucide-react';
 import type { ColorSchemePreference } from './MinimalistProbeDashboard';
-import { useLang, type Lang } from '../i18n';
+import { languageKeys, languages, useLang } from '../i18n';
 
 export function SettingsPanel({
   isDark,
@@ -31,11 +31,6 @@ export function SettingsPanel({
     ? 'text-slate-400 hover:text-slate-100'
     : 'text-slate-500 hover:text-slate-900';
 
-  // 语言选项用母语书写（中文 / English），这是切换器的通行做法，不随词典翻译。
-  const langOptions: { key: Lang; label: string }[] = [
-    { key: 'zh', label: '中文' },
-    { key: 'en', label: 'English' },
-  ];
   const themeOptions = [
     { key: 'light' as const, label: t('theme.light'), icon: Sun },
     { key: 'dark' as const, label: t('theme.dark'), icon: Moon },
@@ -54,16 +49,18 @@ export function SettingsPanel({
       {/* ① Language — first item per the owner's 2026-12-11 order. */}
       <div>
         <div className={labelClass}>{t('settings.language')}</div>
-        <div className={`mt-1.5 ${segWrap}`}>
-          {langOptions.map((opt) => (
+        <div className={`mt-1.5 flex-wrap ${segWrap}`} role="group" aria-label={t('settings.language')}>
+          {languageKeys.map((key) => (
             <button
-              key={opt.key}
-              onClick={() => setLang(opt.key)}
-              className={`flex-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                lang === opt.key ? segActive : segIdle
+              key={key}
+              lang={languages[key].tag}
+              aria-pressed={lang === key}
+              onClick={() => setLang(key)}
+              className={`flex-1 basis-[76px] py-1.5 rounded-md whitespace-nowrap text-xs font-medium transition-colors cursor-pointer ${
+                lang === key ? segActive : segIdle
               }`}
             >
-              {opt.label}
+              <span aria-hidden="true">{languages[key].flag}</span> {languages[key].dict['settings.native']}
             </button>
           ))}
         </div>
