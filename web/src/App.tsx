@@ -19,6 +19,8 @@ import {
 } from './data/keyring';
 import { OnboardingRoom, RoomKeyForm, RoomSwitcher, type RoomKeySubmit } from './components/KeyringUI';
 import { IsometricMeshCockpit } from './components/IsometricMeshCockpit';
+import { Topo2DFallback } from './components/Topo2DFallback';
+import { useWebGLCapability } from './components/WebGLGuard';
 import { NestedHierarchyInspector } from './components/NestedHierarchyInspector';
 import {
   MinimalistProbeDashboard,
@@ -166,6 +168,29 @@ function AddNetworkModal({
         />
       </div>
     </div>
+  );
+}
+
+function TopologyStage(props: React.ComponentProps<typeof IsometricMeshCockpit>) {
+  const capability = useWebGLCapability();
+
+  if (capability === 'ok') {
+    return <IsometricMeshCockpit {...props} />;
+  }
+
+  return (
+    <Topo2DFallback
+      zones={props.zones}
+      members={props.members}
+      selectedTeamId={props.selectedTeamId}
+      isCached={props.isCached}
+      selectedZoneId={props.selectedZoneId}
+      selectedDeviceId={props.selectedDeviceId}
+      onSelectZone={props.onSelectZone}
+      onSelectDevice={props.onSelectDevice}
+      activeCommEvent={props.activeCommEvent}
+      resolvedDark={props.resolvedDark}
+    />
   );
 }
 
@@ -987,7 +1012,7 @@ function Panel() {
         {activeWorkspace === 'cockpit' && !panelLocked && (
           <div className="flex flex-col lg:flex-row items-stretch gap-5 min-h-[640px]">
             <div className="flex-1 flex flex-col min-w-0">
-              <IsometricMeshCockpit
+              <TopologyStage
                 zones={meshData.zones}
                 members={meshData.members}
                 selectedTeamId={selectedTeamId}

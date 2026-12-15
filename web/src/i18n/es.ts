@@ -177,6 +177,10 @@ export const es: Dict = {
   'dash.empty': 'Sin dispositivos coincidentes',
   'dash.locate': 'Ver en 3D',
 
+  'topo.fallbackNotice': 'Este entorno no admite renderizado 3D; se cambió a la vista de diagrama simplificada',
+  'topo.relayNode': 'Nodo de retransmisión',
+  'topo.regularNode': 'Nodo estándar',
+
   'detail.state': 'Estado de la red',
   'detail.membership': 'Pertenencia',
   'detail.registered': 'Registrados',

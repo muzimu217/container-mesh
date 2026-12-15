@@ -177,6 +177,10 @@ export const zhTW: Dict = {
   'dash.empty': '沒有相符的裝置',
   'dash.locate': '3D 定位',
 
+  'topo.fallbackNotice': '目前環境不支援 3D 渲染，已切換為簡圖檢視',
+  'topo.relayNode': '中轉節點',
+  'topo.regularNode': '一般節點',
+
   'detail.state': '網路狀態',
   'detail.membership': '成員資格',
   'detail.registered': '已登錄',

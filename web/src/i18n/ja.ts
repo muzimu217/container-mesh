@@ -177,6 +177,10 @@ export const ja: Dict = {
   'dash.empty': '該当するデバイスなし',
   'dash.locate': '3D で表示',
 
+  'topo.fallbackNotice': 'この環境では 3D レンダリングを利用できないため、簡易図ビューに切り替えました',
+  'topo.relayNode': '中継ノード',
+  'topo.regularNode': '通常ノード',
+
   'detail.state': 'ネットワーク状態',
   'detail.membership': '所属',
   'detail.registered': '登録済み',

@@ -175,6 +175,10 @@ export const zh = {
   'dash.empty': '没有匹配的设备',
   'dash.locate': '3D 定位',
 
+  'topo.fallbackNotice': '当前环境不支持 3D 渲染，已切换简图视图',
+  'topo.relayNode': '中转节点',
+  'topo.regularNode': '普通节点',
+
   'detail.state': '组网状态',
   'detail.membership': '成员关系',
   'detail.registered': '在册',

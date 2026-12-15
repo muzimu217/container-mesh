@@ -177,6 +177,10 @@ export const en: Dict = {
   'dash.empty': 'No matching devices',
   'dash.locate': 'Locate in 3D',
 
+  'topo.fallbackNotice': '3D rendering is unavailable in this environment; switched to the simplified graph view',
+  'topo.relayNode': 'Relay node',
+  'topo.regularNode': 'Standard node',
+
   'detail.state': 'Network status',
   'detail.membership': 'Membership',
   'detail.registered': 'Registered',
