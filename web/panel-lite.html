@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cmesh · 网络驾驶舱</title>
+<title>cmesh</title>
 <style>
   /* 设计语言取自已验收的原型（design-prototypes/aistudio-v1）：
      浅色为默认、青色强调、玻璃拟态 + 流体光斑、等宽数字。
@@ -208,6 +208,7 @@
   /* 设备表 */
   .tablewrap { margin-top: 20px; border-radius: var(--radius); overflow: hidden; }
   .tablewrap h2 {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
     font-family: var(--font-display); font-size: 13px; font-weight: 600;
     margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--border-hairline);
     color: var(--text-secondary);
@@ -230,6 +231,12 @@
   .pill.on i { background: var(--status-online); }
   /* 两根轴各管一样：形状=角色（锚点方点、成员圆点），颜色=状态（在线绿、离线灰）。 */
   .pill.anchor i { border-radius: 2px; }
+  #legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; font-weight: 400; }
+  #legend span { display: inline-flex; gap: 4px; align-items: center; }
+  #legend i { width: 8px; height: 8px; border: 1px solid currentColor; }
+  #legend .member { border-radius: 50%; }
+  #legend .online { border: none; background: var(--status-online); }
+  #legend .offline { border: none; background: var(--status-offline); }
   .badge {
     font-size: 11px; padding: 2px 8px; border-radius: 6px; margin-left: 8px;
     background: var(--accent-cyan-soft); color: var(--accent-cyan); white-space: nowrap;
@@ -254,12 +261,20 @@
   .hint { margin-top: 12px; font-size: 12px; color: var(--text-muted); }
   code { font-family: var(--font-mono); background: var(--bg-subtle); padding: 1px 6px; border-radius: 5px; }
   .foot { margin-top: 24px; font-size: 12px; color: var(--text-muted); }
+  #languages { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 8px; }
+  #languages button { flex: 1 0 auto; padding: 6px 8px; border-radius: 6px; border: 0; font-size: 12px; }
+  #languages button[aria-pressed=false] { background: transparent; color: var(--text-secondary); }
+  .brand, .figs, .fig, .net, td { min-width: 0; overflow-wrap: anywhere; }
+  .tablewrap { overflow-x: auto; }
 
   @media (max-width: 720px) {
     .wrap { padding: 16px 14px 40px; }
     .big .n { font-size: 48px; }
     .figs { grid-template-columns: repeat(3, 1fr); }
     th.hide, td.hide { display: none; }
+    th, td { padding: 10px 7px; }
+    td.id { overflow-wrap: anywhere; }
+    .badge { display: block; margin: 4px 0 0; width: fit-content; }
   }
 </style>
 </head>
@@ -275,13 +290,14 @@
       <span class="net" id="acct">—</span>
     </div>
     <div class="meta">
-      <span>名册版本 <b id="ver">—</b></span>
-      <span>数据时间 <b id="gen">—</b></span>
-      <span id="conn">连接中…</span>
+      <span><span data-i18n="lite.version"></span> <b id="ver">—</b></span>
+      <span><span data-i18n="lite.time"></span> <b id="gen">—</b></span>
+      <span id="conn"></span>
     </div>
+    <div class="glass-sub" id="languages" role="group"></div>
   </header>
 
-  <div class="status glass" id="status"><span class="dot"></span><span class="txt">正在连接发现节点…</span></div>
+  <div class="status glass" id="status"><span class="dot"></span><span class="txt"></span></div>
 
   <div id="view" hidden>
     <section class="hero">
@@ -290,46 +306,47 @@
           <span class="n" id="online">—</span>
           <span class="of">/ <span id="total">—</span></span>
         </div>
-        <div class="cap">在线设备 / 名册设备</div>
+        <div class="cap" data-i18n="skeleton.slot1"></div>
       </div>
       <div class="figs">
-        <div class="fig glass-sub"><div class="v" id="f-off">—</div><div class="k">离线设备</div></div>
-        <div class="fig glass-sub"><div class="v" id="f-anchor">—</div><div class="k">发现节点</div></div>
-        <div class="fig glass-sub"><div class="v" id="f-end">—</div><div class="k">已公告端点</div></div>
+        <div class="fig glass-sub"><div class="v" id="f-off">—</div><div class="k" data-i18n="lite.offline"></div></div>
+        <div class="fig glass-sub"><div class="v" id="f-anchor">—</div><div class="k" data-i18n="inspect.discovery"></div></div>
+        <div class="fig glass-sub"><div class="v" id="f-end">—</div><div class="k" data-i18n="lite.endpoints"></div></div>
       </div>
     </section>
 
     <section class="tablewrap glass">
-      <h2>设备名册</h2>
+      <h2><span data-i18n="lite.roster"></span><span id="legend"></span></h2>
       <table>
         <thead>
           <tr>
-            <th style="width:104px">状态</th>
-            <th>设备 ID</th>
-            <th class="hide">端点</th>
-            <th style="width:140px">最后在线</th>
+            <th data-i18n="lite.status"></th>
+            <th data-i18n="lite.id"></th>
+            <th class="hide" data-i18n="detail.endpoint"></th>
+            <th data-i18n="detail.lastSeen"></th>
           </tr>
         </thead>
         <tbody id="rows"></tbody>
       </table>
-      <div class="empty" id="empty" hidden>名册里还没有设备。</div>
+      <div class="empty" id="empty" hidden data-i18n="lite.empty"></div>
     </section>
 
-    <p class="foot">离线设备仍属于名册，只是当前不可达——掉线不会除名。</p>
+    <p class="foot" data-i18n="lite.foot"></p>
   </div>
 
   <section class="gate glass" id="gate" hidden>
-    <h2>需要面板令牌</h2>
-    <p>该令牌在启动发现节点的终端里打印（<code>panel token</code>）。它只用于读取本网络的状态，请勿外传。</p>
+    <h2 data-i18n="lite.required"></h2>
+    <p data-i18n="lite.gate"></p>
     <div class="row">
-      <input type="password" id="tok" placeholder="粘贴面板令牌" autocomplete="off">
-      <button id="go">连接</button>
+      <input type="password" id="tok" autocomplete="off">
+      <button id="go" data-i18n="lite.connect"></button>
     </div>
     <div class="hint" id="gatehint"></div>
   </section>
 </div>
 
-<script>
+<script type="module">
+import { detectLang, languageKeys, languages, saveLang, translator } from './src/i18n/catalog.ts';
 (function () {
   "use strict";
   var POLL_MS = 5000;
@@ -339,6 +356,44 @@
   var statusEl = document.getElementById("status");
   var lastGood = null;          // last valid payload — kept so a drop does not blank the page
   var inflight = false;
+  var timer, retryAt = 0;
+  let lang = detectLang();
+  let tr = translator(lang);
+  let relative = new Intl.RelativeTimeFormat(lang);
+  const picker = document.getElementById('languages');
+  const conn = document.getElementById('conn');
+  let currentStatus = () => tr('lite.connecting');
+  function localize() {
+    tr = translator(lang);
+    relative = new Intl.RelativeTimeFormat(lang);
+    document.documentElement.lang = languages[lang].tag;
+    document.title = tr('meta.title');
+    document.getElementById('tok').placeholder = tr('form.credentialPlaceholder');
+    document.querySelectorAll('[data-i18n]').forEach(el => el.textContent = tr(el.dataset.i18n));
+    picker.ariaLabel = tr('settings.language');
+    for (const button of picker.children) button.ariaPressed = String(button.lang === languages[lang].tag);
+    if (lastGood && !view.hidden) renderRows(lastGood);
+    statusEl.querySelector('.txt').textContent = currentStatus();
+  }
+  languageKeys.forEach(key => {
+    const button = document.createElement('button');
+    const { tag, flag, dict } = languages[key];
+    button.lang = tag;
+    button.textContent = `${flag} ${dict['settings.native']}`;
+    button.onclick = () => { lang = key; saveLang(key); localize(); };
+    picker.appendChild(button);
+  });
+  ['anchor', 'member', 'online', 'offline'].forEach(function (key) {
+    var item = document.createElement('span');
+    var dot = document.createElement('i');
+    dot.className = key;
+    item.appendChild(dot);
+    const label = document.createElement('span');
+    label.dataset.i18n = 'status.' + key;
+    item.appendChild(label);
+    document.getElementById('legend').appendChild(item);
+  });
+  localize();
 
   function token() {
     // The token is never read from the URL: a query string lands in the
@@ -355,20 +410,22 @@
     var t = Date.parse(iso);
     if (isNaN(t)) return "—";
     var s = Math.max(0, (Date.now() - t) / 1000);
-    if (s < 10) return "刚刚";
-    if (s < 60) return Math.floor(s) + " 秒前";
-    if (s < 3600) return Math.floor(s / 60) + " 分钟前";
-    if (s < 86400) return Math.floor(s / 3600) + " 小时前";
-    return Math.floor(s / 86400) + " 天前";
+    if (s < 10) return tr('lite.now');
+    if (s < 60) return relative.format(-Math.floor(s), 'second');
+    if (s < 3600) return relative.format(-Math.floor(s / 60), 'minute');
+    if (s < 86400) return relative.format(-Math.floor(s / 3600), 'hour');
+    return relative.format(-Math.floor(s / 86400), 'day');
   }
 
-  function setStatus(kind, text) {
+  function setStatus(kind, key, text) {
+    currentStatus = text;
+    conn.dataset.i18n = key;
+    conn.textContent = tr(key);
     statusEl.className = "status glass" + (kind ? " " + kind : "");
-    statusEl.querySelector(".txt").innerHTML = text;
+    statusEl.querySelector(".txt").textContent = text();
   }
 
-  function render(d) {
-    lastGood = d;
+  function renderRows(d) {
     document.getElementById("acct").textContent = d.account_id || "—";
     document.getElementById("ver").textContent = d.version;
     document.getElementById("gen").textContent = relTime(d.generated_at);
@@ -386,26 +443,27 @@
     var rows = document.getElementById("rows");
     rows.textContent = "";
     d.members.forEach(function (m) {
-      var tr = document.createElement("tr");
+      var row = document.createElement("tr");
       var st = document.createElement("td");
       var pill = document.createElement("span");
       pill.className = "pill" + (m.online ? " on" : "") + (m.is_anchor ? " anchor" : "");
       var dot = document.createElement("i");
       pill.appendChild(dot);
-      pill.appendChild(document.createTextNode(m.online ? "在线" : "离线"));
+      pill.appendChild(document.createTextNode(tr(m.online ? 'status.online' : 'status.offline')));
       st.appendChild(pill);
       if (m.is_anchor) {
         var b = document.createElement("span");
         b.className = "badge";
-        b.textContent = "发现节点";
+        b.textContent = tr('status.anchor');
         st.appendChild(b);
       }
       var id = document.createElement("td");
       id.className = "id";
       id.textContent = m.device_id;
-      id.title = "点击复制";
-      id.addEventListener("click", function () {
-        if (navigator.clipboard) { navigator.clipboard.writeText(m.device_id); }
+      id.title = tr('copy.id');
+      id.addEventListener("click", async function () {
+        try { await navigator.clipboard.writeText(m.device_id); id.title = tr('copy.success'); }
+        catch { id.title = tr('copy.error'); }
       });
       var ep = document.createElement("td");
       ep.className = "ep hide";
@@ -413,45 +471,80 @@
       var when = document.createElement("td");
       when.className = "when";
       when.textContent = relTime(m.last_seen);
-      tr.appendChild(st); tr.appendChild(id); tr.appendChild(ep); tr.appendChild(when);
-      rows.appendChild(tr);
+      row.append(st, id, ep, when);
+      rows.appendChild(row);
     });
     document.getElementById("empty").hidden = d.members.length > 0;
 
+  }
+  function render(d) {
+    lastGood = d;
+    renderRows(d);
     view.hidden = false;
     gate.hidden = true;
-    var conn = document.getElementById("conn");
-    conn.className = "up";
-    conn.textContent = "已连接";
-    setStatus("", "网络正常，<b>" + d.summary.online + "/" + d.summary.members + "</b> 台设备在线。");
+    conn.className = d.is_cached ? '' : 'up';
+    if (d.is_cached) setStatus('warn', 'status.cached', () => tr('banner.title'));
+    else setStatus('', 'lite.connected', () => `${d.summary.online}/${d.summary.members} ${tr('status.online')}`);
   }
 
-  function renderStale(msg) {
-    var conn = document.getElementById("conn");
+  function renderStale() {
     conn.className = "down";
-    conn.textContent = "连接失败";
-    setStatus("err", msg + " <b>当前显示的是最后一次有效快照，不代表实时状态。</b>");
+    setStatus('err', 'lite.failed', () => tr('lite.retry') + snapshot());
     if (!lastGood) { view.hidden = true; gate.hidden = false; }
   }
 
+  function snapshot() {
+    return lastGood && !view.hidden ? ' ' + tr('banner.snapshot', { version: lastGood.roster_version ?? lastGood.version }) : '';
+  }
+
+  function waitForLimit(response, failed) {
+    var value = (response.headers.get('Retry-After') || '').trim();
+    var now = Date.now();
+    var deadline = /^\d+$/.test(value) ? now + Number(value) * 1000
+      : /^[a-z]{3}, /i.test(value) ? Date.parse(value) : NaN;
+    retryAt = Number.isSafeInteger(deadline) ? Math.max(now + 1000, deadline) : now + POLL_MS;
+    conn.className = '';
+    if (failed) gate.hidden = false;
+    function tick() {
+      var delay = retryAt - Date.now();
+      if (delay <= 0) { poll(); return; }
+      setStatus('warn', 'status.rateLimited', () => tr(failed ? 'banner.tokenLimit' : 'banner.rateLimit') + ' ' +
+        tr('banner.retryIn', { seconds: Math.ceil(delay / 1000) }) + snapshot());
+      timer = setTimeout(tick, Math.min(delay, 1000));
+    }
+    tick();
+  }
+
   function poll() {
-    if (inflight) return;
+    if (inflight || Date.now() < retryAt) return;
+    clearTimeout(timer);
     inflight = true;
     var t = token();
+    var keepPolling = true;
     fetch("/api/mesh", { headers: t ? { "X-Panel-Token": t } : {}, cache: "no-store" })
       .then(function (r) {
+        if (r.status === 429) {
+          keepPolling = false;
+          return r.text().catch(function () { return ''; }).then(function (body) {
+            waitForLimit(r, body.trim() === 'too many failed token attempts');
+          });
+        }
         if (r.status === 401) {
-          document.getElementById("gatehint").textContent = "令牌不正确或已更换。";
+          keepPolling = false;
+          conn.className = '';
           gate.hidden = false; view.hidden = true;
-          setStatus("warn", "面板令牌未被接受。");
+          setStatus('warn', 'lite.required', () => tr('data.errCredentialRejected'));
           return;
         }
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
       })
       .then(function (d) { if (d) render(d); })
-      .catch(function (e) { renderStale("无法连接发现节点（" + e.message + "），正在重试…"); })
-      .then(function () { inflight = false; });
+      .catch(renderStale)
+      .finally(function () {
+        inflight = false;
+        if (keepPolling) timer = setTimeout(poll, POLL_MS);
+      });
   }
 
   document.getElementById("go").addEventListener("click", function () {
@@ -464,8 +557,7 @@
 
   var t = token();
   if (t) { document.getElementById("tok").value = t; poll(); }
-  else { gate.hidden = false; setStatus("", "等待面板令牌。"); }
-  setInterval(poll, POLL_MS);
+  else { gate.hidden = false; setStatus('', 'lite.required', () => tr('lite.wait')); }
 })();
 </script>
 </body>

@@ -1,6 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { MeshApiResponse, MeshMember } from '../data/meshSnapshots';
 import { memberDisplayName } from '../data/liveMesh';
+import { useLang } from '../i18n';
+import { MemberLegend, MemberStatus } from './MemberStatus';
+import { CopyValue, LocalTime, RttSparkline } from './DeviceReadings';
+import { cityLabel } from '../data/flag';
+import type { RttHistory } from '../data/rtt';
 import {
   Search,
   Globe,
@@ -9,21 +14,19 @@ import {
   CheckCircle2,
   AlertTriangle,
   Sliders,
-  ShieldCheck,
-  Box,
+  X,
   Layers,
   LayoutGrid,
   List,
   ArrowUp,
   ArrowDown,
   Radio,
-  Cpu,
-  Gauge,
 } from 'lucide-react';
 
 export type ColorSchemePreference = 'light' | 'dark' | 'system';
 
 interface MinimalistProbeDashboardProps {
+  history: RttHistory;
   meshData: MeshApiResponse;
   selectedTeamId?: string | null;
   onSelectTeam?: (teamId: string | null) => void;
@@ -41,53 +44,15 @@ interface MinimalistProbeDashboardProps {
 
 type ProbeLayoutMode = 'grid' | 'list';
 
-/**
- * Runtime telemetry for one device.
- *
- * cmesh does NOT collect any of this. The roster (`GET /api/mesh`) carries
- * identity, membership, liveness, endpoints and transport — no CPU, memory,
- * disk, traffic, SLA or packet loss. The prototype invented a table of those
- * numbers for five fake devices, fell back to it for every real member, and
- * jittered the values on a 1.5 s timer so they looked live. Every device card
- * therefore showed an uptime, an SLA and a traffic total that never happened
- * (doubao-cloud-vm-01, round 59). Moving fabricated numbers are worse than
- * none: they are indistinguishable from measurement.
- *
- * The type stays because the cards read it. Everything is optional, and
- * undefined means "not collected" — which is what the UI now says.
- */
 interface NodeRuntimeTelemetry {
-  // flag, osDistro and kernelArch stay OPTIONAL and are never populated: they
-  // were part of the invented table too (🇭🇰 HKG / Alpine 3.20 / Linux 6.6 ·
-  // x86_64). Leaving them undefined makes the cards render nothing where a
-  // guessed flag or distro used to appear.
-  flag?: string;
-  osDistro?: string;
-  kernelArch?: string;
-  uptimeStr?: string;
-  cpuCores?: number;
-  cpuPercent?: number;
-  memUsedGb?: number;
-  memTotalGb?: number;
-  diskUsedGb?: number;
-  diskTotalGb?: number;
   netUpMbps?: number;
   netDownMbps?: number;
   trafficUpGb?: number;
   trafficDownGb?: number;
-  load1?: number;
-  sparkline?: number[];
-  pingSeriesDirect?: number[];
-  pingSeriesAnchor?: number[];
-  pingSeriesRelay?: number[];
-  slaPercent?: number;
-  packetLossPercent?: number;
 }
 
-/** What the cards print where a value cmesh does not collect would go. */
-const NOT_COLLECTED = '未采集';
-
 export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> = ({
+  history,
   meshData,
   selectedTeamId = null,
   onSelectTeam,
@@ -102,6 +67,13 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
   ambientIntensity = 75,
   onChangeAmbientIntensity,
 }) => {
+  const { t: translate } = useLang();
+  const NOT_COLLECTED = translate('dash.unmeasured');
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 10000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [layoutMode, setLayoutMode] = useState<ProbeLayoutMode>('grid');
   // Empty, and it stays empty: cmesh collects no runtime telemetry, so there
   // is nothing to stream. The control that used to animate this is gone.
@@ -136,20 +108,9 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
     if (selectedTeamId === undefined || selectedTeamId === null) return;
     setTeamFilter(selectedTeamId);
   }, [selectedTeamId]);
-  const [showServiceMonitor, setShowServiceMonitor] = useState<boolean>(true);
   const [showTopologyStrip, setShowTopologyStrip] = useState<boolean>(false);
   const [showConfigAccordion, setShowConfigAccordion] = useState<boolean>(false);
   const [showDiagnosticsAccordion, setShowDiagnosticsAccordion] = useState<boolean>(false);
-  const [drilldownTab, setDrilldownTab] = useState<'ping_chart' | 'load_chart'>('ping_chart');
-
-  // Runtime telemetry is not collected by cmesh. The panel is read-only;
-  // operations belong to the CLI and do not get simulated here.
-
-  // There used to be a 1.5 s setInterval here that jittered the invented
-  // telemetry so it looked live. cmesh does not collect runtime metrics, and
-  // animating a fabrication is the worst version of it, so the loop is gone
-  // rather than emptied (doubao-cloud-vm-01, round 59).
-
   const onlineMembers = meshData.members.filter((m) => m.online);
   const offlineMembers = meshData.members.filter((m) => !m.online);
   const onlineCount = onlineMembers.length;
@@ -217,114 +178,9 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
   const textPrimaryClass = isDark ? 'text-slate-100' : 'text-slate-900';
   const dividerClass = isDark ? 'border-white/[0.09]' : 'border-slate-300/60';
 
-  // Progress bar color feedback (<70% cyan/emerald, 70%-88% amber warning, >=88% rose alert)
-  const getProgressBarColor = (pct: number, online: boolean) => {
-    if (!online) return isDark ? 'bg-slate-700' : 'bg-slate-300';
-    if (pct >= 88) return 'bg-rose-500';
-    if (pct >= 70) return 'bg-amber-500';
-    return 'bg-emerald-500';
-  };
-
-  const getDeviceStatusPresentation = (m: MeshMember) => {
-    const hasEndpoints = m.endpoints.length > 0;
-    if (!m.online) {
-      return {
-        glyph: '○',
-        label: '离线 (在册)',
-        dotClass: 'bg-slate-400',
-        tone: isDark ? 'text-slate-400' : 'text-slate-500',
-        transportText: '不可达 · 保留在名册',
-      };
-    }
-    if (m.is_anchor) {
-      return {
-        glyph: '◈',
-        label: '公网锚点',
-        dotClass: 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]',
-        tone: isDark ? 'text-sky-400' : 'text-sky-700',
-        transportText: '自托管锚点 (Direct)',
-      };
-    }
-    if (!hasEndpoints) {
-      return {
-        glyph: '◆',
-        label: '无入站端点',
-        dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]',
-        tone: isDark ? 'text-amber-400' : 'text-amber-700',
-        transportText: '仅出站连接 (Outbound)',
-      };
-    }
-    if (m.transport === 'relay') {
-      return {
-        glyph: '⇄',
-        label: '锚点中继',
-        dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]',
-        tone: isDark ? 'text-amber-400' : 'text-amber-700',
-        transportText: '受控加密中继 (Relay)',
-      };
-    }
-    return {
-      glyph: '●',
-      label: 'P2P 直连',
-      dotClass: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]',
-      tone: isDark ? 'text-emerald-400' : 'text-emerald-700',
-      transportText: '点对点直连 (Direct P2P)',
-    };
-  };
-
-  // The device's team chip text: team name when assigned, 未归属
-  // otherwise — the honest answer for an old device or a claim without a
-  // valid signed assignment.
   const teamLabelOf = (m: MeshMember): string =>
-    m.team_name || m.team_id || '未归属';
+    m.team_name || m.team_id || translate('dash.unassigned');
 
-  // Render lightweight SVG Sparkline
-  const renderSparkline = (
-    values: number[],
-    online: boolean,
-    accent: 'emerald' | 'sky' | 'amber'
-  ) => {
-    if (!online) {
-      return (
-        <svg viewBox="0 0 120 28" className="w-24 h-6 overflow-visible opacity-40">
-          <line
-            x1="0"
-            y1="22"
-            x2="120"
-            y2="22"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeDasharray="3 3"
-          />
-        </svg>
-      );
-    }
-    const max = Math.max(...values, 100);
-    const min = 0;
-    const pts = values
-      .map((v, idx) => {
-        const x = (idx / Math.max(1, values.length - 1)) * 120;
-        const y = 25 - ((v - min) / (max - min)) * 21;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
-
-    const strokeColor =
-      accent === 'sky' ? '#0284c7' : accent === 'amber' ? '#d97706' : '#10b981';
-
-    return (
-      <svg viewBox="0 0 120 28" className="w-24 h-6 overflow-visible">
-        <polyline
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth="1.85"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          points={pts}
-        />
-      </svg>
-    );
-  };
 
   const normalizedIntensity = Math.max(0, Math.min(1, ambientIntensity / 100));
   const speedMultiplier = Math.max(0.25, 0.4 + normalizedIntensity * 1.1);
@@ -417,7 +273,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
             <div className="flex items-center gap-2">
               <Radio className={`w-4 h-4 ${textMutedClass}`} />
               <span className={`text-xs font-bold tracking-tight ${textPrimaryClass}`}>
-                组网探针台
+                {translate('dash.title')}
               </span>
             </div>
 
@@ -427,9 +283,9 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                 telemetry it animated: there is no stream to enable. */}
             <span
               className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border ${subtleBgClass} ${textMutedClass}`}
-              title="cmesh 只上报身份/成员/存活/端点/传输；CPU、内存、磁盘、流量、SLA 一律未采集"
+              title={translate('dash.runtimeHint')}
             >
-              ○ 运行时指标：未采集
+              ○ {translate('dash.runtime')}
             </span>
           </div>
 
@@ -447,7 +303,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
-                <span>卡片矩阵</span>
+                <span>{translate('dash.grid')}</span>
               </button>
               <button
                 onClick={() => setLayoutMode('list')}
@@ -460,7 +316,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                 }`}
               >
                 <List className="w-3.5 h-3.5" />
-                <span>流式列表</span>
+                <span>{translate('dash.list')}</span>
               </button>
             </div>
           </div>
@@ -471,13 +327,13 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           {/* Hero Stat 1: Total & Online Nodes */}
           <div className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}>
             <div className="flex items-center justify-between text-xs">
-              <span className={textMutedClass}>在线节点 / 名册总数</span>
+              <span className={textMutedClass}>{translate('skeleton.slot1')}</span>
               <span
                 className={`font-mono text-[11px] font-semibold tabular-nums ${
                   isDark ? 'text-emerald-400' : 'text-emerald-700'
                 }`}
               >
-                ● {onlineRate == null ? '未同步' : `${onlineRate}% 在线率`}
+                ● {onlineRate == null ? translate('dash.unsynced') : `${onlineRate}%`}
               </span>
             </div>
             <div className="mt-2.5 flex items-baseline justify-between">
@@ -486,15 +342,15 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   {onlineMembers.length}
                 </span>
                 <span className={`text-base ${textMutedClass}`}>
-                  / {meshData.members.length} 台
+                  / {meshData.members.length}
                 </span>
               </div>
               <div className="text-xs font-mono tabular-nums flex items-center gap-2">
                 <span className={isDark ? 'text-emerald-400' : 'text-emerald-700 font-semibold'}>
-                  {onlineMembers.length} 在线
+                  {onlineMembers.length} {translate('status.online')}
                 </span>
                 <span className={textMutedClass}>·</span>
-                <span className={textMutedClass}>{offlineMembers.length} 离线</span>
+                <span className={textMutedClass}>{offlineMembers.length} {translate('status.offline')}</span>
               </div>
             </div>
             <div className="mt-3 h-1.5 w-full rounded-full overflow-hidden flex bg-slate-500/20">
@@ -508,10 +364,10 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           {/* Hero Stat 2: Real-Time Up/Down Bandwidth */}
           <div
             className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}
-            title="用户态加密流量 · 零 root / 零 TUN · 直连与中继聚合"
+
           >
             <div className="flex items-center justify-between text-xs">
-              <span className={textMutedClass}>全网实时上下行速率</span>
+              <span className={textMutedClass}>{translate('skeleton.slot2')}</span>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2 font-mono tabular-nums">
               <div>
@@ -521,7 +377,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   }`}
                 >
                   <ArrowUp className="w-3 h-3" />
-                  <span>出站</span>
+                  <span>{translate('dash.out')}</span>
                 </div>
                 <div className={`text-xl font-bold mt-0.5 ${textPrimaryClass}`}>
                   {/* ★ THE RENDER POINT.
@@ -547,7 +403,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   }`}
                 >
                   <ArrowDown className="w-3 h-3" />
-                  <span>入站</span>
+                  <span>{translate('dash.in')}</span>
                 </div>
                 <div className={`text-xl font-bold mt-0.5 ${textPrimaryClass}`}>
                   {/* The same guard, the same reason: a rate nobody reported
@@ -566,13 +422,13 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           {/* Hero Stat 3: Cumulative Monthly Traffic & P2P Ratio */}
           <div className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}>
             <div className="flex items-center justify-between text-xs">
-              <span className={textMutedClass}>累计总流量 & 通道结构</span>
+              <span className={textMutedClass}>{translate('skeleton.slot3')}</span>
               <span
                 className={`font-mono text-[11px] font-semibold tabular-nums ${
                   isDark ? 'text-sky-400' : 'text-sky-700'
                 }`}
               >
-                {directMembers.length} 直连 / {noEndpointMembers.length} 无端点
+                {directMembers.length} {translate('detail.direct')} / {noEndpointMembers.length} {translate('dash.noEndpoint')}
               </span>
             </div>
             <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
@@ -581,20 +437,20 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   ? NOT_COLLECTED
                   : `${((totalTrafficUpGb + totalTrafficDownGb) / 1024).toFixed(2)} TB`}
               </span>
-              <span className={`text-xs ${textMutedClass}`}>周期累计吞吐</span>
+              <span className={`text-xs ${textMutedClass}`}>{translate('dash.total')}</span>
             </div>
             <div
               className={`mt-2 text-[11px] font-mono tabular-nums flex items-center justify-between ${textMutedClass}`}
             >
-              <span>↑ 出站 {totalTrafficUpGb == null ? NOT_COLLECTED : `${(totalTrafficUpGb / 1024).toFixed(2)} TB`}</span>
-              <span>↓ 入站 {totalTrafficDownGb == null ? NOT_COLLECTED : `${(totalTrafficDownGb / 1024).toFixed(2)} TB`}</span>
+              <span>↑ {translate('dash.out')} {totalTrafficUpGb == null ? NOT_COLLECTED : `${(totalTrafficUpGb / 1024).toFixed(2)} TB`}</span>
+              <span>↓ {translate('dash.in')} {totalTrafficDownGb == null ? NOT_COLLECTED : `${(totalTrafficDownGb / 1024).toFixed(2)} TB`}</span>
             </div>
           </div>
 
           {/* Hero Stat 4: Self-Hosted Anchor & 3D Cockpit Jump */}
           <div className={`p-4 rounded-xl flex flex-col justify-between ${cardClass}`}>
             <div className="flex items-center justify-between text-xs">
-              <span className={textMutedClass}>自托管信任锚点</span>
+              <span className={textMutedClass}>{translate('skeleton.slot4')}</span>
               <span
                 className={`font-mono text-[11px] font-semibold ${
                   meshData.is_cached
@@ -606,26 +462,27 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                     : 'text-emerald-700'
                 }`}
               >
-                {meshData.is_cached ? '▲ 缓存快照' : '● 实时同步'}
+                {translate(meshData.is_cached ? 'status.cached' : 'status.live')}
               </span>
             </div>
             <div className={`mt-2 font-mono text-sm font-bold truncate ${textPrimaryClass}`}>
               {/* The fallbacks here used to be 'anchor-hk-01' and
                   '203.0.113.10:41820' — a device name and a public address that
                   belong to nobody. When the roster has no anchor, say so. */}
-              ◈ {anchorNode ? memberDisplayName(anchorNode) : '未发现锚点'}
-              {anchorNode?.geo_city ? ` (${anchorNode.geo_city.split(' ')[0]})` : ''}
+              {anchorNode && <MemberStatus member={anchorNode} compact />}{' '}
+              {anchorNode ? memberDisplayName(anchorNode) : translate('dash.noAnchor')}
+              {anchorNode?.geo_city ? ` (${cityLabel(anchorNode, translate)})` : ''}
             </div>
             <div className="mt-2.5 flex items-center justify-between gap-2">
               <span className={`text-[11px] font-mono tabular-nums truncate ${textMutedClass}`}>
-                {anchorNode ? anchorNode.endpoints[0] || '无入站端点 (仅出站)' : '—'}
+                {anchorNode ? anchorNode.endpoints[0] || translate('status.noEndpoint') : '—'}
               </span>
               <button
                 onClick={() => onSwitchTo3DCockpit(selectedZoneId, selectedDeviceId)}
                 className="px-2.5 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer shrink-0 shadow-xs"
               >
                 <Globe className="w-3.5 h-3.5" />
-                <span>3D 拓扑</span>
+                <span>{translate('dash.map')}</span>
               </button>
             </div>
           </div>
@@ -635,10 +492,10 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
         {(meshData.teams?.length ?? 0) > 0 && (
           <div className={`p-3 rounded-xl space-y-3 ${cardClass}`}>
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className={`font-mono text-[11px] tracking-wider mr-1 ${textMutedClass}`}>用户组</span>
+              <span className={`font-mono text-[11px] tracking-wider mr-1 ${textMutedClass}`}>{translate('dash.team')}</span>
               {[
-                { key: 'all', label: '全部组', unassigned: false },
-                { key: '__unassigned__', label: '未归属', unassigned: true },
+                { key: 'all', label: translate('dash.teams'), unassigned: false },
+                { key: '__unassigned__', label: translate('dash.unassigned'), unassigned: true },
               ].map((opt) => {
                 const row = meshData.teams?.find((t) => (opt.unassigned ? t.unassigned : false));
                 const count = opt.unassigned
@@ -691,12 +548,12 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                     }`}
                   >
                     <div className={`text-[11px] font-semibold truncate ${textPrimaryClass}`}>
-                      {t.team_name || t.team_id || '未归属'}
+                      {t.unassigned ? translate('dash.unassigned') : t.team_name || t.team_id}
                     </div>
                     <div className={`mt-1 flex items-baseline gap-2 text-xs ${textMutedClass}`}>
-                      <span className="font-mono tabular-nums">在册 {t.registered}</span>
-                      <span className="font-mono tabular-nums text-emerald-500">在线 {t.online}</span>
-                      <span className="font-mono tabular-nums text-slate-500">离线 {t.offline}</span>
+                      <span className="font-mono tabular-nums">{translate('detail.registered')} {t.registered}</span>
+                      <span className="font-mono tabular-nums text-emerald-500">{translate('status.online')} {t.online}</span>
+                      <span className="font-mono tabular-nums text-slate-500">{translate('status.offline')} {t.offline}</span>
                     </div>
                     {t.geo_summary ? (
                       <div className={`mt-1 text-[10px] truncate ${textMutedClass}`}>{t.geo_summary}</div>
@@ -724,7 +581,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   : `${textMutedClass} hover:${textPrimaryClass}`
               }`}
             >
-              全部区域 ({meshData.members.length})
+              {translate('dash.zones')} ({meshData.members.length})
             </button>
             {meshData.zones.map((z) => {
               const zCount = meshData.members.filter((m) => m.zone_id === z.zone_id).length;
@@ -759,7 +616,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索节点 / 地区 / IP..."
+                placeholder={translate('dash.search')}
                 className={`pl-8 pr-3 py-1 text-xs rounded-lg border font-mono focus:outline-none focus:border-sky-500 w-44 ${
                   isDark
                     ? 'bg-slate-900/60 border-white/15 text-slate-100 placeholder:text-slate-400'
@@ -771,10 +628,10 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
             <div className={`flex items-center gap-1 p-1 rounded-lg text-xs ${subtleBgClass}`}>
               {(
                 [
-                  { key: 'all', label: '全部' },
-                  { key: 'online', label: '在线' },
-                  { key: 'offline', label: '离线' },
-                  { key: 'no_endpoint', label: '无端点' },
+                  { key: 'all', label: translate('dash.all') },
+                  { key: 'online', label: translate('status.online') },
+                  { key: 'offline', label: translate('status.offline') },
+                  { key: 'no_endpoint', label: translate('dash.noEndpoint') },
                 ] as const
               ).map((tab) => (
                 <button
@@ -797,7 +654,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
               onClick={() => setShowTopologyStrip(!showTopologyStrip)}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${subtleBgClass} ${textMutedClass} hover:${textPrimaryClass}`}
             >
-              {showTopologyStrip ? '收起拓扑简图' : '2D 拓扑简图'}
+              {showTopologyStrip ? translate('dash.hide2d') : translate('dash.show2d')}
             </button>
           </div>
         </div>
@@ -812,22 +669,19 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                 <Layers className="w-4 h-4 text-sky-500" />
                 <span
                   className={`font-semibold ${textPrimaryClass} cursor-help`}
-                  title="点击任意节点可展开右侧下钻详情"
+                  title={translate('dash.details')}
                 >
-                  2D 组网连通关系简图
+                  {translate('dash.topology')}
                 </span>
               </div>
               <div
                 className={`flex flex-wrap items-center gap-4 text-[11px] font-mono ${textMutedClass}`}
               >
-                <span>─── 实线: 直连</span>
-                <span>- - - 虚线: 中继 / 仅出站</span>
+                <MemberLegend />
               </div>
             </div>
             <div className="mt-3 grid grid-cols-1 md:grid-cols-5 gap-2.5">
               {meshData.members.map((m) => {
-                const st = getDeviceStatusPresentation(m);
-                const t: NodeRuntimeTelemetry = telemetryMap[m.device_id] || {};
                 const isSel = selectedDeviceId === m.device_id;
                 return (
                   <button
@@ -844,12 +698,12 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                   >
                     <div className="flex items-center justify-between text-xs font-mono">
                       <span className={`font-bold truncate ${textPrimaryClass}`}>
-                        {t.flag} {memberDisplayName(m)}
+                        {memberDisplayName(m)}
                       </span>
-                      <span className={st.tone}>{st.glyph}</span>
+                      <MemberStatus member={m} compact />
                     </div>
                     <div className={`text-[11px] font-mono mt-1 truncate ${textMutedClass}`}>
-                      {m.endpoints[0] || 'endpoints: [] (仅出站)'}
+                      {cityLabel(m, translate)} · {m.endpoints[0] || translate('status.noEndpoint')}
                     </div>
                   </button>
                 );
@@ -858,861 +712,88 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
           </div>
         )}
 
-        {/* ================= 2. CORE NODE MATRIX (GRID) / STREAM LIST + DRILL-DOWN DRAWER ================= */}
-        <div className="flex flex-col xl:flex-row items-start gap-5">
-          {/* Left / Main Area: Grid Matrix or Stream List */}
-          <div className="flex-1 w-full space-y-4">
-            {layoutMode === 'grid' ? (
-              /* ---------- EDGE-LIT GLASSMORPHISM BENTO CARDS (GRID MATRIX) ---------- */
-              <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
-                {filteredMembers.map((member) => {
-                  const st = getDeviceStatusPresentation(member);
-                  const t: NodeRuntimeTelemetry = telemetryMap[member.device_id] || {};
-                  const isSelected = selectedDeviceId === member.device_id;
-                  // ★ THE COLLAPSE. cmesh collects no runtime telemetry today
-                  // (the map above stays empty by design), so the full
-                  // CPU/RAM/DISK/速度/累计流量 block rendered five 未采集
-                  // labels per card and drowned the facts the card DOES
-                  // have: state, endpoints, RTT. A member with no telemetry
-                  // entry gets ONE honest line instead; the bars come back
-                  // the moment a telemetry entry exists for it.
-                  const hasTelemetry = telemetryMap[member.device_id] != null;
-                  // Percentages are only meaningful when both halves exist.
-                  const memPct =
-                    member.online && t.memUsedGb != null && t.memTotalGb
-                      ? Math.round((t.memUsedGb / t.memTotalGb) * 100)
-                      : null;
-                  const diskPct =
-                    t.diskUsedGb != null && t.diskTotalGb
-                      ? Math.round((t.diskUsedGb / t.diskTotalGb) * 100)
-                      : null;
-                  const cpuPct = member.online ? t.cpuPercent : 0;
-                  const rttSeries = t.pingSeriesDirect ?? [];
-                  const latestRtt = rttSeries.length ? rttSeries[rttSeries.length - 1] : null;
-
+        <div className="flex flex-col-reverse xl:flex-row items-start gap-5">
+          <div className="min-w-0 w-full flex-1">
+            {filteredMembers.length === 0 ? (
+              <p className={`p-6 text-center text-sm ${textMutedClass}`}>{translate('dash.empty')}</p>
+            ) : (
+              <div className={layoutMode === 'grid'
+                ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-3'
+                : `divide-y divide-slate-400/20 rounded-lg ${cardClass}`}>
+                {filteredMembers.map(member => {
+                  const selected = selectedDeviceId === member.device_id;
+                  const list = layoutMode === 'list';
                   return (
-                    <div
-                      key={member.device_id}
-                      onClick={() => {
-                        onSelectZone(member.zone_id);
-                        onSelectDevice(isSelected ? null : member.device_id);
-                      }}
-                      className={`rounded-xl p-4 transition-all duration-200 cursor-pointer flex flex-col justify-between ${cardClass} ${
-                        isSelected
-                          ? 'ring-2 ring-sky-500'
-                          : !member.online
-                          ? 'opacity-75 hover:opacity-100'
-                          : 'hover:-translate-y-0.5'
-                      }`}
-                    >
-                      {/* 1. Card Header: Flag + Node Name + Distro | Breathing Status Dot + Uptime */}
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-base leading-none" aria-hidden="true">
-                                {t.flag}
-                              </span>
-                              <span
-                                className={`font-mono text-sm font-bold truncate ${textPrimaryClass}`}
-                              >
-                                {memberDisplayName(member)}
-                              </span>
-                              {member.is_anchor && (
-                                <span
-                                  className={`text-[10px] font-mono font-semibold ${
-                                    isDark ? 'text-sky-400' : 'text-sky-700'
-                                  }`}
-                                >
-                                  [ANCHOR]
-                                </span>
-                              )}
-                              {member.is_local && (
-                                <span
-                                  className={`text-[10px] font-mono font-semibold ${
-                                    isDark ? 'text-emerald-400' : 'text-emerald-700'
-                                  }`}
-                                >
-                                  [本地]
-                                </span>
-                              )}
-                            </div>
-                            <div
-                              className={`text-[11px] font-mono mt-1 flex items-center gap-1.5 truncate ${textMutedClass}`}
-                            >
-                              <span>{t.osDistro}</span>
-                              <span>·</span>
-                              <span>{member.geo_city.split(' ')[0]}</span>
-                              <span>·</span>
-                              <span>组 {teamLabelOf(member)}</span>
-                              <span>·</span>
-                              <span>{member.alias}</span>
-                            </div>
-                          </div>
-
-                          {/* Right: Breathing Status Indicator + Uptime */}
-                          <div className="text-right shrink-0">
-                            <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold">
-                              <span className={`w-2 h-2 rounded-full ${st.dotClass}`} />
-                              <span className={st.tone}>
-                                {st.glyph} {st.label}
-                              </span>
-                            </div>
-                            <div
-                              className={`text-[11px] font-mono tabular-nums mt-0.5 ${textMutedClass}`}
-                            >
-                              {member.online
-                                ? `在线 ${t.uptimeStr ?? '未采集'}`
-                                : (t.uptimeStr ?? '—')}
-                            </div>
-                          </div>
+                    <article key={member.device_id} className={`min-w-0 grid gap-3 p-3.5 items-center text-xs ${
+                      list ? 'lg:grid-cols-[1.2fr_1fr_1fr_auto]' : `rounded-lg ${cardClass}`
+                    } ${selected ? 'ring-1 ring-sky-500' : ''}`}>
+                      <button type="button" aria-expanded={selected} title={translate('dash.details')}
+                        onClick={() => onSelectDevice(selected ? null : member.device_id)}
+                        className="text-left min-w-0 cursor-pointer hover:text-sky-500 space-y-1.5">
+                        <div className="flex items-center gap-2 justify-between">
+                          <span className="truncate text-sm font-semibold" title={memberDisplayName(member)}>{memberDisplayName(member)}</span>
+                          <MemberStatus member={member} />
                         </div>
-
-                        {/* 2. Core Resource Progress Bars (CPU / RAM / Disk) —
-                            collapsed to one line while the member reports no
-                            telemetry (see THE COLLAPSE above). */}
-                        {hasTelemetry ? (
-                        <div className="mt-4 space-y-2.5">
-                          {/* CPU Bar */}
-                          <div>
-                            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums mb-1">
-                              <span className={`flex items-center gap-1 ${textMutedClass}`}>
-                                <Cpu className="w-3 h-3" />
-                                <span>
-                                  CPU{t.cpuCores != null ? ` (${t.cpuCores}C)` : ''}
-                                </span>
-                              </span>
-                              <span
-                                className={
-                                  cpuPct == null
-                                    ? textMutedClass
-                                    : cpuPct >= 85
-                                    ? 'text-rose-500 font-bold'
-                                    : cpuPct >= 70
-                                    ? 'text-amber-500 font-semibold'
-                                    : textPrimaryClass
-                                }
-                              >
-                                {!member.online
-                                  ? '—'
-                                  : cpuPct == null
-                                  ? NOT_COLLECTED
-                                  : `${cpuPct}%`}
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-full rounded-full bg-slate-500/20 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(
-                                  cpuPct ?? 0,
-                                  member.online
-                                )}`}
-                                style={{ width: `${cpuPct ?? 0}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* RAM & Disk Side-by-Side */}
-                          <div className="grid grid-cols-2 gap-3">
-                            <div>
-                              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums mb-1">
-                                <span className={textMutedClass}>RAM</span>
-                                <span className={textPrimaryClass}>
-                                  {member.online && t.memUsedGb != null && t.memTotalGb
-                                    ? `${t.memUsedGb.toFixed(1)}/${t.memTotalGb}G`
-                                    : member.online
-                                    ? NOT_COLLECTED
-                                    : '—'}
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-full rounded-full bg-slate-500/20 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(
-                                    memPct ?? 0,
-                                    member.online
-                                  )}`}
-                                  style={{ width: `${memPct ?? 0}%` }}
-                                />
-                              </div>
-                            </div>
-
-                            <div>
-                              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums mb-1">
-                                <span className={textMutedClass}>DISK</span>
-                                <span className={textPrimaryClass}>
-                                  {diskPct == null ? NOT_COLLECTED : `${diskPct}%`}
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-full rounded-full bg-slate-500/20 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(
-                                    diskPct ?? 0,
-                                    true
-                                  )}`}
-                                  style={{ width: `${diskPct ?? 0}%` }}
-                                />
-                              </div>
-                            </div>
-                          </div>
+                        <div className={`flex items-center flex-wrap justify-between gap-1 ${textMutedClass}`}>
+                          <span className="break-words">{cityLabel(member, translate)}</span>
+                          <LocalTime member={member} now={now} />
                         </div>
-                        ) : (
-                          <div className={`mt-3.5 pt-3 border-t ${dividerClass}`}>
-                            <span
-                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-mono ${subtleBgClass} ${textMutedClass} cursor-help`}
-                              title="运行时指标未采集 · cmesh 不采集节点遥测（身份 / 存活 / 端点 / 传输照常上报）"
-                            >
-                              <Cpu className="w-3 h-3 shrink-0" />
-                              <span>{NOT_COLLECTED}</span>
-                            </span>
-                          </div>
-                        )}
-
-                        {/* 3. Network Speed + Sparkline. Offline, uncollected and
-                            zero all read differently on purpose: rendering an
-                            absent measurement as "0.0 MB/s" would claim we
-                            measured an idle link. This section rides the same
-                            collapse: without a telemetry entry there is no
-                            speed, no sparkline and no 累计流量 row to show. */}
-                        {hasTelemetry && (
-                        <div
-                          className={`mt-3.5 pt-3 border-t flex items-center justify-between gap-2 ${dividerClass}`}
-                        >
-                          <div className="space-y-0.5 font-mono tabular-nums text-xs">
-                            <div className="flex items-center gap-3">
-                              <span
-                                className={`font-semibold ${
-                                  isDark ? 'text-sky-400' : 'text-sky-700'
-                                }`}
-                              >
-                                ↑{' '}
-                                {!member.online
-                                  ? '—'
-                                  : t.netUpMbps != null
-                                  ? `${t.netUpMbps.toFixed(1)} MB/s`
-                                  : NOT_COLLECTED}
-                              </span>
-                              <span
-                                className={`font-semibold ${
-                                  isDark ? 'text-emerald-400' : 'text-emerald-700'
-                                }`}
-                              >
-                                ↓{' '}
-                                {!member.online
-                                  ? '—'
-                                  : t.netDownMbps != null
-                                  ? `${t.netDownMbps.toFixed(1)} MB/s`
-                                  : NOT_COLLECTED}
-                              </span>
-                            </div>
-                            <div className={`text-[11px] ${textMutedClass}`}>
-                              {t.trafficUpGb != null && t.trafficDownGb != null
-                                ? `累计 ↑${t.trafficUpGb.toFixed(0)}G / ↓${t.trafficDownGb.toFixed(
-                                    0
-                                  )}G`
-                                : `累计流量 ${NOT_COLLECTED}`}
-                            </div>
-                          </div>
-
-                          {/* Embedded SVG Sparkline */}
-                          <div className="flex flex-col items-end">
-                            {renderSparkline(
-                              t.sparkline ?? [],
-                              member.online,
-                              member.is_anchor
-                                ? 'sky'
-                                : member.endpoints.length === 0
-                                ? 'amber'
-                                : 'emerald'
-                            )}
-                            <span className={`text-[10px] font-mono tabular-nums ${textMutedClass}`}>
-                              {!member.online
-                                ? '离线'
-                                : latestRtt != null
-                                ? `RTT ~${latestRtt}ms`
-                                : `RTT ${NOT_COLLECTED}`}
-                            </span>
-                          </div>
+                        <div className={`truncate text-[11px] ${textMutedClass}`}>
+                          {[member.is_anchor && translate('status.anchor'), member.is_local && translate('common.local'), teamLabelOf(member), member.alias].filter(Boolean).join(' · ')}
                         </div>
-                        )}
+                      </button>
+                      <RttSparkline member={member} history={history} />
+                      <div className={`min-w-0 flex flex-col items-start [&>button]:max-w-full ${textMutedClass}`}>
+                        <CopyValue value={member.device_id} kind="id" />
+                        {member.endpoints.length ? member.endpoints.map(ep => <CopyValue key={ep} value={ep} kind="endpoint" />)
+                          : <span className="py-1" title={translate('status.noEndpointHint')}>{translate('status.noEndpoint')}</span>}
                       </div>
-
-                      {/* 4. cmesh Networking Footer: Endpoint + Quick Probe Actions */}
-                      <div
-                        className={`mt-3 pt-2.5 border-t flex items-center justify-between gap-2 text-[11px] font-mono ${dividerClass}`}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <span className={`truncate tabular-nums ${textMutedClass}`}>
-                          {member.endpoints.length > 0
-                            ? member.endpoints[0]
-                            : '◆ 未公告入站端点 (仅出站)'}
-                        </span>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            onClick={() => onSwitchTo3DCockpit(member.zone_id, member.device_id)}
-                            className={`px-2 py-0.5 rounded-md border transition-colors cursor-pointer ${
-                              isDark
-                                ? 'border-white/15 hover:border-sky-400 text-slate-200 hover:text-sky-300'
-                                : 'border-slate-300/80 bg-white/60 hover:border-sky-600 text-slate-700 hover:text-sky-700'
-                            }`}
-                          >
-                            3D定位
-                          </button>
-                        </div>
+                      <div className={`flex items-center justify-between gap-3 ${list ? 'lg:flex-col' : `border-t pt-2 ${dividerClass}`}`}>
+                        <button className="cursor-pointer hover:underline" onClick={() => onSelectDevice(selected ? null : member.device_id)}>
+                          {translate(selected ? 'common.close' : 'dash.details')}
+                        </button>
+                        <button className="cursor-pointer inline-flex items-center gap-1 text-sky-500 hover:underline"
+                          onClick={() => onSwitchTo3DCockpit(member.zone_id, member.device_id)}>
+                          <Globe size={14} />{translate('dash.locate')}
+                        </button>
                       </div>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
-            ) : (
-              /* ---------- COMPACT STREAM LIST VIEW (LIST VIEW) ---------- */
-              <div className={`rounded-xl overflow-hidden ${cardClass}`}>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr
-                        className={`border-b text-[11px] font-mono font-semibold ${dividerClass} ${textMutedClass}`}
-                      >
-                        <th className="py-2.5 px-3.5">状态</th>
-                        <th className="py-2.5 px-3.5">节点名称 / 地区</th>
-                        <th className="py-2.5 px-3.5">运行时 / 系统</th>
-                        <th className="py-2.5 px-3.5">在线时长</th>
-                        <th className="py-2.5 px-3.5">CPU</th>
-                        <th className="py-2.5 px-3.5">内存 (RAM)</th>
-                        <th className="py-2.5 px-3.5">实时网络 (↑/↓)</th>
-                        <th className="py-2.5 px-3.5">组网端点</th>
-                        <th className="py-2.5 px-3.5 text-right">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody className={`divide-y text-xs font-mono ${dividerClass}`}>
-                      {filteredMembers.map((member) => {
-                        const st = getDeviceStatusPresentation(member);
-                        const t: NodeRuntimeTelemetry = telemetryMap[member.device_id] || {};
-                        const isSelected = selectedDeviceId === member.device_id;
-                        const cpuPct = member.online ? t.cpuPercent : 0;
-                        const memPct =
-                          member.online && t.memUsedGb != null && t.memTotalGb
-                            ? Math.round((t.memUsedGb / t.memTotalGb) * 100)
-                            : null;
-
-                        return (
-                          <tr
-                            key={member.device_id}
-                            onClick={() => {
-                              onSelectZone(member.zone_id);
-                              onSelectDevice(isSelected ? null : member.device_id);
-                            }}
-                            className={`transition-colors cursor-pointer ${
-                              isSelected
-                                ? 'bg-sky-500/15'
-                                : isDark
-                                ? 'hover:bg-white/[0.04]'
-                                : 'hover:bg-white/60'
-                            }`}
-                          >
-                            <td className="py-2.5 px-3.5 whitespace-nowrap">
-                              <span
-                                className={`inline-flex items-center gap-1.5 font-semibold ${st.tone}`}
-                              >
-                                <span className={`w-2 h-2 rounded-full ${st.dotClass}`} />
-                                <span>
-                                  {st.glyph} {st.label}
-                                </span>
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3.5 whitespace-nowrap">
-                              <div className={`font-bold ${textPrimaryClass}`}>
-                                {t.flag} {memberDisplayName(member)}
-                              </div>
-                              <div className={`text-[10px] ${textMutedClass}`}>
-                                {member.geo_city} · 组 {teamLabelOf(member)}
-                              </div>
-                            </td>
-                            <td className={`py-2.5 px-3.5 whitespace-nowrap ${textMutedClass}`}>
-                              {t.osDistro}
-                            </td>
-                            <td
-                              className={`py-2.5 px-3.5 whitespace-nowrap tabular-nums ${textMutedClass}`}
-                            >
-                              {t.uptimeStr}
-                            </td>
-                            <td className="py-2.5 px-3.5 whitespace-nowrap w-28">
-                              <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
-                                <span>
-                                  {!member.online
-                                    ? '—'
-                                    : cpuPct == null
-                                    ? NOT_COLLECTED
-                                    : `${cpuPct}%`}
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-20 rounded-full bg-slate-500/20 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(
-                                    cpuPct ?? 0,
-                                    member.online
-                                  )}`}
-                                  style={{ width: `${cpuPct ?? 0}%` }}
-                                />
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3.5 whitespace-nowrap w-28">
-                              <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
-                                <span>
-                                  {!member.online
-                                    ? '—'
-                                    : memPct == null
-                                    ? NOT_COLLECTED
-                                    : `${memPct}%`}
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-20 rounded-full bg-slate-500/20 overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(
-                                    memPct ?? 0,
-                                    member.online
-                                  )}`}
-                                  style={{ width: `${memPct ?? 0}%` }}
-                                />
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3.5 whitespace-nowrap tabular-nums">
-                              <span className={isDark ? 'text-sky-400' : 'text-sky-700 font-semibold'}>
-                                ↑{!member.online ? '—' : t.netUpMbps != null ? t.netUpMbps.toFixed(1) : NOT_COLLECTED}M
-                              </span>{' '}
-                              <span
-                                className={
-                                  isDark ? 'text-emerald-400' : 'text-emerald-700 font-semibold'
-                                }
-                              >
-                                ↓{!member.online ? '—' : t.netDownMbps != null ? t.netDownMbps.toFixed(1) : NOT_COLLECTED}M
-                              </span>
-                            </td>
-                            <td
-                              className={`py-2.5 px-3.5 whitespace-nowrap tabular-nums ${textMutedClass}`}
-                            >
-                              {member.endpoints[0] || '无入站端点'}
-                            </td>
-                            <td
-                              className="py-2.5 px-3.5 whitespace-nowrap text-right"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                onClick={() =>
-                                  onSwitchTo3DCockpit(member.zone_id, member.device_id)
-                                }
-                                className={`px-2 py-0.5 rounded-md border text-[11px] cursor-pointer ${
-                                  isDark
-                                    ? 'border-sky-400/40 text-sky-300 hover:bg-sky-500/15'
-                                    : 'border-sky-600/40 text-sky-700 hover:bg-sky-50'
-                                }`}
-                              >
-                                3D 定位
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             )}
-
-            {/* ================= 3. BOTTOM SERVICE AVAILABILITY & MULTI-PATH PING MONITOR (底部服务拨测区) */}
-            <div className={`rounded-xl overflow-hidden ${cardClass}`}>
-              <button
-                onClick={() => setShowServiceMonitor(!showServiceMonitor)}
-                className={`w-full px-4 py-3 flex items-center justify-between text-xs font-semibold cursor-pointer ${
-                  isDark ? 'hover:bg-white/[0.02]' : 'hover:bg-white/40'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <Gauge className={`w-4 h-4 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                  <span className={textPrimaryClass}>可用性拨测 · 锚点心跳 / RTT / 丢包率</span>
-                </div>
-                <div className={`flex items-center gap-2 font-mono text-[11px] ${textMutedClass}`}>
-                  {showServiceMonitor ? (
-                    <ChevronUp className="w-4 h-4" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4" />
-                  )}
-                </div>
-              </button>
-
-              {showServiceMonitor && (
-                <div className={`p-4 border-t space-y-2.5 ${dividerClass}`}>
-                  {meshData.members.map((m) => {
-                    const t: NodeRuntimeTelemetry = telemetryMap[m.device_id] || {};
-                    const pingSeries = t.pingSeriesDirect ?? [];
-                    // No samples means no average. Showing 0 ms would read as
-                    // a perfect link; the honest answer is "not measured".
-                    const avgRtt = pingSeries.length
-                      ? Math.round(pingSeries.reduce((a, b) => a + b, 0) / pingSeries.length)
-                      : null;
-                    return (
-                      <div
-                        key={m.device_id}
-                        className={`p-3 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3 ${subtleBgClass}`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-[210px]">
-                          <span>{t.flag}</span>
-                          <div>
-                            <div className={`text-xs font-mono font-bold ${textPrimaryClass}`}>
-                              {memberDisplayName(m)}
-                            </div>
-                            <div className={`text-[11px] font-mono ${textMutedClass}`}>
-                              {/* The old labels named a fixed geography
-                                  ("香港锚点信标 (UDP 41820)") regardless of what
-                                  the device actually is — cmesh does not know
-                                  where it is, and the port was the prototype's. */}
-                              {m.is_anchor
-                                ? '锚点（本部署）'
-                                : m.endpoints.length > 0
-                                ? '已公告入站端点 · 可直连'
-                                : '无入站端点 · 仅出站'}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* 12-Slot Availability & Latency Micro-Bars. With no
-                            samples the row is empty rather than 12 fabricated
-                            bars. */}
-                        <div className="flex items-center gap-1 flex-1 max-w-md">
-                          {(t.pingSeriesDirect ?? []).map((rtt, idx) => {
-                            const barColor = !m.online
-                              ? 'bg-slate-500/35'
-                              : rtt > 65
-                              ? 'bg-amber-400'
-                              : 'bg-emerald-500';
-                            return (
-                              <div
-                                key={idx}
-                                title={`${memberDisplayName(m)}: ${m.online ? `${rtt} ms` : '离线'}`}
-                                className={`h-4 flex-1 rounded-xs transition-all duration-300 ${barColor}`}
-                              />
-                            );
-                          })}
-                        </div>
-
-                        <div className="flex items-center gap-4 font-mono text-xs tabular-nums shrink-0">
-                          {t.slaPercent == null &&
-                          t.packetLossPercent == null &&
-                          avgRtt == null ? (
-                            <span
-                              className={`text-[10px] font-mono ${textMutedClass} cursor-help`}
-                              title="SLA / 丢包 / RTT 序列均未采集 · cmesh 不采集节点遥测（身份 / 存活 / 端点 / 传输照常上报）"
-                            >
-                              SLA / 丢包 / RTT {NOT_COLLECTED}
-                            </span>
-                          ) : (
-                            <>
-                              <div>
-                                <span className={textMutedClass}>SLA: </span>
-                                <span className={textMutedClass}>
-                                  {t.slaPercent != null ? `${t.slaPercent}%` : NOT_COLLECTED}
-                                </span>
-                              </div>
-                              <div>
-                                <span className={textMutedClass}>丢包: </span>
-                                <span
-                                  className={
-                                    t.packetLossPercent != null && t.packetLossPercent > 0.5
-                                      ? 'text-amber-500'
-                                      : textPrimaryClass
-                                  }
-                                >
-                                  {!m.online
-                                    ? '—'
-                                    : t.packetLossPercent != null
-                                    ? `${t.packetLossPercent}%`
-                                    : NOT_COLLECTED}
-                                </span>
-                              </div>
-                              <div className="w-20 text-right">
-                                <span className={textMutedClass}>RTT: </span>
-                                <span className={`font-bold ${textPrimaryClass}`}>
-                                  {!m.online
-                                    ? '离线'
-                                    : avgRtt != null
-                                    ? `${avgRtt}ms`
-                                    : NOT_COLLECTED}
-                                </span>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
           </div>
-
-          {/* ================= 4. DRILL-DOWN DRAWER (点击节点展开下钻详情与三路延迟对比曲线) ================= */}
-          {selectedDevice &&
-            (() => {
-              const t =
-                telemetryMap[selectedDevice.device_id] || {};
-              return (
-                <aside
-                  className={`w-full xl:w-[440px] shrink-0 rounded-xl overflow-hidden ${cardClass}`}
-                >
-                  {/* Drawer Header */}
-                  <div
-                    className={`px-4 py-3 border-b flex items-center justify-between ${dividerClass}`}
-                  >
-                    <div className="flex items-center gap-2 text-xs font-mono font-bold">
-                      <Box className="w-4 h-4 text-sky-500" />
-                      <span className={textPrimaryClass}>
-                        {t.flag} {memberDisplayName(selectedDevice)} · 节点下钻详情
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() =>
-                          onSwitchTo3DCockpit(selectedDevice.zone_id, selectedDevice.device_id)
-                        }
-                        className={`text-xs hover:underline font-medium flex items-center gap-1 cursor-pointer ${
-                          isDark ? 'text-sky-400' : 'text-sky-700'
-                        }`}
-                      >
-                        <Globe className="w-3.5 h-3.5" />
-                        <span>3D 定位</span>
-                      </button>
-                      <button
-                        onClick={() => onSelectDevice(null)}
-                        className={`text-xs pl-2 border-l cursor-pointer ${dividerClass} ${textMutedClass} hover:${textPrimaryClass}`}
-                      >
-                        关闭
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="p-4 space-y-4">
-                    {/* Identity & Online Toggle */}
-                    <div
-                      className={`flex items-start justify-between gap-2 pb-3 border-b ${dividerClass}`}
-                    >
-                      <div>
-                        <div className={`text-[11px] font-mono ${textMutedClass}`}>
-                          {selectedDevice.device_id} · {selectedDevice.geo_city}
-                        </div>
-                        <div className={`text-base font-bold font-mono mt-0.5 ${textPrimaryClass}`}>
-                          {memberDisplayName(selectedDevice)}
-                        </div>
-                        <div className={`text-xs mt-0.5 ${textMutedClass}`}>
-                          {t.osDistro && t.kernelArch ? `${t.osDistro} (${t.kernelArch})` : NOT_COLLECTED}
-                        </div>
-                      </div>
-                      <span
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border ${subtleBgClass} ${textMutedClass} cursor-help`}
-                        title="此面板只读展示实时名册与连接状态。RTT、消息、文件和远程命令请使用 cmesh CLI；浏览器动作接口尚未提供。"
-                      >
-                        只读名册
-                      </span>
-                    </div>
-
-                    {/* Drill-down Multi-Line Chart (3-Route Ping Comparison vs Resource Load) */}
-                    <div className={`p-3 rounded-xl space-y-2.5 ${subtleBgClass}`}>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className={`font-semibold ${textPrimaryClass}`}>
-                          {drilldownTab === 'ping_chart' ? '三路 RTT 对比 (ms)' : 'CPU 负载 (%)'}
-                        </span>
-                        <div className="flex items-center gap-1 text-[11px] font-mono">
-                          <button
-                            onClick={() => setDrilldownTab('ping_chart')}
-                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
-                              drilldownTab === 'ping_chart'
-                                ? 'bg-sky-500/20 text-sky-500 font-semibold'
-                                : textMutedClass
-                            }`}
-                          >
-                            三路延迟
-                          </button>
-                          <button
-                            onClick={() => setDrilldownTab('load_chart')}
-                            className={`px-2 py-0.5 rounded-md cursor-pointer ${
-                              drilldownTab === 'load_chart'
-                                ? 'bg-sky-500/20 text-sky-500 font-semibold'
-                                : textMutedClass
-                            }`}
-                          >
-                            CPU 负载
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* SVG Multi-Line Chart */}
-                      <div className="pt-1">
-                        {drilldownTab === 'ping_chart' ? (
-                          <div>
-                            <svg viewBox="0 0 320 96" className="w-full h-24 overflow-visible">
-                              <line
-                                x1="0"
-                                y1="20"
-                                x2="320"
-                                y2="20"
-                                stroke="currentColor"
-                                strokeOpacity="0.1"
-                              />
-                              <line
-                                x1="0"
-                                y1="50"
-                                x2="320"
-                                y2="50"
-                                stroke="currentColor"
-                                strokeOpacity="0.1"
-                              />
-                              <line
-                                x1="0"
-                                y1="80"
-                                x2="320"
-                                y2="80"
-                                stroke="currentColor"
-                                strokeOpacity="0.1"
-                              />
-                              {selectedDevice.online &&
-                                (() => {
-                                  const direct = t.pingSeriesDirect ?? [];
-                                  const anchor = t.pingSeriesAnchor ?? [];
-                                  const relay = t.pingSeriesRelay ?? [];
-                                  // No samples means no chart. Drawing a flat
-                                  // line at an invented baseline is still a
-                                  // fabricated measurement.
-                                  if (!direct.length && !anchor.length && !relay.length) {
-                                    return null;
-                                  }
-                                  const maxVal = Math.max(...direct, ...anchor, ...relay, 80);
-                                  const toPts = (arr: number[]) =>
-                                    arr
-                                      .map((v, i) => {
-                                        const x = arr.length > 1 ? (i / (arr.length - 1)) * 320 : 0;
-                                        const y = 86 - (v / maxVal) * 72;
-                                        return `${x.toFixed(1)},${y.toFixed(1)}`;
-                                      })
-                                      .join(' ');
-                                  return (
-                                    <>
-                                      {direct.length > 0 && (
-                                        <polyline
-                                          fill="none"
-                                          stroke="#10b981"
-                                          strokeWidth="2"
-                                          points={toPts(direct)}
-                                        />
-                                      )}
-                                      {anchor.length > 0 && (
-                                        <polyline
-                                          fill="none"
-                                          stroke="#0284c7"
-                                          strokeWidth="2"
-                                          points={toPts(anchor)}
-                                        />
-                                      )}
-                                      {relay.length > 0 && (
-                                        <polyline
-                                          fill="none"
-                                          stroke="#d97706"
-                                          strokeWidth="1.75"
-                                          strokeDasharray="4 3"
-                                          points={toPts(relay)}
-                                        />
-                                      )}
-                                    </>
-                                  );
-                                })()}
-                            </svg>
-                            <div className="flex items-center justify-between text-[11px] font-mono tabular-nums pt-1">
-                              {/* The three lanes were labelled "欧洲直连 / 香港锚点 /
-                                  中继通道" — names from the prototype's fictional
-                                  topology, shown for real devices that may be
-                                  none of those things. */}
-                              <span
-                                className={`${textMutedClass} cursor-help`}
-                                title="cmesh 只测 RTT，不采集运行时指标"
-                              >
-                                延迟序列：{t.pingSeriesDirect?.length ? '有样本' : NOT_COLLECTED}
-                              </span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div>
-                            <svg viewBox="0 0 320 96" className="w-full h-24 overflow-visible">
-                              <line
-                                x1="0"
-                                y1="20"
-                                x2="320"
-                                y2="20"
-                                stroke="currentColor"
-                                strokeOpacity="0.1"
-                              />
-                              <line
-                                x1="0"
-                                y1="50"
-                                x2="320"
-                                y2="50"
-                                stroke="currentColor"
-                                strokeOpacity="0.1"
-                              />
-                              <line
-                                x1="0"
-                                y1="80"
-                                x2="320"
-                                y2="80"
-                                stroke="currentColor"
-                                strokeOpacity="0.1"
-                              />
-                              {selectedDevice.online &&
-                                (t.sparkline?.length ?? 0) > 1 && (
-                                  <polyline
-                                    fill="none"
-                                    stroke="#0284c7"
-                                    strokeWidth="2"
-                                    points={(t.sparkline ?? [])
-                                      .map((v, i) => {
-                                        const arr = t.sparkline ?? [];
-                                        const x = (i / (arr.length - 1)) * 320;
-                                        const y = 86 - (v / 100) * 72;
-                                        return `${x.toFixed(1)},${y.toFixed(1)}`;
-                                      })
-                                      .join(' ')}
-                                  />
-                                )}
-                            </svg>
-                            <div
-                              className={`flex items-center justify-between text-[11px] font-mono tabular-nums pt-1 ${textMutedClass}`}
-                            >
-                              <span>Load 1m: {t.load1 ?? NOT_COLLECTED}</span>
-                              <span>CPU: {t.cpuPercent != null ? `${t.cpuPercent}%` : NOT_COLLECTED}</span>
-                              <span>
-                                RAM:{' '}
-                                {t.memUsedGb != null && t.memTotalGb != null
-                                  ? `${t.memUsedGb.toFixed(1)} / ${t.memTotalGb} GB`
-                                  : NOT_COLLECTED}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
+          {selectedDevice && (
+            <aside className={`w-full xl:w-[410px] shrink-0 rounded-lg p-4 space-y-4 [overflow-wrap:anywhere] ${cardClass}`}>
+              <div className="flex items-center gap-3 text-xs">
+                <h3 className="flex-1 font-semibold text-sm">{memberDisplayName(selectedDevice)}</h3>
+                <button className="cursor-pointer text-sky-500" title={translate('dash.locate')}
+                  onClick={() => onSwitchTo3DCockpit(selectedDevice.zone_id, selectedDevice.device_id)}><Globe size={16} /></button>
+                <button className="cursor-pointer" title={translate('common.close')} onClick={() => onSelectDevice(null)}><X size={16} /></button>
+              </div>
+              <div className={`text-xs space-y-1 [&>button]:max-w-full ${textMutedClass}`}>
+                <div className="flex flex-wrap justify-between gap-1">{cityLabel(selectedDevice, translate)}<LocalTime member={selectedDevice} now={now} /></div>
+                <CopyValue key={selectedDevice.device_id} value={selectedDevice.device_id} kind="id" />
+                {selectedDevice.endpoints.map(ep => <CopyValue key={ep} value={ep} kind="endpoint" />)}
+              </div>
+              <RttSparkline member={selectedDevice} history={history} />
                     {/* 4D Orthogonal State Grid */}
                     <div className="space-y-1.5">
                       <div className={`text-xs font-semibold ${textPrimaryClass}`}>
-                        四维正交组网状态（Membership / Liveness / Endpoints / Transport）
+                        {translate('detail.state')}
                       </div>
                       <div className="grid grid-cols-2 gap-2 text-xs">
                         <div className={`p-2.5 rounded-xl ${subtleBgClass}`}>
-                          <div className={`text-[11px] ${textMutedClass}`}>1. 成员关系</div>
+                          <div className={`text-[11px] ${textMutedClass}`}>1. {translate('detail.membership')}</div>
                           <div
                             className={`font-mono font-semibold mt-0.5 flex items-center gap-1 ${textPrimaryClass}`}
                           >
                             <CheckCircle2 className="w-3.5 h-3.5 text-sky-500" />
-                            <span>在册 (v{meshData.roster_version})</span>
+                            <span>{translate('detail.registered')} (v{meshData.roster_version})</span>
                           </div>
                         </div>
                         <div className={`p-2.5 rounded-xl ${subtleBgClass}`}>
-                          <div className={`text-[11px] ${textMutedClass}`}>2. 当前可达性</div>
+                          <div className={`text-[11px] ${textMutedClass}`}>2. {translate('status.heartbeat')}</div>
                           <div
                             className={`font-mono font-semibold mt-0.5 ${
                               selectedDevice.online
@@ -1722,11 +803,11 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                 : textMutedClass
                             }`}
                           >
-                            {selectedDevice.online ? '● 在线可达' : '○ 离线 (未移出)'}
+                            <MemberStatus member={selectedDevice} />
                           </div>
                         </div>
                         <div className={`p-2.5 rounded-xl ${subtleBgClass}`}>
-                          <div className={`text-[11px] ${textMutedClass}`}>3. 公告入站端点</div>
+                          <div className={`text-[11px] ${textMutedClass}`}>3. {translate('detail.endpoints')}</div>
                           <div
                             className={`font-mono font-semibold mt-0.5 ${
                               selectedDevice.endpoints.length > 0
@@ -1737,27 +818,27 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                             }`}
                           >
                             {selectedDevice.endpoints.length > 0
-                              ? `${selectedDevice.endpoints.length} 个可用端点`
-                              : '◆ 未公告端点'}
+                              ? selectedDevice.endpoints.length
+                              : translate('status.noEndpoint')}
                           </div>
                         </div>
                         <div className={`p-2.5 rounded-xl ${subtleBgClass}`}>
-                          <div className={`text-[11px] ${textMutedClass}`}>4. 传输通道</div>
+                          <div className={`text-[11px] ${textMutedClass}`}>4. {translate('detail.transport')}</div>
                           <div className={`font-mono font-semibold mt-0.5 ${textPrimaryClass}`}>
                             {!selectedDevice.online
-                              ? '不可用'
+                              ? translate('detail.unavailable')
                               : selectedDevice.transport === 'direct'
-                              ? 'Direct P2P 直连'
+                              ? translate('detail.direct')
                               : selectedDevice.transport === 'relay'
-                              ? 'Anchor Relay 中继'
-                              : 'Pending 仅出站'}
+                              ? translate('detail.relay')
+                              : translate('detail.pending')}
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    {/* Browser dashboard is read-only; operations use CLI.
-                        The sentence lives on the 只读名册 chip's hover title. */}
+
+
 
                     {/* Collapsible Container Internal Configuration — ★ renders
                         ONLY when the member announced its environment (signed
@@ -1774,9 +855,9 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           <Sliders className="w-3.5 h-3.5 text-sky-500" />
                           <span
                             className="cursor-help"
-                            title="成员启动时以签名 announce 上报，面板不代为采集"
+                            title={translate('env.hint')}
                           >
-                            运行环境（成员签名自报）
+                            {translate('env.title')}
                           </span>
                         </span>
                         {showConfigAccordion ? (
@@ -1791,14 +872,14 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                         >
                           {selectedDevice.container_config.version && (
                             <div className="flex justify-between">
-                              <span className={textMutedClass}>客户端构建:</span>
+                              <span className={textMutedClass}>{translate('env.build')}:</span>
                               <span className={textPrimaryClass}>
                                 {selectedDevice.container_config.version}
                               </span>
                             </div>
                           )}
                           <div className="flex justify-between">
-                            <span className={textMutedClass}>进程权限（实测）:</span>
+                            <span className={textMutedClass}>{translate('env.privileges')}:</span>
                             <span
                               className={`font-semibold ${
                                 selectedDevice.container_config.root
@@ -1810,7 +891,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                   : 'text-emerald-700'
                               }`}
                             >
-                              {selectedDevice.container_config.root ? 'root 运行' : '非 root（用户态）'}
+                              {selectedDevice.container_config.root ? translate('env.root') : translate('env.user')}
                             </span>
                           </div>
                           {'cap_net_admin' in selectedDevice.container_config && (
@@ -1821,14 +902,14 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                   isDark ? 'text-emerald-400' : 'text-emerald-700'
                                 }`}
                               >
-                                {selectedDevice.container_config.cap_net_admin ? '有' : '无'} /{' '}
-                                {selectedDevice.container_config.tun_device ? '可开' : '不可开'}
+                                {selectedDevice.container_config.cap_net_admin ? translate('env.yes') : translate('env.no')} /{' '}
+                                {selectedDevice.container_config.tun_device ? translate('env.enabled') : translate('env.disabled')}
                               </span>
                             </div>
                           )}
                           {selectedDevice.container_config.memory_limit && (
                             <div className="flex justify-between">
-                              <span className={textMutedClass}>cgroup 内存上限:</span>
+                              <span className={textMutedClass}>{translate('env.limit')}:</span>
                               <span className={textPrimaryClass}>
                                 {selectedDevice.container_config.memory_limit}
                               </span>
@@ -1836,7 +917,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           )}
                           {selectedDevice.container_config.workdir && (
                             <div className="flex justify-between">
-                              <span className={textMutedClass}>工作目录:</span>
+                              <span className={textMutedClass}>{translate('env.path')}:</span>
                               <span className={textPrimaryClass}>
                                 {selectedDevice.container_config.workdir}
                               </span>
@@ -1855,7 +936,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                       >
                         <span className="flex items-center gap-1.5">
                           <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                          <span>状态原因与建议</span>
+                          <span>{translate('diag.title')}</span>
                         </span>
                         {showDiagnosticsAccordion ? (
                           <ChevronUp className="w-4 h-4" />
@@ -1868,20 +949,18 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           className={`p-3 text-xs space-y-1.5 border-t leading-relaxed ${dividerClass}`}
                         >
                           <div className={textPrimaryClass}>
-                            <strong>状态原因：</strong>
+                            <strong>{translate('diag.reason')}: </strong>
                             {selectedDevice.diagnostic_reason}
                           </div>
                           <div className={textMutedClass}>
-                            <strong>建议动作：</strong>
+                            <strong>{translate('diag.action')}: </strong>
                             {selectedDevice.diagnostic_suggestion}
                           </div>
                         </div>
                       )}
                     </div>
-                  </div>
                 </aside>
-              );
-            })()}
+          )}
         </div>
       </div>
     </div>

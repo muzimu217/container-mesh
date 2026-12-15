@@ -1,6 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MeshApiResponse, MeshMember } from '../data/meshSnapshots';
 import { RoomEndpoint, memberDisplayName } from '../data/liveMesh';
+import { type PanelLimit, panelRequest, scheduleAt } from '../data/panelRequest';
+import { useLang } from '../i18n';
+import { cityLabel } from '../data/flag';
+import type { RttHistory } from '../data/rtt';
+import { RttSparkline } from './DeviceReadings';
+import { MemberStatus } from './MemberStatus';
+import { RetryNotice } from './RetryNotice';
 import {
   Layers,
   Server,
@@ -34,22 +41,27 @@ const formatGiB = (bytes: number): string =>
 
 interface NestedHierarchyInspectorProps {
   meshData: MeshApiResponse;
+  history: RttHistory;
   selectedZoneId: string | null;
   selectedDeviceId: string | null;
   onSelectZone: (zoneId: string | null) => void;
   onSelectDevice: (deviceId: string | null) => void;
   /** 当前网络的取数面：探测跟随活动网络，不读全局单例凭证。 */
   roomEndpoint: RoomEndpoint;
+  limit: PanelLimit | null;
 }
 
 export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> = ({
+  history,
   meshData,
   selectedZoneId,
   selectedDeviceId,
   onSelectZone,
   onSelectDevice,
   roomEndpoint,
+  limit,
 }) => {
+  const { t } = useLang();
   const [rosterFilter, setRosterFilter] = useState<'all' | 'online' | 'offline' | 'no_endpoint'>(
     'all'
   );
@@ -62,53 +74,64 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
   const [probing, setProbing] = useState<boolean>(false);
   const [probeResult, setProbeResult] = useState<ProbeApiResponse | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
+  const [probeLimit, setProbeLimit] = useState<PanelLimit | null>(null);
+  const cancelProbe = useRef<() => void>(() => {});
+  const selectedZone = meshData.zones.find((z) => z.zone_id === selectedZoneId) || null;
+  const selectedDevice = meshData.members.find((m) => m.device_id === selectedDeviceId) || null;
 
   useEffect(() => {
     setProbing(false);
     setProbeResult(null);
     setProbeError(null);
-  }, [selectedDeviceId]);
-
-  const selectedZone = meshData.zones.find((z) => z.zone_id === selectedZoneId) || null;
-  const selectedDevice = meshData.members.find((m) => m.device_id === selectedDeviceId) || null;
+    setProbeLimit(null);
+    return () => cancelProbe.current();
+  }, [selectedDeviceId, selectedDevice?.online, roomEndpoint.baseUrl, roomEndpoint.token]);
 
   // runProbe fires one real measurement: the anchor dials this member's
   // announced endpoint over QUIC and times it. A failure is shown as the
   // server's own sentence — the refusal for an endpointless member and a
   // dead endpoint's dial error are both real answers, and inventing a
   // number for either is exactly what this panel must not do.
-  const runProbe = async () => {
-    if (!selectedDevice || probing) return;
+  const runProbe = () => {
+    if (!selectedDevice?.online || probing || limit) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let cancelTimer: (() => void) | undefined;
+    cancelProbe.current = () => {
+      controller.abort();
+      cancelTimer?.();
+    };
     setProbing(true);
     setProbeResult(null);
     setProbeError(null);
-    try {
-      const headers: Record<string, string> = {};
-      if (roomEndpoint.token) headers['X-Panel-Token'] = roomEndpoint.token;
-      const res = await fetch(
-        `${roomEndpoint.baseUrl}/api/probe?device=${encodeURIComponent(selectedDevice.device_id)}`,
-        {
-          method: 'POST',
-          headers,
-          cache: 'no-store',
+    const attempt = async () => {
+      try {
+        const res = await panelRequest(roomEndpoint,
+          `/api/probe?device=${encodeURIComponent(selectedDevice.device_id)}`, signal);
+        if (signal.aborted) return;
+        if ('retryAt' in res) {
+          setProbeLimit(res);
+          cancelTimer = scheduleAt(res.retryAt, attempt);
+          return;
         }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as ProbeApiResponse;
-        if (data.reachable) {
-          setProbeResult(data);
+        if (res.ok) {
+          const data = (await res.json()) as ProbeApiResponse;
+          if (signal.aborted) return;
+          if (data.reachable) setProbeResult(data);
+          else setProbeError(data.error || t('probe.failed'));
         } else {
-          setProbeError(data.error || '拨号失败（服务端未给出原因）');
+          const text = (await res.text()).trim();
+          if (!signal.aborted) setProbeError(text || `HTTP ${res.status}`);
         }
-      } else {
-        const text = (await res.text()).trim();
-        setProbeError(text || `HTTP ${res.status}`);
+      } catch (err) {
+        if (signal.aborted) return;
+        setProbeError(err instanceof Error ? err.message : String(err));
       }
-    } catch (err) {
-      setProbeError(err instanceof Error ? err.message : String(err));
-    } finally {
+      if (signal.aborted) return;
+      setProbeLimit(null);
       setProbing(false);
-    }
+    };
+    attempt();
   };
 
   const filteredMembers = meshData.members.filter((m) => {
@@ -119,13 +142,13 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
     return true;
   });
 
-  const renderTransportLabel = (member: MeshMember) => {
-    if (!member.online) return '不可用 (Unavailable · 离线在册)';
-    if (member.transport === 'direct') return '点对点直连 (Direct P2P)';
-    if (member.transport === 'relay') return '锚点受控中继 (Anchor Relay)';
-    if (member.transport === 'pending') return '仅出站连接 / 待公告 (Pending)';
-    return '不可用 (Unavailable)';
-  };
+  const renderTransportLabel = (member: MeshMember) => t(member.online ? `detail.${member.transport}` : 'detail.unavailable');
+
+
+
+
+
+
 
   return (
     <aside className="w-full lg:w-[430px] shrink-0 bg-white border border-slate-200 rounded-lg flex flex-col justify-between overflow-hidden">
@@ -135,14 +158,14 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
           {!selectedZone && !selectedDevice && (
             <>
               <Layers className="w-4 h-4 text-sky-600 shrink-0" />
-              <span className="font-semibold text-slate-900">第 1 层：全网概览</span>
+              <span className="font-semibold text-slate-900">{t('inspect.overview')}</span>
             </>
           )}
           {selectedZone && !selectedDevice && (
             <>
               <Server className="w-4 h-4 text-sky-600 shrink-0" />
               <span className="font-semibold text-slate-900 truncate">
-                第 2 层：{selectedZone.zone_name}
+                2 · {selectedZone.zone_name}
               </span>
             </>
           )}
@@ -150,7 +173,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             <>
               <Box className="w-4 h-4 text-sky-600 shrink-0" />
               <span className="font-semibold text-slate-900 font-mono truncate">
-                第 3 层：{memberDisplayName(selectedDevice)}
+                3 · {memberDisplayName(selectedDevice)}
               </span>
             </>
           )}
@@ -168,7 +191,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             className="px-2 py-1 text-xs font-medium text-sky-700 hover:bg-sky-50 rounded flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>返回上级</span>
+            <span>{t('map.back')}</span>
           </button>
         )}
       </div>
@@ -197,8 +220,8 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             {!selectedZone && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span className="font-medium text-slate-700">地理区域</span>
-                  <span className="font-mono">{meshData.zones.length} 个区域</span>
+                  <span className="font-medium text-slate-700">{t('inspect.regions')}</span>
+                  <span className="font-mono">{meshData.zones.length}</span>
                 </div>
                 <div className="grid grid-cols-1 gap-2">
                   {meshData.zones.map((zone) => {
@@ -208,7 +231,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                       <button
                         key={zone.zone_id}
                         onClick={() => onSelectZone(zone.zone_id)}
-                        title={zone.description}
+                        title={zone.geo_coord_label}
                         className="w-full text-left p-2.5 rounded-md border border-slate-200 hover:border-sky-500 bg-white transition-all flex items-center justify-between group cursor-pointer"
                       >
                         <div className="min-w-0 pr-2">
@@ -237,9 +260,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               <div className="flex items-center justify-between">
                 <span
                   className="text-xs font-medium text-slate-700 cursor-help"
-                  title={selectedZone ? '点击在 3D 视图中定位该区域' : '点击在 3D 视图中定位该节点'}
+                  title={t('dash.locate')}
                 >
-                  {selectedZone ? '区域内节点' : '在册节点'}
+                  {selectedZone ? t('inspect.inRegion') : t('inspect.roster')}
                 </span>
                 <span className="text-[11px] font-mono text-slate-500 tabular-nums">
                   {filteredMembers.length} / {meshData.members.length}
@@ -250,10 +273,10 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-md">
                 {(
                   [
-                    { key: 'all', label: '全部' },
-                    { key: 'online', label: '在线' },
-                    { key: 'offline', label: '离线' },
-                    { key: 'no_endpoint', label: '无端点' },
+                    { key: 'all', label: t('dash.all') },
+                    { key: 'online', label: t('status.online') },
+                    { key: 'offline', label: t('status.offline') },
+                    { key: 'no_endpoint', label: t('dash.noEndpoint') },
                   ] as const
                 ).map((tab) => (
                   <button
@@ -273,29 +296,6 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               {/* Container Node Cards (Clean & Minimal — Hover status symbol for meaning) */}
               <div className="space-y-1.5">
                 {filteredMembers.map((member) => {
-                  const hasEndpoints = member.endpoints.length > 0;
-                  let glyph = '●';
-                  let statusShort = '直连';
-                  let statusColor = 'text-emerald-700';
-
-                  if (!member.online) {
-                    glyph = '○';
-                    statusShort = '离线(在册)';
-                    statusColor = 'text-slate-500';
-                  } else if (!hasEndpoints) {
-                    glyph = '◆';
-                    statusShort = '无端点';
-                    statusColor = 'text-amber-700';
-                  } else if (member.transport === 'relay') {
-                    glyph = '⇄';
-                    statusShort = '中继';
-                    statusColor = 'text-amber-700';
-                  } else if (member.is_anchor) {
-                    glyph = '◈';
-                    statusShort = '公网锚点';
-                    statusColor = 'text-sky-700';
-                  }
-
                   return (
                     <div
                       key={member.device_id}
@@ -311,27 +311,21 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          {/* Hoverable Status Badge */}
-                          <span
-                            title={`${member.active_comm_summary} — ${member.diagnostic_reason}`}
-                            className={`font-mono text-xs font-bold ${statusColor} cursor-help`}
-                          >
-                            {glyph}
-                          </span>
+                          <MemberStatus member={member} compact />
                           <span className="font-mono text-xs font-semibold text-slate-900 truncate">
                             {memberDisplayName(member)}
                           </span>
                           <span className="text-[11px] font-mono text-slate-500 truncate">
-                            {member.geo_city}
+                            {cityLabel(member, t)}
                           </span>
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
                           <span
-                            title={`坐标 ${member.geo_coord_label} · ${member.nat_type_label}`}
-                            className={`text-[11px] font-mono ${statusColor}`}
+                            title={`${member.geo_coord_label} · ${member.nat_type_label}`}
+                            className={`text-[11px] font-mono ${member.online ? 'text-emerald-700' : 'text-slate-500'}`}
                           >
-                            {statusShort}
+                            {t(member.online ? 'status.online' : 'status.offline')}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600" />
                         </div>
@@ -357,9 +351,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                 <div>
                   <div
                     className="text-xs font-mono text-slate-500 cursor-help"
-                    title={`完整设备 ID: ${selectedDevice.device_id} · ${selectedDevice.geo_coord_label}`}
+                    title={`ID: ${selectedDevice.device_id} · ${selectedDevice.geo_coord_label}`}
                   >
-                    ID: {selectedDevice.device_id.slice(0, 8)}… · {selectedDevice.geo_city}
+                    ID: {selectedDevice.device_id.slice(0, 8)}… · {cityLabel(selectedDevice, t)}
                   </div>
                   <h3 className="text-base font-bold text-slate-900 font-mono mt-0.5">
                     {memberDisplayName(selectedDevice)}
@@ -367,7 +361,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   <div className="text-xs text-slate-600 mt-0.5">{selectedDevice.alias}</div>
                 </div>
                 <span className="px-2.5 py-1.5 rounded text-xs font-medium border border-slate-200 text-slate-500">
-                  只读名册
+                  {t('detail.readOnly')}
                 </span>
               </div>
 
@@ -375,9 +369,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
                 <span
                   className="px-2 py-1 rounded bg-white border border-slate-200 text-sky-700 font-semibold cursor-help"
-                  title="已在网络名册中 · 即使离线或无端点仍属本网"
+                  title={t('detail.rosterHint')}
                 >
-                  ✓ 在册
+                  ✓ {t('detail.registered')}
                 </span>
                 <span
                   className={`px-2 py-1 rounded bg-white border font-semibold cursor-help ${
@@ -387,13 +381,13 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   }`}
                   title={
                     selectedDevice.online
-                      ? '当前在线可达 · 心跳与控制信道正常'
-                      : `当前离线 · 中性灰保留，非安全故障 · 最后在线 ${
-                          selectedDevice.last_seen.replace('T', ' ').slice(0, 19) || '未知'
+                      ? t('status.heartbeat')
+                      : `${t('detail.lastSeen')}: ${
+                          selectedDevice.last_seen.replace('T', ' ').slice(0, 19) || t('detail.unknown')
                         }`
                   }
                 >
-                  {selectedDevice.online ? '● 在线' : '○ 离线'}
+                  <MemberStatus member={selectedDevice} />
                 </span>
                 <span
                   className={`px-2 py-1 rounded bg-white border font-semibold cursor-help ${
@@ -403,30 +397,30 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   }`}
                   title={
                     selectedDevice.endpoints.length > 0
-                      ? `已公告 ${selectedDevice.endpoints.length} 个可拨地址（${selectedDevice.endpoints.join('、')}）· 允许其他节点主动发起直连`
-                      : '无公告端点 · 未开启 --listen 或待首次公告 · 其他成员无法直接拨它，经锚点中转可达'
+                      ? selectedDevice.endpoints.join(', ')
+                      : t('status.noEndpointHint')
                   }
                 >
                   {selectedDevice.endpoints.length > 0
-                    ? `端点 ${selectedDevice.endpoints.length}`
-                    : '无端点'}
+                    ? `${t('detail.endpoint')} ${selectedDevice.endpoints.length}`
+                    : t('dash.noEndpoint')}
                 </span>
                 <span
                   className="px-2 py-1 rounded bg-white border border-slate-200 text-sky-700 font-semibold cursor-help"
                   title={`${renderTransportLabel(selectedDevice)} · ${selectedDevice.nat_type_label} · ${selectedDevice.active_comm_summary}`}
                 >
-                  {meshData.is_cached
-                    ? '缓存视图'
-                    : selectedDevice.transport === 'direct'
-                    ? '直连'
-                    : selectedDevice.transport === 'relay'
-                    ? '中转'
-                    : '仅出站'}
+                  {meshData.is_cached ? t('status.cached') : renderTransportLabel(selectedDevice)}
+
+
+
+
+
+
                 </span>
                 <span
                   className="ml-auto text-slate-400 cursor-help"
-                  title={`Roster v${meshData.roster_version} · 最后在线 ${
-                    selectedDevice.last_seen.replace('T', ' ').slice(0, 19) || '未知'
+                  title={`v${meshData.roster_version} · ${t('detail.lastSeen')} ${
+                    selectedDevice.last_seen.replace('T', ' ').slice(0, 19) || t('detail.unknown')
                   }`}
                 >
                   v{meshData.roster_version}
@@ -444,7 +438,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     >
                       <span>{ep}</span>
                       <span className="text-slate-400">
-                        {selectedDevice.online ? 'UDP/QUIC' : 'Cached'}
+                        {selectedDevice.online ? 'UDP/QUIC' : t('status.cached')}
                       </span>
                     </div>
                   ))}
@@ -467,9 +461,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             {selectedDevice.online && (
               <div className="p-3 border border-slate-200 rounded-md bg-white">
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
-                  <span>探测 · 到锚点延迟</span>
+                  <span>{t('probe.title')}</span>
                   <span className="text-[10px] font-mono text-slate-400">
-                    上一心跳往返实测
+                    {t('probe.heartbeat')}
                   </span>
                 </div>
                 {typeof selectedDevice.rtt_micros === 'number' && selectedDevice.rtt_micros > 0 ? (
@@ -480,7 +474,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     <span className="text-xs text-slate-500">ms</span>
                     <span
                       className="text-[10px] font-mono text-slate-400 cursor-help"
-                      title={`原始值 ${selectedDevice.rtt_micros} 微秒 · 成员时钟测量 · 逐心跳刷新`}
+                      title={t('probe.raw', { value: selectedDevice.rtt_micros })}
                     >
                       ({selectedDevice.rtt_micros} µs)
                     </span>
@@ -488,12 +482,12 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                 ) : (
                   <div
                     className="mt-1.5 text-[11px] text-slate-500 cursor-help"
-                    title="首个心跳完成后出现"
+                    title={t('probe.initial')}
                   >
-                    暂无测量
+                    {t('probe.none')}
                   </div>
                 )}
-
+<div className="mt-3 text-slate-700"><RttSparkline member={selectedDevice} history={history} /></div>
                 {/* On-demand probe: one click, one real anchor-side dial.
                     Disabled while a probe is in flight — one measurement at
                     a time, on the server as well (it refuses a second
@@ -502,19 +496,19 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   <div className="flex items-center justify-between gap-2">
                     <button
                       onClick={runProbe}
-                      disabled={probing}
-                      title="锚点本地向该成员已公告端点发起一次 QUIC 直连拨号并计时；无公告端点的成员会被明确拒绝，不产生编造数值"
+                      disabled={probing || !!limit}
+                      title={t('probe.hint')}
                       className={`px-2.5 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
-                        probing
+                        probing || limit
                           ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                           : 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
                       }`}
                     >
-                      {probing ? '探测中…' : '立即探测'}
+                      {t(probeLimit ? 'probe.waiting' : probing ? 'probe.running' : 'probe.start')}
                     </button>
                     {probeResult && (
                       <span className="text-[10px] font-mono text-slate-400 cursor-help truncate">
-                        锚点实拨 · {probeResult.measured_at.replace('T', ' ').slice(0, 19)}
+                        {t('probe.anchor')} · {probeResult.measured_at.replace('T', ' ').slice(0, 19)}
                       </span>
                     )}
                   </div>
@@ -526,10 +520,15 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                       <span className="text-xs text-slate-500">ms</span>
                       <span
                         className="text-[10px] font-mono text-slate-400 cursor-help"
-                        title="锚点 → 该成员已公告端点的 QUIC 直连拨号实测耗时（握手 + hello/ack 往返）"
+                        title={t('probe.hint')}
                       >
-                        锚点本次实拨
+                        {t('probe.anchor')}
                       </span>
+                    </div>
+                  )}
+                  {probeLimit && (
+                    <div className="mt-1.5 text-[11px] text-amber-700">
+                      <RetryNotice limit={probeLimit} />
                     </div>
                   )}
                   {probeError && (
@@ -563,9 +562,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   <Sliders className="w-3.5 h-3.5 text-sky-600" />
                   <span
                     className="cursor-help"
-                    title="成员启动时以签名 announce 上报，面板不代为采集"
+                    title={t('env.hint')}
                   >
-                    运行环境（成员签名自报）
+                    {t('env.title')}
                   </span>
                 </span>
                 {showConfigAccordion ? (
@@ -580,7 +579,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   <div className="grid grid-cols-2 gap-2">
                     {selectedDevice.container_config.version && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">客户端构建</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.build')}</span>
                         <span className="text-slate-800 truncate block">
                           {selectedDevice.container_config.version}
                         </span>
@@ -588,29 +587,29 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     )}
                     {selectedDevice.container_config.runtime && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">容器运行时（探测）</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.runtime')}</span>
                         <span className="text-slate-800">
-                          {selectedDevice.container_config.runtime || '裸机（未检测到容器标记）'}
+                          {selectedDevice.container_config.runtime || t('env.bare')}
                         </span>
                       </div>
                     )}
                     <div>
-                      <span className="text-slate-400 block text-[10px]">进程权限（实测）</span>
+                      <span className="text-slate-400 block text-[10px]">{t('env.privileges')}</span>
                       <span className={`font-semibold ${selectedDevice.container_config.root ? 'text-amber-700' : 'text-emerald-700'}`}>
-                        {selectedDevice.container_config.root ? 'root 运行' : '非 root（用户态）'}
+                        {selectedDevice.container_config.root ? t('env.root') : t('env.user')}
                       </span>
                     </div>
                     {'cap_net_admin' in selectedDevice.container_config && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">内核特权依赖（实测）</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.kernel')}</span>
                         <span className={`font-semibold ${selectedDevice.container_config.cap_net_admin ? 'text-amber-700' : 'text-emerald-700'}`}>
-                          CAP_NET_ADMIN: {selectedDevice.container_config.cap_net_admin ? '有' : '无'} · TUN: {selectedDevice.container_config.tun_device ? '可开' : '不可开'}
+                          CAP_NET_ADMIN: {selectedDevice.container_config.cap_net_admin ? t('env.yes') : t('env.no')} · TUN: {selectedDevice.container_config.tun_device ? t('env.enabled') : t('env.disabled')}
                         </span>
                       </div>
                     )}
                     {selectedDevice.container_config.OS_arch && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">构建目标</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.target')}</span>
                         <span className="text-slate-800">
                           {selectedDevice.container_config.OS_arch}
                         </span>
@@ -618,7 +617,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     )}
                     {selectedDevice.container_config.memory_limit && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">cgroup 内存上限</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.limit')}</span>
                         <span className="text-slate-800">
                           {selectedDevice.container_config.memory_limit}
                         </span>
@@ -626,7 +625,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     )}
                     {selectedDevice.container_config.hostname && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">主机名</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.host')}</span>
                         <span className="text-slate-800 truncate block">
                           {selectedDevice.container_config.hostname}
                         </span>
@@ -634,15 +633,15 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     )}
                     {selectedDevice.container_config.cpu_cores !== undefined && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">逻辑核数</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.cores')}</span>
                         <span className="text-slate-800">
-                          {selectedDevice.container_config.cpu_cores} 核
+                          {selectedDevice.container_config.cpu_cores}
                         </span>
                       </div>
                     )}
                     {selectedDevice.container_config.mem_total_bytes !== undefined && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">内存总量</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.memory')}</span>
                         <span className="text-slate-800">
                           {formatGiB(selectedDevice.container_config.mem_total_bytes)}
                         </span>
@@ -650,7 +649,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     )}
                     {selectedDevice.container_config.disk_total_bytes !== undefined && (
                       <div>
-                        <span className="text-slate-400 block text-[10px]">磁盘总量（状态目录所在盘）</span>
+                        <span className="text-slate-400 block text-[10px]">{t('env.disk')}</span>
                         <span className="text-slate-800">
                           {formatGiB(selectedDevice.container_config.disk_total_bytes)}
                         </span>
@@ -659,7 +658,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   </div>
                   {selectedDevice.container_config.workdir && (
                     <div className="pt-1.5 border-t border-slate-100 text-[11px] text-slate-600">
-                      工作目录: {selectedDevice.container_config.workdir}
+                      {t('env.path')}: {selectedDevice.container_config.workdir}
                     </div>
                   )}
                 </div>
@@ -672,16 +671,12 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               <div className="flex items-center justify-between">
                 <span
                   className="text-xs font-semibold text-slate-800 flex items-center gap-1.5 cursor-help"
-                  title={
-                    selectedDevice.online
-                      ? '该面板只读展示实时名册。RTT、消息、文件和远程命令请使用对应的 CLI；浏览器动作接口尚未提供。'
-                      : '当前容器处于离线状态（仍在名册中），面板只读；需要操作时请在设备上使用 CLI。'
-                  }
+                  title={t('inspect.cli')}
                 >
                   <ShieldCheck className="w-4 h-4 text-sky-600" />
-                  <span>容器间直接操作</span>
+                  <span>{t('inspect.actions')}</span>
                 </span>
-                <span className="text-[11px] font-mono text-slate-400">Userspace Data Plane</span>
+                <span className="text-[11px] font-mono text-slate-400">{t('inspect.plane')}</span>
               </div>
             </div>
           </div>
@@ -695,11 +690,11 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
           className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-slate-700 hover:text-slate-900 cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <span title="按需展开" className="cursor-help">
-              网络诊断与同步状态
+            <span>
+              {t('inspect.diagnostics')}
             </span>
             {meshData.is_cached && (
-              <span className="text-amber-700 font-mono font-semibold">▲ 缓存快照模式</span>
+              <span className="text-amber-700 font-mono font-semibold">▲ {t('status.cached')}</span>
             )}
           </span>
           {showDiagnosticsDrawer ? (
@@ -713,37 +708,37 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
           <div className="px-4 pb-3.5 pt-1 border-t border-slate-200/70 space-y-2 text-xs text-slate-600 font-mono">
             <div className="grid grid-cols-2 gap-2 bg-white p-2.5 rounded border border-slate-200">
               <div>
-                <span className="text-slate-400 block text-[10px]">发现节点</span>
+                <span className="text-slate-400 block text-[10px]">{t('inspect.discovery')}</span>
                 <span
                   className={
-                    meshData.discovery_status === 'connected'
+                    !limit && meshData.discovery_status === 'connected'
                       ? 'text-emerald-700 font-semibold'
                       : 'text-amber-700 font-semibold'
                   }
                 >
-                  {meshData.discovery_status === 'connected'
-                    ? '● 发现节点已连接'
-                    : '▲ 发现节点失联 · 自动重连中'}
+                  {limit ? t('status.rateLimited') : meshData.discovery_status === 'connected'
+                    ? t('inspect.connected')
+                    : t('inspect.disconnected')}
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block text-[10px]">数据来源</span>
+                <span className="text-slate-400 block text-[10px]">{t('inspect.source')}</span>
                 <span className="text-slate-800 font-semibold">
-                  {meshData.is_cached ? '本地缓存快照 (Cached)' : '实时接口 (/api/mesh)'}
+                  {meshData.is_cached ? t('status.cached') : '/api/mesh'}
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block text-[10px]">快照时间</span>
+                <span className="text-slate-400 block text-[10px]">{t('inspect.time')}</span>
                 <span className="text-slate-800">
                   {meshData.generated_at.replace('T', ' ').slice(0, 19)}
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block text-[10px]">自动重试</span>
+                <span className="text-slate-400 block text-[10px]">{t('inspect.retry')}</span>
                 <span className="text-slate-800">
-                  {meshData.retry_in_seconds
-                    ? `后台自动重试 (${meshData.retry_in_seconds}s)`
-                    : '无需重试 (同步正常)'}
+                  {limit ? <RetryNotice limit={limit} /> : meshData.retry_in_seconds
+                    ? t('banner.retryIn', { seconds: meshData.retry_in_seconds })
+                    : t('inspect.noRetry')}
                 </span>
               </div>
             </div>
@@ -751,7 +746,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
             {selectedDevice && (
               <div className="p-2.5 bg-white rounded border border-slate-200 font-sans">
                 <div className="font-semibold text-slate-800 mb-0.5">
-                  诊断说明 · {memberDisplayName(selectedDevice)}
+                  {t('diag.title')} · {memberDisplayName(selectedDevice)}
                 </div>
                 <p className="text-slate-600 leading-relaxed">{selectedDevice.diagnostic_reason}</p>
               </div>

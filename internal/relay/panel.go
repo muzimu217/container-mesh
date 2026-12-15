@@ -285,8 +285,15 @@ func (s *Server) serveEmbedded(w http.ResponseWriter, r *http.Request, body []by
 	// The shell is embedded in the binary; it must never be cached stale
 	// next to a newer one, but it also never contains data.
 	w.Header().Set("Cache-Control", "no-store")
+	// The lite shell has two generations on disk in the field: the older
+	// one is a single file with an inline script, the current build emits
+	// same-origin module scripts under /panel/assets. Both must load from
+	// the SAME binary during a rolling upgrade, so the policy allows the
+	// page's own origin and inline scripts — still nothing external, and
+	// connect-src stays 'self': the token gate's fetches are the only
+	// network the shell needs.
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
@@ -445,7 +452,7 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		row.RttMicros = disco.Rtt(id)
 		switch {
 		case row.IsAnchor:
-			row.RoleLabel = "自托管锚点 / 发现节点"
+			row.RoleLabel = "中转节点 / 发现节点"
 		case row.Online:
 			row.RoleLabel = "网络成员"
 		default:
@@ -472,7 +479,7 @@ func (s *Server) handleAPIMesh(w http.ResponseWriter, r *http.Request) {
 		// next to the selected node.
 		switch {
 		case row.IsAnchor:
-			row.EnvNote = "自托管锚点 · 本机发现节点"
+			row.EnvNote = "中转节点 · 本机发现节点"
 		case !row.Online:
 			row.EnvNote = "当前离线 · 仍保留名册席位（最后在线 " + row.LastSeenRel + "）"
 		case row.Transport == "relay":

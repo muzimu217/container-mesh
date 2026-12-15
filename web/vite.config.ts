@@ -19,7 +19,15 @@ export default defineConfig(() => {
     // /panel. Relative asset paths keep it working from any route the
     // anchor mounts it under.
     base: './',
+    experimental: {
+      // The relay serves /panel-lite without a trailing slash; assets live under /panel/.
+      renderBuiltUrl(filename, { hostId }) {
+        if (hostId === 'panel-lite.html') return `./panel/${filename}`;
+        return { relative: true };
+      },
+    },
     build: {
+      rolldownOptions: { input: ['index.html', 'panel-lite.html'] },
       outDir: 'dist',
       emptyOutDir: true,
       // The app is served from disk inside a single binary; keep the
