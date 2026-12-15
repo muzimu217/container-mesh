@@ -433,3 +433,270 @@ func TestServeSessionRoutesFileAgg(t *testing.T) {
 		t.Fatalf("the error is %v — the dispatch did not reach receiveFileAgg", err)
 	}
 }
+
+// ★ 期 1 补强守卫（ROUND-LOG ㊳ 的四处缺口）。
+
+// TestAggPublishesWithForceWhenTheSenderAsked: the header's force flag
+// must reach the receiver's publish. A receiver holding an old file and a
+// sender that asked for replacement must end up with the NEW bytes — the
+// same rule the single-stream path has had since Round 99.
+func TestAggPublishesWithForceWhenTheSenderAsked(t *testing.T) {
+	inbox := t.TempDir()
+	body := []byte("the replacement body")
+	sum := sha256.Sum256(body)
+	h := aggHeader{
+		TransferID: "force-0000000",
+		Name:       "replace.bin",
+		Size:       int64(len(body)),
+		SHA256:     fmt.Sprintf("%x", sum[:]),
+		ChunkSize:  int64(len(body)),
+		Force:      true,
+	}
+	if err := os.WriteFile(filepath.Join(inbox, "replace.bin"), []byte("the OLD file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ListenerConfig{InboxDir: inbox, Agg: newAggLedger()}
+	stream := aggSessionStream(t, h, []aggChunk{{index: 0, data: body}})
+	st, err := serveAggSession(cfg, identity.DeviceID("peer00000000000"), stream)
+	if err != nil {
+		t.Fatalf("the forced replacement failed: %v (reply %q)", err, st.String())
+	}
+	got, err := os.ReadFile(filepath.Join(inbox, "replace.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, body) {
+		t.Fatalf("the receiver kept the OLD file: %q", got)
+	}
+}
+
+// TestAggPublishRefusesWithoutForce: the other half of the same rule —
+// without the sender's force, the old file survives.
+func TestAggPublishRefusesWithoutForce(t *testing.T) {
+	inbox := t.TempDir()
+	body := []byte("the replacement body")
+	sum := sha256.Sum256(body)
+	h := aggHeader{
+		TransferID: "noforce-000000",
+		Name:       "keep.bin",
+		Size:       int64(len(body)),
+		SHA256:     fmt.Sprintf("%x", sum[:]),
+		ChunkSize:  8,
+	}
+	if err := os.WriteFile(filepath.Join(inbox, "keep.bin"), []byte("the OLD file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ListenerConfig{InboxDir: inbox, Agg: newAggLedger()}
+	stream := aggSessionStream(t, h, []aggChunk{{index: 0, data: body}})
+	st, err := serveAggSession(cfg, identity.DeviceID("peer00000000000"), stream)
+	if err == nil {
+		t.Fatalf("the replacement SUCCEEDED without force (reply %q)", st.String())
+	}
+	got, err := os.ReadFile(filepath.Join(inbox, "keep.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "the OLD file" {
+		t.Fatalf("the old file was replaced without the sender asking: %q", got)
+	}
+}
+
+// recordingAggListener accepts KindFileAgg, captures the transfer header
+// the SENDER actually put on the wire, and refuses — so the test can
+// assert on the wire shape SendFileAgg builds.
+func recordingAggListener(t *testing.T, f *directFixture, recorded chan<- aggHeader) []string {
+	t.Helper()
+	cert, err := f.aline.TLSCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg, err := deviceTLS(&cert, func(identity.DeviceID, ed25519.PublicKey) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCfg.NextProtos = []string{directALPN}
+	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := quic.Listen(udp, tlsCfg, quicConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close(); udp.Close() })
+	go func() {
+		ctx := context.Background()
+		for {
+			conn, err := ln.Accept(ctx)
+			if err != nil {
+				return
+			}
+			go func(conn *quic.Conn) {
+				st, err := conn.AcceptStream(ctx)
+				if err != nil {
+					return
+				}
+				br := bufio.NewReader(st)
+				line, err := readLine(br, MaxHelloBytes)
+				if err != nil {
+					return
+				}
+				var hello Hello
+				if json.Unmarshal(line, &hello) != nil || hello.Kind != KindFileAgg {
+					return
+				}
+				// The dial's handshake completes with the same "ok" the
+				// real listener writes; the transfer header is the next
+				// line on the same stream.
+				if _, err := fmt.Fprintln(st, "ok"); err != nil {
+					return
+				}
+				hdr, err := readLine(br, MaxHelloBytes)
+				if err != nil {
+					return
+				}
+				var h aggHeader
+				if json.Unmarshal(hdr, &h) != nil {
+					return
+				}
+				recorded <- h
+				_ = abortSession(quicSession{st: st, conn: conn})
+			}(conn)
+		}
+	}()
+	return []string{udp.LocalAddr().String()}
+}
+
+// TestTheAggHeaderCarriesTheSendersForce: `--force` on an aggregated send
+// must travel ON THE WIRE. A stripe that drops the flag would make every
+// forced replacement die at the receiver's publish — the exact gap the
+// ROUND-LOG ㊳ review caught.
+func TestTheAggHeaderCarriesTheSendersForce(t *testing.T) {
+	f := newDirectFixture(t)
+	recorded := make(chan aggHeader, 1)
+	eps := recordingAggListener(t, f, recorded)
+
+	src := filepath.Join(t.TempDir(), "forced.bin")
+	if err := os.WriteFile(src, []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := SendFileAgg(ctx, DialConfig{
+		Device:         f.bob,
+		Resolver:       MemberListAdapter{List: f.members},
+		Target:         f.aline.ID(),
+		Endpoints:      eps,
+		ForceOverwrite: true,
+	}, src, 2)
+	if err == nil {
+		t.Fatal("the recording listener accepted the transfer — the wire check is vacuous")
+	}
+	select {
+	case h := <-recorded:
+		if !h.Force {
+			t.Fatalf("the wire header carries force=false — the sender's --force never reached the receiver")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no transfer header arrived")
+	}
+}
+
+// TestAggReceiverAppliesItsOwnCap: the operator's MaxFileBytes binds the
+// stripe, not only the single-stream path. A lowered cap must refuse the
+// header BEFORE any chunk lands — and before the session parks on a
+// verdict that would never come.
+func TestAggReceiverAppliesItsOwnCap(t *testing.T) {
+	inbox := t.TempDir()
+	body := []byte("01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789")
+	sum := sha256.Sum256(body)
+	h := aggHeader{
+		TransferID: "cap-00000000",
+		Name:       "over.bin",
+		Size:       int64(len(body)),
+		SHA256:     fmt.Sprintf("%x", sum[:]),
+		ChunkSize:  8,
+	}
+	cfg := ListenerConfig{InboxDir: inbox, Agg: newAggLedger(), MaxFileBytes: 100}
+	stream := aggSessionStream(t, h, nil)
+	type outcome struct {
+		reply string
+		err   error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		st, err := serveAggSession(cfg, identity.DeviceID("peer00000000000"), stream)
+		done <- outcome{reply: st.String(), err: err}
+	}()
+	select {
+	case oc := <-done:
+		if oc.err == nil {
+			t.Fatalf("a %d-byte transfer passed a 100-byte cap (reply %q)", len(body), oc.reply)
+		}
+		if !strings.Contains(oc.reply, "exceeds receiver cap") {
+			t.Fatalf("the refusal does not name the cap: %q", oc.reply)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session neither refused the cap nor returned within 10s — " +
+			"an over-cap header must be refused before the transfer parks")
+	}
+	if _, err := os.Stat(filepath.Join(inbox, "over.bin")); !os.IsNotExist(err) {
+		t.Fatalf("the refused transfer left bytes behind: %v", err)
+	}
+}
+
+// TestAggRefusesASecondTransferWithTheSameName: two stripes with
+// different ids fight over one .part file — the second join must be
+// refused BY NAME, with a message that names the holder.
+func TestAggRefusesASecondTransferWithTheSameName(t *testing.T) {
+	inbox := t.TempDir()
+	sum := sha256.Sum256([]byte("held"))
+	first := aggHeader{
+		TransferID: "first-000000",
+		Name:       "held.bin",
+		Size:       5,
+		SHA256:     fmt.Sprintf("%x", sum[:]),
+		ChunkSize:  4,
+	}
+	second := first
+	second.TransferID = "second-00000"
+	ledger := newAggLedger()
+	if _, err := ledger.join(first, inbox, identity.DeviceID("p1"), nil); err != nil {
+		t.Fatalf("the first join failed: %v", err)
+	}
+	_, err := ledger.join(second, inbox, identity.DeviceID("p2"), nil)
+	if err == nil {
+		t.Fatal("a second transfer took the same name")
+	}
+	if !strings.Contains(err.Error(), "already writing") || !strings.Contains(err.Error(), first.TransferID) {
+		t.Fatalf("the refusal does not name the holder: %v", err)
+	}
+}
+
+// TestAggAbandonClosesThePartialFd: when the last session leaves an
+// unfinished transfer, the ledger drops it — and the descriptor it opened
+// must go with it. A leaked fd holds the partial open until the process
+// exits and breaks the next attempt's fresh-start reset on some systems.
+func TestAggAbandonClosesThePartialFd(t *testing.T) {
+	inbox := t.TempDir()
+	sum := sha256.Sum256([]byte("leak"))
+	h := aggHeader{
+		TransferID: "leak-0000000",
+		Name:       "leak.bin",
+		Size:       4,
+		SHA256:     fmt.Sprintf("%x", sum[:]),
+		ChunkSize:  4,
+	}
+	ledger := newAggLedger()
+	tr, err := ledger.join(h, inbox, identity.DeviceID("p"), nil)
+	if err != nil {
+		t.Fatalf("the join failed: %v", err)
+	}
+	if _, err := tr.f.Stat(); err != nil {
+		t.Fatalf("the fresh fd is not usable: %v", err)
+	}
+	ledger.leave(h.TransferID)
+	if _, err := tr.f.Stat(); err == nil {
+		t.Fatal("the abandoned transfer kept its descriptor open — the ledger leaked an fd")
+	}
+}

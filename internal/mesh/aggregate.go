@@ -241,10 +241,16 @@ func (t *aggTransfer) abandoned() <-chan struct{} {
 type fileAggLedger struct {
 	mu        sync.Mutex
 	transfers map[string]*aggTransfer
+	// names maps an in-flight transfer's file name to its id: one stripe
+	// per name, so two senders cannot fight over the same .part.
+	names map[string]string
 }
 
 func newAggLedger() *fileAggLedger {
-	return &fileAggLedger{transfers: make(map[string]*aggTransfer)}
+	return &fileAggLedger{
+		transfers: make(map[string]*aggTransfer),
+		names:     make(map[string]string),
+	}
 }
 
 // join attaches a session to the transfer named by the header, creating
@@ -262,6 +268,12 @@ func (l *fileAggLedger) join(h aggHeader, inbox string, from identity.DeviceID, 
 			return nil, errors.New("mesh: agg header does not match the open transfer")
 		}
 		return t, nil
+	}
+	// ONE stripe per name: a second transfer with a different id would
+	// fight the first over the same .part file. Say so instead of letting
+	// the raw create fail.
+	if otherID, ok := l.names[h.Name]; ok {
+		return nil, fmt.Errorf("mesh: another aggregated transfer (%s) is already writing %s", otherID, h.Name)
 	}
 	final := filepath.Join(inbox, filepath.Base(h.Name))
 	partPath := final + ".part"
@@ -288,12 +300,15 @@ func (l *fileAggLedger) join(h aggHeader, inbox string, from identity.DeviceID, 
 	}
 	t.abandonCh = make(chan struct{})
 	l.transfers[h.TransferID] = t
+	l.names[h.Name] = h.TransferID
 	return t, nil
 }
 
 // leave drops a finished-or-abandoned transfer from the ledger when its
 // LAST session leaves. An abandoned transfer's partial file stays on
-// disk: the M5-7 handshake owns what happens to it next.
+// disk: the M5-7 handshake owns what happens to it next. The FD, though,
+// belongs to the ledger — an abandoned transfer that kept its descriptor
+// open would leak one per interrupted stripe.
 func (l *fileAggLedger) leave(id string) {
 	l.mu.Lock()
 	t, ok := l.transfers[id]
@@ -305,16 +320,20 @@ func (l *fileAggLedger) leave(id string) {
 	case <-t.done:
 		l.mu.Lock()
 		delete(l.transfers, id)
+		delete(l.names, t.header.Name)
 		l.mu.Unlock()
 	default:
 		if atomic.LoadInt64(&t.active) == 0 {
 			// Nobody is serving it and nobody completed it: give the id
-			// back so a retry can start clean. The partial stays (M5-7).
+			// back so a retry can start clean. The partial stays (M5-7);
+			// the descriptor does not.
 			l.mu.Lock()
 			delete(l.transfers, id)
+			delete(l.names, t.header.Name)
 			l.mu.Unlock()
 			t.mu.Lock()
 			close(t.abandonCh)
+			_ = t.f.Close()
 			t.mu.Unlock()
 		}
 	}
@@ -348,9 +367,16 @@ func receiveFileAgg(peerID identity.DeviceID, br *bufio.Reader, st Session, cfg 
 		fmt.Fprintf(st, "err: %v\n", err)
 		return err
 	}
-	if h.Size > MaxFileBytes {
-		fmt.Fprintf(st, "err: file exceeds receiver cap (%d > %d)\n", h.Size, MaxFileBytes)
-		return fmt.Errorf("mesh: file %d bytes exceeds cap %d", h.Size, MaxFileBytes)
+	// The receiver's OWN cap (ListenerConfig.MaxFileBytes, 0 = the
+	// default) — the same rule receiveFile applies. A cap the operator
+	// lowered must bind the stripe too.
+	cap := cfg.MaxFileBytes
+	if cap <= 0 {
+		cap = MaxFileBytes
+	}
+	if h.Size > cap {
+		fmt.Fprintf(st, "err: file exceeds receiver cap (%d > %d)\n", h.Size, cap)
+		return fmt.Errorf("mesh: file %d bytes exceeds cap %d", h.Size, cap)
 	}
 	tr, err := cfg.Agg.join(h, cfg.InboxDir, peerID, cfg.OnFile)
 	if err != nil {
@@ -469,6 +495,7 @@ func SendFileAgg(ctx context.Context, cfg DialConfig, path string, connections i
 		Size:       st.Size(),
 		SHA256:     fmt.Sprintf("%x", hash.Sum(nil)),
 		ChunkSize:  fileChunkSize,
+		Force:      cfg.ForceOverwrite,
 	}
 	fileHeader := FileHeader{Name: h.Name, Size: h.Size, SHA256: h.SHA256, Force: cfg.ForceOverwrite}
 	if h.Size == 0 {
