@@ -114,20 +114,13 @@ func TestTheReceiverSaysHowMuchItAlreadyHas(t *testing.T) {
 		t.Fatalf("no partial file: %v", err)
 	}
 
-	// Now a fresh attempt: the receiver must answer with the offset it
-	// already holds.
-	reply, err := deliverFull(t, inbox, "r.bin", body)
-	if err != nil {
-		t.Logf("the resumed delivery failed: %v (reply %q)", err, reply)
+	if info.Size() != 4 {
+		t.Fatalf("partial file holds %d bytes, want 4", info.Size())
 	}
-	// The ack is the first line of the reply.
-	first := strings.TrimSpace(strings.SplitN(reply, "\n", 2)[0])
-	if !strings.HasPrefix(first, "ok") {
-		t.Fatalf("the reply does not start with an ack: %q", first)
-	}
-	if !strings.Contains(first, "4") {
-		t.Fatalf("the ack does not carry the offset the receiver holds: %q "+
-			"(the receiver has %d bytes)", first, info.Size())
+	reply, err := deliverFrom(t, inbox, "r.bin", body, body[4:])
+	want := fmt.Sprintf("ok 4\ndone %x\n", sha256.Sum256(body))
+	if err != nil || reply != want {
+		t.Fatalf("resumed transfer: reply %q, error %v, want %q", reply, err, want)
 	}
 }
 
