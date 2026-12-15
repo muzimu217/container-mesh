@@ -513,6 +513,7 @@ type discoveryConfig struct {
 	// of silently downgrading to pure outbound.
 	TrunkEndpoint string    `json:"trunk_endpoint,omitempty"`
 	TrunkID       string    `json:"trunk_id,omitempty"`
+	NoExec        bool      `json:"no_exec,omitempty"`
 	SavedAt       time.Time `json:"saved_at"`
 }
 
@@ -912,12 +913,29 @@ func runJoin(args []string) error {
 	// command line that names networks carries every network's way in
 	// inside its --network values, so nothing is positionally ambiguous.
 	var networkSpecs []joinNetworkSpec
+	seenNetworks := make(map[string]bool, len(networkFlags))
 	for _, v := range networkFlags {
 		spec, perr := parseJoinNetworkValue(v)
 		if perr != nil {
 			return ExitError{Code: 2, Err: perr}
 		}
+		if seenNetworks[spec.Name] {
+			return ExitError{Code: 2, Err: fmt.Errorf("--network %s given twice", spec.Name)}
+		}
+		seenNetworks[spec.Name] = true
 		networkSpecs = append(networkSpecs, spec)
+	}
+	// Validate before either the single-credential or bare re-entry path
+	// can consume credentials or start a join without the requested trunk.
+	if len(networkTrunks) > 0 {
+		if *relayTrunk != "" || *relayTrunkID != "" || *once {
+			return ExitError{Code: 2, Err: errors.New("--network-trunk cannot be combined with --relay-trunk, --relay-trunk-id or --once")}
+		}
+		attached, err := attachTrunks(networkSpecs, networkTrunks)
+		if err != nil {
+			return ExitError{Code: 2, Err: err}
+		}
+		networkSpecs = attached
 	}
 	if len(networkSpecs) > 0 && (hasInvite || explicitCred) {
 		return ExitError{Code: 2, Err: errors.New(
@@ -981,16 +999,17 @@ func runJoin(args []string) error {
 		return ExitError{Code: 2, Err: err}
 	}
 
-	// The dispatch point. Named networks run the multi-network
-	// orchestration — except ONE network WITH a credential, which keeps
-	// the full single-network join below (listener, trunk, timeout all
-	// work; only the state directory moves into groups/<name>). Bare
-	// re-entry of exactly the default network also keeps the full join
-	// when a listener was asked for — it is the same network the flags
-	// always applied to.
+	// Keep the state root for sibling checks even when the single-network
+	// path moves dir into groups/<name>.
+	stateRoot := dir
+	var namedTrunk joinNetworkSpec
 	if len(networkSpecs) > 0 {
 		if len(networkSpecs) == 1 && networkSpecs[0].hasEntry() {
 			spec := networkSpecs[0]
+			namedTrunk = spec
+			if spec.TrunkEndpoint != "" {
+				*relayTrunk, *relayTrunkID = spec.TrunkEndpoint, spec.TrunkID
+			}
 			credContent, cerr := resolveCredentialFrom(spec.Cred, spec.CredFile, false)
 			if cerr != nil {
 				return ExitError{Code: 1, Err: cerr}
@@ -1010,11 +1029,6 @@ func runJoin(args []string) error {
 				*relayTrunk != "" || *relayTrunkID != "", *once); err != nil {
 				return ExitError{Code: 2, Err: err}
 			}
-			attached, terr := attachTrunks(networkSpecs, networkTrunks)
-			if terr != nil {
-				return ExitError{Code: 2, Err: terr}
-			}
-			networkSpecs = attached
 			multiPass, perr := readPassphrase(*pass, "device passphrase")
 			if perr != nil {
 				return ExitError{Code: 1, Err: perr}
@@ -1065,6 +1079,11 @@ func runJoin(args []string) error {
 		dev, err = ensureDeviceIdentity(dir, phrase)
 		if err != nil {
 			return ExitError{Code: 1, Err: err}
+		}
+		if namedTrunk.Name != "" {
+			if err := refuseSharedIdentity(stateRoot, dir, namedTrunk.Name, phrase, dev.ID()); err != nil {
+				return ExitError{Code: 1, Err: err}
+			}
 		}
 		if dev.ID() == cred.Public.AccountID {
 			return ExitError{Code: 1, Err: errors.New(
@@ -1256,12 +1275,17 @@ func runJoin(args []string) error {
 		// without the file holding anything that grants access.
 		entry = credentialMarker
 	}
+	// Only persist an explicitly named trunk. Legacy --relay-trunk remains
+	// local to this invocation.
 	cfgPath, err := saveDiscoveryConfig(dir, discoveryConfig{
 		Invite:         entry,
 		AccountID:      string(inv.AccountID),
 		AccountPub:     inv.AccountPub,
 		DiscoveryAddrs: inv.DiscoveryAddrs,
 		Endpoints:      endpointsToSave(announced),
+		TrunkEndpoint:  namedTrunk.TrunkEndpoint,
+		TrunkID:        namedTrunk.TrunkID,
+		NoExec:         *noExec,
 		SavedAt:        time.Now(),
 	})
 	if err != nil {
@@ -1343,7 +1367,10 @@ func runJoin(args []string) error {
 	// the departure would degrade into the abnormal-disconnect path instead
 	// of the explicit LEAVE broadcast.
 	runCtx, stopRun := context.WithCancel(context.Background())
-	defer stopRun()
+	// The first dial needs the relay's key from the verified view. Start
+	// once on approval, then let the existing loop handle reconnects.
+	var trunk memberTrunk
+	defer trunk.stopAndWait(stopRun)
 	go func() { _ = cl.Run(runCtx) }()
 
 	// Certificate renewal: the member keeps its own certificate fresh.
@@ -1366,13 +1393,10 @@ func runJoin(args []string) error {
 	// inbound port, so the anchor cannot dial it. But it can dial the
 	// anchor, and it keeps that connection open — so the anchor reaches
 	// it BACK over it. That is the whole mechanism of the trunk (D73).
-	if *relayTrunk != "" {
-		if *relayTrunkID == "" {
-			return ExitError{Code: 2, Err: errors.New(
-				"--relay-trunk needs --relay-trunk-id: the join is pinned against the trunk's device ID, " +
-					"and a member that does not know which anchor it is joining must not join an arbitrary one")}
-		}
-		go joinRelayTrunk(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"), *noExec)
+	if *relayTrunk != "" && *relayTrunkID == "" {
+		return ExitError{Code: 2, Err: errors.New(
+			"--relay-trunk needs --relay-trunk-id: the join is pinned against the trunk's device ID, " +
+				"and a member that does not know which anchor it is joining must not join an arbitrary one")}
 	}
 
 	// gracefulLeave is the single exit path of a member that is in the
@@ -1418,6 +1442,9 @@ func runJoin(args []string) error {
 		select {
 		case <-cl.Updates():
 			if cl.Joined() {
+				if *relayTrunk != "" && !*once && ctx.Err() == nil {
+					trunk.start(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"), *noExec)
+				}
 				if approvedAt.IsZero() {
 					approvedAt = time.Now()
 					fmt.Fprintf(os.Stderr, "approved: this device is now a member\n")
@@ -2547,6 +2574,32 @@ func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identi
 // put its own lines into that log.
 func remoteExecNotice(from identity.DeviceID, argv []string) {
 	fmt.Fprintf(stderrSink(), "⚡ from %s: running %q (%d argument(s))\n", from, argv[0], len(argv)-1)
+}
+
+// memberTrunk belongs to one join's view loop. The first approved view
+// supplies the keys for the initial dial. Repeated updates must not start
+// a second loop, since joinRelayTrunk already owns reconnects.
+type memberTrunk struct {
+	done chan struct{}
+}
+
+func (m *memberTrunk) start(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, noExec bool) {
+	if m.done != nil || ctx.Err() != nil {
+		return
+	}
+	m.done = make(chan struct{})
+	go func() {
+		defer close(m.done)
+		joinRelayTrunk(ctx, dev, resolver, trunkID, endpoint, inboxDir, noExec)
+	}()
+}
+
+// Stop the previous connection before releasing the network directory lock.
+func (m *memberTrunk) stopAndWait(stop context.CancelFunc) {
+	stop()
+	if m.done != nil {
+		<-m.done
+	}
 }
 
 // joinRelayTrunk keeps this member connected to a trunk so relayed sessions

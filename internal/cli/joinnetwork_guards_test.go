@@ -15,10 +15,8 @@ import (
 	"github.com/muzimu217/container-mesh/internal/identity"
 )
 
-// These guards pin the four multi-network join contracts that shipped with
-// no tests at all (the E2E in multihoming_test.go covers the happy path;
-// these cover the refusals and the failure half). Each red came from a
-// mutation of the guard it pins, recorded in ROUND-LOG ㉘.
+// The two-network E2E covers successful enrollment. These tests also cover
+// refusals and entry failures.
 
 // TestRefuseSharedIdentityKeepsOneKeyPerNetwork: two networks on one
 // machine must never hold the same device key — revoking the device in one
@@ -43,16 +41,19 @@ func TestRefuseSharedIdentityKeepsOneKeyPerNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A fresh beta (no identity yet) has nothing to compare: accepted.
-	if err := refuseSharedIdentity(root, netBDir, "beta", pass); err != nil {
-		t.Fatalf("a fresh network directory must be accepted: %v", err)
+	// Re-entry must compare the actual identity before opening discovery.
+	joinBeta := func() error {
+		return runJoinNetworkGroup(t.Context(), root, joinNetworkSpec{Name: "beta"}, pass, joinAnnounceOpts{}, true)
+	}
+	if err := joinBeta(); err == nil || !strings.Contains(err.Error(), "needs the device identity") {
+		t.Fatalf("re-entry without a device must fail before discovery: %v", err)
 	}
 
 	// The same key copied into beta is refused, naming both networks.
 	if err := dev.Save(filepath.Join(netBDir, "device.json"), pass); err != nil {
 		t.Fatal(err)
 	}
-	err = refuseSharedIdentity(root, netBDir, "beta", pass)
+	err = joinBeta()
 	if err == nil {
 		t.Fatal("the same device key in two networks must be refused")
 	}
@@ -70,27 +71,49 @@ func TestRefuseSharedIdentityKeepsOneKeyPerNetwork(t *testing.T) {
 	if err := other.Save(filepath.Join(netBDir, "device.json"), pass); err != nil {
 		t.Fatal(err)
 	}
-	if err := refuseSharedIdentity(root, netBDir, "beta", pass); err != nil {
-		t.Fatalf("a distinct key per network must be accepted: %v", err)
+	if err := joinBeta(); err == nil || !strings.Contains(err.Error(), "no saved join configuration") {
+		t.Fatalf("distinct keys should reach the saved configuration check: %v", err)
 	}
 
-	// Best-effort by design: an other-directory device that answers to a
-	// DIFFERENT passphrase cannot be compared and is skipped, not an error.
-	secretDev, err := identity.Generate()
-	if err != nil {
+	// Only the other network is unreadable. The local identity is valid.
+	if err := other.Save(filepath.Join(netADir, "device.json"), pass+"-other"); err != nil {
 		t.Fatal(err)
 	}
-	if err := secretDev.Save(filepath.Join(netADir, "device.json"), "other-pass-2"); err != nil {
-		t.Fatal(err)
+	if err := joinBeta(); err == nil || !strings.Contains(err.Error(), "no saved join configuration") {
+		t.Fatalf("an unreadable sibling must not block re-entry: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(netBDir, "device.json"), []byte("corrupted"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// beta's own file is corrupted (unreadable under any pass) → skipped;
-	// alpha's device answers to a different pass → also skipped. Nothing
-	// comparable: the refusal cannot fire, and that must not be an error.
-	if err := refuseSharedIdentity(root, netBDir, "beta", pass); err != nil {
-		t.Fatalf("uncomparable directories are skipped by design, not refused: %v", err)
+	if err := joinBeta(); err == nil || !strings.Contains(err.Error(), "not an identity file") {
+		t.Fatalf("a corrupt local device must fail before discovery: %v", err)
+	}
+}
+
+// A single named network with a credential takes the listener-capable
+// path, not runJoinNetworkGroup. Check that it also refuses before enrollment.
+func TestNamedJoinChecksIdentityBeforeEnrollment(t *testing.T) {
+	anchor := startMultiNetAnchor(t, "beta.example")
+	oldTransport := discoveryClientTransportHook
+	discoveryClientTransportHook = multiNetDiscoveryTransport(t, map[string]string{"beta.example": anchor.target})
+	t.Cleanup(func() { discoveryClientTransportHook = oldTransport })
+	root := t.TempDir()
+	dev, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, filepath.Join(root, "groups", "beta")} {
+		if err := dev.Save(filepath.Join(dir, "device.json"), multiNetPass); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err = Run([]string{"join", "--state", root, "--device-passphrase", multiNetPass,
+		"--network", "beta=" + anchor.credStr, "--once", "--timeout", "5s"})
+	if anchor.members.Contains(dev.ID()) {
+		t.Fatal("the anchor enrolled a device already used by the default network")
+	}
+	if err == nil || !strings.Contains(err.Error(), "same device identity") || !strings.Contains(err.Error(), "network default") {
+		t.Fatalf("expected a conflict with the default network, got %v", err)
 	}
 }
 
