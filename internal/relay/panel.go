@@ -285,8 +285,15 @@ func (s *Server) serveEmbedded(w http.ResponseWriter, r *http.Request, body []by
 	// The shell is embedded in the binary; it must never be cached stale
 	// next to a newer one, but it also never contains data.
 	w.Header().Set("Cache-Control", "no-store")
+	// The lite shell has two generations on disk in the field: the older
+	// one is a single file with an inline script, the current build emits
+	// same-origin module scripts under /panel/assets. Both must load from
+	// the SAME binary during a rolling upgrade, so the policy allows the
+	// page's own origin and inline scripts — still nothing external, and
+	// connect-src stays 'self': the token gate's fetches are the only
+	// network the shell needs.
 	w.Header().Set("Content-Security-Policy",
-		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
