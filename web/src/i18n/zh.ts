@@ -10,6 +10,14 @@ export const zh = {
 
   'onboarding.addNetwork': '添加网络',
   'onboarding.subtitle': '通过接入点地址与面板凭证，接入一张私有网络。',
+  'onboarding.brand': '连屿 IsleMesh',
+  'coach.title': '三步接入你的网络',
+  'coach.step1': '点击这里，添加你的第一张网',
+  'coach.step2': '贴入接入点地址与面板钥匙，保存即接入',
+  'coach.step3': '接入后这里看设备与「谁连着谁」，一目了然',
+  'coach.skip': '跳过引导',
+  'coach.next': '下一步',
+  'coach.done': '开始使用',
 
   'form.name': '网络名称',
   'form.nameOptional': '选填 · 留空自动命名',

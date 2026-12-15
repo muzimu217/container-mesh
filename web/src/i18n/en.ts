@@ -12,6 +12,14 @@ export const en: Dict = {
 
   'onboarding.addNetwork': 'Add Network',
   'onboarding.subtitle': 'Connect to a private network with an access point URL and a panel credential.',
+  'onboarding.brand': 'IsleMesh',
+  'coach.title': 'Connect your network in three steps',
+  'coach.step1': 'Tap here to add your first network',
+  'coach.step2': 'Paste the access point URL and panel key, save to join',
+  'coach.step3': 'After joining, devices and connections appear here',
+  'coach.skip': 'Skip tour',
+  'coach.next': 'Next',
+  'coach.done': 'Get started',
 
   'form.name': 'Network name',
   'form.nameOptional': 'Optional · named automatically',

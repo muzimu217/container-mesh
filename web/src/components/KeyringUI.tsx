@@ -182,17 +182,58 @@ export function OnboardingRoom({
     ? 'bg-slate-900/60 border border-white/[0.08]'
     : 'bg-white/80 border border-slate-200/80';
 
+  // 新手引导：仅首启（localStorage 记忆）且空态时出现；三步可跳过。
+  const [showCoach, setShowCoach] = useState(false);
+  const [coachStep, setCoachStep] = useState(0); // 0=添加 1=贴钥匙 2=看设备
+  const addBtnRef = useRef<HTMLDivElement | null>(null);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('cm-onboarding-done')) return;
+      const timer = window.setTimeout(() => setShowCoach(true), 3500);
+      return () => clearTimeout(timer);
+    } catch {
+      return;
+    }
+  }, []);
+  const finishCoach = () => {
+    setShowCoach(false);
+    try {
+      localStorage.setItem('cm-onboarding-done', '1');
+    } catch {
+      /* 隐私模式下静默跳过 */
+    }
+  };
+  const dimLeft = showCoach && coachStep !== 0;
+  const dimRight = showCoach && coachStep !== 2;
+
   return (
     <div className="w-full max-w-4xl mx-auto grid gap-10 lg:grid-cols-[1fr_340px] items-center">
-      {/* 左：空白画布上的唯一动作——圆形添加按钮。 */}
+      {/* 左：空白画布上的唯一动作——连屿 LOGO + 圆形添加按钮。 */}
       <div className="flex flex-col items-center text-center gap-4 py-12">
+        <img
+          src="/brand/logo.svg"
+          alt=""
+          aria-hidden="true"
+          className={`w-16 h-16 drop-shadow-[0_0_18px_rgba(91,140,255,0.35)] ${
+            showCoach && coachStep !== 0 ? 'opacity-30 transition-opacity duration-300' : ''
+          }`}
+        />
         <div
           className={`text-[11px] font-mono font-semibold tracking-[0.18em] ${
             isDark ? 'text-sky-400' : 'text-sky-700'
+          } ${showCoach && coachStep !== 0 ? 'opacity-30 transition-opacity duration-300' : ''}`}
+        >
+          {t('onboarding.brand')}
+        </div>
+        <div
+          ref={addBtnRef}
+          className={`rounded-full transition-shadow duration-300 ${
+            showCoach && coachStep === 0
+              ? 'ring-2 ring-sky-400 ring-offset-4 ring-offset-transparent shadow-[0_0_30px_rgba(91,140,255,0.45)]'
+              : ''
           }`}
         >
-          CMESH · PANEL
-        </div>
         <button
           onClick={onAdd}
           aria-label={t('onboarding.addNetwork')}
@@ -208,7 +249,8 @@ export function OnboardingRoom({
             strokeWidth={1.5}
           />
         </button>
-        <div className="space-y-1.5">
+        </div>
+        <div className={`space-y-1.5 transition-opacity duration-300 ${showCoach ? 'invisible' : ''}`}>
           <div className={`text-sm font-semibold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
             {t('onboarding.addNetwork')}
           </div>
@@ -219,13 +261,63 @@ export function OnboardingRoom({
       </div>
 
       {/* 右：设置面板，默认展开（语言 → 主题 → 使用指引）。 */}
-      <div className={`rounded-2xl p-5 ${cardClass}`}>
+      <div
+        ref={settingsRef}
+        className={`rounded-2xl p-5 transition-shadow duration-300 ${cardClass} ${
+          showCoach && coachStep === 2
+            ? 'ring-2 ring-sky-400 shadow-[0_0_30px_rgba(91,140,255,0.45)]'
+            : ''
+        } ${dimRight ? 'opacity-40' : 'opacity-100'} transition-opacity duration-300`}
+      >
         <SettingsPanel
           isDark={isDark}
           colorSchemePref={colorSchemePref}
           onChangeColorSchemePref={onChangeColorSchemePref}
         />
       </div>
+
+      {/* 新手引导气泡：跟随当前步骤高亮目标，随时可跳过。 */}
+      {showCoach && (
+        <div
+          className={`fixed z-50 ${
+            coachStep === 2
+              ? 'bottom-10 right-6 max-w-[320px]'
+              : 'bottom-10 left-1/2 -translate-x-1/2 max-w-[300px]'
+          }`}
+          role="dialog"
+          aria-label={t('coach.title')}
+        >
+          <div className={`rounded-2xl p-5 shadow-2xl ${cardClass} bg-opacity-95 backdrop-blur`}>
+            <div className={`text-[11px] font-mono tracking-[0.18em] mb-1 ${isDark ? 'text-sky-400' : 'text-sky-700'}`}>
+              {t('coach.title')}
+            </div>
+            <p className={`text-sm leading-relaxed mb-4 ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
+              {coachStep === 0 ? t('coach.step1') : coachStep === 1 ? t('coach.step2') : t('coach.step3')}
+            </p>
+            <div className="flex items-center justify-between gap-3">
+              <button
+                onClick={finishCoach}
+                className={`text-xs px-3 py-1.5 rounded-lg cursor-pointer ${isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-500 hover:text-slate-700'}`}
+              >
+                {t('coach.skip')}
+              </button>
+              <div className="flex items-center gap-2">
+                <span className="flex gap-1.5" aria-hidden="true">
+                  {[0, 1, 2].map((i) => (
+                    <span key={i} className={`w-1.5 h-1.5 rounded-full ${i === coachStep ? 'bg-sky-400' : isDark ? 'bg-slate-600' : 'bg-slate-300'}`} />
+                  ))}
+                </span>
+                <button
+                  onClick={() => (coachStep >= 2 ? finishCoach() : setCoachStep(coachStep + 1))}
+                  className="text-xs font-medium px-4 py-1.5 rounded-lg bg-sky-500/90 hover:bg-sky-400 text-white cursor-pointer"
+                >
+                  {coachStep >= 2 ? t('coach.done') : t('coach.next')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

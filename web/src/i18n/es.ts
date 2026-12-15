@@ -12,6 +12,14 @@ export const es: Dict = {
 
   'onboarding.addNetwork': 'Añadir red',
   'onboarding.subtitle': 'Conéctate a una red privada con la dirección del punto de acceso y la credencial del panel.',
+  'onboarding.brand': 'IsleMesh',
+  'coach.title': 'Conecta tu red en tres pasos',
+  'coach.step1': 'Toca aquí para añadir tu primera red',
+  'coach.step2': 'Pega la URL del punto de acceso y la clave del panel',
+  'coach.step3': 'Tras conectarte, verás los equipos y sus conexiones aquí',
+  'coach.skip': 'Omitir guía',
+  'coach.next': 'Siguiente',
+  'coach.done': 'Empezar',
 
   'form.name': 'Nombre de la red',
   'form.nameOptional': 'Opcional · Se asigna si se deja en blanco',

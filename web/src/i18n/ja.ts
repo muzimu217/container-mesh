@@ -12,6 +12,14 @@ export const ja: Dict = {
 
   'onboarding.addNetwork': 'ネットワークを追加',
   'onboarding.subtitle': 'アクセスポイントのアドレスとパネル認証情報でプライベートネットワークに接続します。',
+  'onboarding.brand': '連嶼 IsleMesh',
+  'coach.title': '3 ステップでネットワークに接続',
+  'coach.step1': 'ここをタップして最初のネットワークを追加',
+  'coach.step2': 'アクセスポイント URL とパネルキーを貼り付けて保存',
+  'coach.step3': '接続後、ここでデバイスと接続状況を確認できます',
+  'coach.skip': 'スキップ',
+  'coach.next': '次へ',
+  'coach.done': 'はじめる',
 
   'form.name': 'ネットワーク名',
   'form.nameOptional': '任意 · 空欄の場合は自動設定',

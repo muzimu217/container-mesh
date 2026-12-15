@@ -12,6 +12,14 @@ export const zhTW: Dict = {
 
   'onboarding.addNetwork': '新增網路',
   'onboarding.subtitle': '透過接入點位址與面板憑證，連上私人網路。',
+  'onboarding.brand': '連嶼 IsleMesh',
+  'coach.title': '三步接入你的網路',
+  'coach.step1': '點這裡，加入你的第一張網',
+  'coach.step2': '貼上接入點位址與面板鑰匙，儲存即接入',
+  'coach.step3': '接入後這裡看裝置與「誰連著誰」，一目瞭然',
+  'coach.skip': '跳過引導',
+  'coach.next': '下一步',
+  'coach.done': '開始使用',
 
   'form.name': '網路名稱',
   'form.nameOptional': '選填 · 留空自動命名',
