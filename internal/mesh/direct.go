@@ -670,6 +670,12 @@ type ListenerConfig struct {
 	// RelayJoiners is the table of members that have joined this
 	// listener's trunk. It may be nil: a fresh table is built then.
 	RelayJoiners *JoinerTable
+	// Agg is the ledger of in-progress aggregated file transfers
+	// (KindFileAgg). It may be nil on a hand-built config — a test
+	// harness that drives sessions directly — but a REAL listener
+	// creates one in NewListener, and the connections of one transfer
+	// share it: they arrive as independent sessions.
+	Agg *fileAggLedger
 }
 
 // Listener accepts direct links from fellow members.
@@ -776,6 +782,9 @@ func NewListener(ctx context.Context, cfg ListenerConfig) (*Listener, error) {
 	tlsCfg.NextProtos = []string{directALPN}
 	if cfg.RelayTrunk != nil {
 		tlsCfg.NextProtos = append(tlsCfg.NextProtos, relayAdvertisedALPNs()...)
+	}
+	if cfg.Agg == nil {
+		cfg.Agg = newAggLedger()
 	}
 	l := &Listener{cfg: cfg, stop: make(chan struct{})}
 	if cfg.RelayTrunk != nil {
@@ -1073,7 +1082,7 @@ func (l *Listener) serveSession(peerID identity.DeviceID, st Session) error {
 		return errors.New("mesh: bad hello")
 	}
 	switch h.Kind {
-	case KindPing, KindDial, KindMsg, KindFile, KindRun, KindExec, KindBench:
+	case KindPing, KindDial, KindMsg, KindFile, KindFileAgg, KindRun, KindExec, KindBench:
 	default:
 		return fmt.Errorf("mesh: unknown hello kind %q", h.Kind)
 	}
@@ -1121,6 +1130,8 @@ func serveSession(kind string, peerID identity.DeviceID, br *bufio.Reader, st Se
 		return receiveMsgs(peerID, br, st, cfg.OnMessage)
 	case KindFile:
 		return receiveFile(peerID, br, st, cfg)
+	case KindFileAgg:
+		return receiveFileAgg(peerID, br, st, cfg)
 	case KindRun:
 		return receiveRun(br, st, cfg)
 	case KindBench:
@@ -1995,7 +2006,7 @@ func sendFileAttempt(ctx context.Context, cfg DialConfig, h FileHeader, f *os.Fi
 // write for the whole file.
 const fileChunkSize = 1 << 20
 
-func sendFileBody(ctx context.Context, st Session, f *os.File, size int64) error {
+func sendFileBody(ctx context.Context, st Session, src io.Reader, size int64) error {
 	buf := make([]byte, fileChunkSize)
 	remaining := size
 	for remaining > 0 {
@@ -2006,7 +2017,7 @@ func sendFileBody(ctx context.Context, st Session, f *os.File, size int64) error
 		if remaining < n {
 			n = remaining
 		}
-		if _, err := io.ReadFull(f, buf[:n]); err != nil {
+		if _, err := io.ReadFull(src, buf[:n]); err != nil {
 			return err
 		}
 		// Rolling deadline: fileChunkWriteTimeout per chunk — long enough

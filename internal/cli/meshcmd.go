@@ -423,8 +423,13 @@ func runSendTo(args []string) error {
 	force := fs.Bool("force", false,
 		"replace a file the receiver already has with the same name (the receiver refuses by default)")
 	timeout := fs.Duration("timeout", 10*time.Minute, "overall budget; large files need real time")
+	agg := fs.Int("aggregation", 1,
+		"stripe the file across N direct connections (M5-26 phase 1: 2; 1 = off, the default)")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
+	}
+	if *agg != 1 && *agg != 2 {
+		return ExitError{Code: 2, Err: errors.New("send-to: --aggregation supports 1 (off) or 2 in this phase")}
 	}
 	if fs.NArg() != 1 {
 		return ExitError{Code: 2, Err: errors.New("usage: cmesh send-to [flags] --file PATH <deviceID> (device ID goes last)")}
@@ -454,7 +459,7 @@ func runSendTo(args []string) error {
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}
-	h, err := mesh.SendFile(hctx, mesh.DialConfig{
+	dialCfg := mesh.DialConfig{
 		Device:    sess.dev,
 		Resolver:  sess.resolver,
 		Target:    target,
@@ -467,7 +472,17 @@ func runSendTo(args []string) error {
 		// "done <hash>". The stage-1 path has had that rule for a while
 		// (`--force` there); the mesh line did not carry it over.
 		ForceOverwrite: *force,
-	}, *file)
+	}
+	var h mesh.FileHeader
+	if *agg >= 2 {
+		// M5-26 期 1: stripe across two DIRECT connections. The fallback
+		// is inside SendFileAgg — a peer that predates the kind (or a
+		// direct path that is simply down) hands the transfer to the
+		// single-stream SendFile unchanged.
+		h, err = mesh.SendFileAgg(hctx, dialCfg, *file, *agg)
+	} else {
+		h, err = mesh.SendFile(hctx, dialCfg, *file)
+	}
 	if err != nil {
 		return ExitError{Code: 1, Err: err}
 	}
