@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { MeshMember, MeshZone } from '../data/meshSnapshots';
 import { memberDisplayName, shortDisplayName } from '../data/liveMesh';
+import { MemberLegend, MemberStatus } from './MemberStatus';
 import { loadCountryRings, loadBlueMarbleImage } from './earthTextureData';
 import { labMapPosition, mapCanvasPoint, MAP_BAND_TOP, MAP_BAND_HEIGHT } from './sandboxMap';
 import {
@@ -497,24 +498,12 @@ function buildLabMapTexture(maxAnisotropy: number): THREE.CanvasTexture {
   return texture;
 }
 
-function createHolographicEarthTexture(
-  maxAnisotropy: number,
-  members: MeshMember[]
-): THREE.CanvasTexture {
-  return buildHolographicEarthTextureCanvas(maxAnisotropy, members, false);
-}
-
 /**
  * The earth's map: the NASA Blue Marble satellite mosaic as it is, with the
- * Natural Earth 1:50m country borders stroked on top and the member rings
- * last. Falls back to the ocean gradient until the mosaic has decoded (and
- * whenever `forceProcedural` is set).
+ * Natural Earth 1:50m country borders stroked on top. Only the live scene
+ * draws member status; baking it into the texture freezes the first poll.
  */
-function buildHolographicEarthTextureCanvas(
-  maxAnisotropy: number,
-  members: MeshMember[],
-  forceProcedural: boolean
-): THREE.CanvasTexture {
+function createHolographicEarthTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 2048;
   canvas.height = 1024;
@@ -537,7 +526,7 @@ function buildHolographicEarthTextureCanvas(
   // the path breaks where a ring crosses the antimeridian: a straight segment
   // across that jump would draw a line through the whole map.
   const paintEarth = (satellite: HTMLImageElement | null) => {
-    if (satellite && !forceProcedural) {
+    if (satellite) {
       ctx.drawImage(satellite, 0, 0, W, H);
     } else {
       const oceanGrad = ctx.createLinearGradient(0, 0, 0, H);
@@ -566,27 +555,6 @@ function buildHolographicEarthTextureCanvas(
       });
     });
 
-    members.forEach((m) => {
-      const cx = toX(m.geo_lng);
-      const cy = toY(m.geo_lat);
-
-      const ringColor = m.is_anchor
-        ? 'rgba(2, 132, 199, 0.95)'
-        : m.online
-        ? 'rgba(5, 150, 105, 0.9)'
-        : 'rgba(100, 116, 139, 0.75)';
-
-      ctx.strokeStyle = ringColor;
-      ctx.lineWidth = 2.0;
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, 6, 0, Math.PI * 2);
-      ctx.stroke();
-    });
   };
 
   paintEarth(null);
@@ -957,7 +925,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
     scene.add(globeEnvGroup);
 
     const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
-    const earthTexture = createHolographicEarthTexture(maxAnisotropy, stateRef.current.members);
+    const earthTexture = createHolographicEarthTexture(maxAnisotropy);
 
     const globeGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 72, 54);
     // A photographic map on a matte sphere. The clearcoat and metalness that
@@ -2059,14 +2027,6 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
           ringMat.color.setHex(0x64748b);
           ringMat.emissive.setHex(0x475569);
           ringMat.emissiveIntensity = 0.15;
-        } else if (!hasEndpoints || member.transport === 'relay' || current.isCached) {
-          ringMat.color.setHex(0xd97706);
-          ringMat.emissive.setHex(0xf59e0b);
-          ringMat.emissiveIntensity = 0.7;
-        } else if (member.is_anchor) {
-          ringMat.color.setHex(0x0284c7);
-          ringMat.emissive.setHex(0x06b6d4);
-          ringMat.emissiveIntensity = 0.9;
         } else {
           ringMat.color.setHex(0x059669);
           ringMat.emissive.setHex(0x10b981);
@@ -2469,7 +2429,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
         </p>
         <p>
           在线设备：
-          {members.filter((m) => m.online && !m.is_anchor).map((m) => memberDisplayName(m)).join('、') || '无'}
+          {members.filter((m) => m.online).map((m) => memberDisplayName(m)).join('、') || '无'}
         </p>
         <p>
           离线仍在册：
@@ -2478,7 +2438,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
       </div>
 
       {/* Top-Left Global Holographic Earth Hierarchy Breadcrumb & Quick Geolocation Locator */}
-      <div className="absolute top-3.5 left-3.5 z-40 flex flex-col gap-1.5 max-w-[calc(100%-180px)]">
+      <div className="absolute top-3.5 inset-x-3.5 z-40 flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-slate-200 px-3 py-1.5 rounded-md shadow-xs text-xs">
           {/* 3D View Mode Switcher: Holographic Globe vs Isometric Lab */}
           <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded mr-1">
@@ -2568,23 +2528,17 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
               <span>返回上级</span>
             </button>
           )}
+          <div className="sm:ml-auto text-slate-700"><MemberLegend /></div>
         </div>
 
         {/* 1-Click Global Geolocation Node Bar */}
-        <div className="flex flex-wrap items-center gap-1 bg-white/90 border border-slate-200/90 px-2.5 py-1 rounded-md shadow-2xs text-[11px]">
-          <span className="flex items-center gap-1 text-slate-500 font-medium mr-1">
+        <div className="flex items-center gap-1 overflow-x-auto bg-white/90 border border-slate-200/90 px-2.5 py-1 rounded-md shadow-2xs text-[11px]">
+          <span className="flex shrink-0 items-center gap-1 text-slate-500 font-medium mr-1">
             <MapPin className="w-3 h-3 text-sky-600" />
             <span>全球节点定位:</span>
           </span>
           {effectiveMembers.map((m) => {
             const isSel = selectedDeviceId === m.device_id;
-            const dotTone = !m.online
-              ? 'text-slate-400'
-              : m.is_anchor
-              ? 'text-sky-600'
-              : m.endpoints.length === 0 || m.transport === 'relay'
-              ? 'text-amber-600'
-              : 'text-emerald-600';
 
             return (
               <button
@@ -2604,62 +2558,13 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                 }`}
                 title={`点击定位至 ${m.geo_city} (${m.geo_coord_label}) — ${memberDisplayName(m)} · ${m.device_id}`}
               >
-                <span className={isSel ? 'text-sky-400' : dotTone}>
-                  {m.is_anchor ? '◈' : m.online ? '●' : '○'}
-                </span>
+                <MemberStatus member={m} compact />
                 <span>{m.geo_city.split(' ')[0]}</span>
                 <span className="opacity-65 text-[10px]">({shortDisplayName(m)})</span>
               </button>
             );
           })}
         </div>
-      </div>
-
-      {/* Top-Right Status & 3D Archetype Legend */}
-      <div className="hidden sm:flex absolute top-3.5 right-3.5 z-40 items-center gap-1.5 bg-white/80 hover:bg-white border border-slate-200/80 px-2.5 py-1 rounded-md shadow-2xs text-xs transition-all">
-        {[
-          {
-            glyph: '◈',
-            tone: 'text-sky-600',
-            title: '锚点（地理位置来自节点上报）',
-            desc: '锚点角色来自实时名册；地理位置来自节点 --geo-* 旗标上报，未上报的节点显示为「未登记」。',
-          },
-          {
-            glyph: '●',
-            tone: 'text-emerald-600',
-            title: '在线直连（公告端点）',
-            desc: '实时名册报告在线且存在端点；实际连接质量以 CLI 探测为准。',
-          },
-          {
-            glyph: '◆',
-            tone: 'text-amber-600',
-            title: '在线但无端点',
-            desc: '成员在线但当前没有公告端点；不推断 NAT 地理或中继路径。',
-          },
-          {
-            glyph: '○',
-            tone: 'text-slate-500',
-            title: '当前离线（仍在名册）',
-            desc: '离线不等于被移除；最后在线时间来自名册，地理和运行时信息未采集。',
-          },
-        ].map((item, idx) => (
-          <div key={idx} className="relative group flex items-center">
-            <span
-              className={`${item.tone} font-mono font-bold text-sm px-1.5 py-0.5 rounded hover:bg-slate-100 cursor-help select-none`}
-            >
-              {item.glyph}
-            </span>
-            <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-2 w-68 p-2.5 bg-slate-900 text-white rounded-md shadow-lg z-30 text-left">
-              <div className="font-semibold text-xs flex items-center gap-1.5">
-                <span className={item.tone}>{item.glyph}</span>
-                <span>{item.title}</span>
-              </div>
-              <div className="text-[11px] text-slate-300 mt-1 leading-relaxed font-normal">
-                {item.desc}
-              </div>
-            </div>
-          </div>
-        ))}
       </div>
 
       {/* Geolocation Target Lock Telemetry HUD */}
@@ -2730,22 +2635,13 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
 
             // Render Interactive "区域聚合圆环" (Regional Cluster Ring Icon with numeric badge) when zoomed out
             if (isClusterRingCollapsed) {
-              const hasAnchor = zoneMembers.some((m) => m.is_anchor);
               const allOffline = zoneOnline === 0;
               const ringBorderColor = allOffline
                 ? 'border-slate-400 text-slate-200'
-                : isCached
-                ? 'border-amber-400 text-amber-200'
-                : hasAnchor
-                ? 'border-sky-400 text-sky-200'
                 : 'border-emerald-400 text-emerald-200';
 
               const coreBgColor = allOffline
                 ? 'bg-slate-800/95'
-                : isCached
-                ? 'bg-amber-950/95'
-                : hasAnchor
-                ? 'bg-sky-950/95'
                 : 'bg-emerald-950/95';
 
               const cityShortName =
@@ -2780,10 +2676,6 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                         className={`absolute inset-0 rounded-full border-2 opacity-65 animate-ping ${
                           allOffline
                             ? 'border-slate-400'
-                            : isCached
-                            ? 'border-amber-400'
-                            : hasAnchor
-                            ? 'border-sky-400'
                             : 'border-emerald-400'
                         }`}
                         style={{ animationDuration: '2.4s' }}
@@ -2828,19 +2720,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                               className="flex items-center justify-between gap-2 text-[10px] font-mono"
                             >
                               <span className="text-slate-200 truncate">{memberDisplayName(m)}</span>
-                              <span
-                                className={
-                                  !m.online
-                                    ? 'text-slate-400'
-                                    : m.is_anchor
-                                    ? 'text-sky-400'
-                                    : m.transport === 'relay' || m.endpoints.length === 0
-                                    ? 'text-amber-400'
-                                    : 'text-emerald-400'
-                                }
-                              >
-                                {m.is_anchor ? '锚点' : m.online ? '在线' : '离线'}
-                              </span>
+                              <MemberStatus member={m} />
                             </div>
                           ))}
                         </div>
@@ -2950,28 +2830,6 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
             const isDimmedByOtherDevice = Boolean(selectedDeviceId) && !isSelected;
             const hasEndpoints = member.endpoints.length > 0;
 
-            let glyph = '●';
-            let statusTone = 'text-emerald-600';
-            let shortState = '直连在线';
-
-            if (!member.online) {
-              glyph = '○';
-              statusTone = 'text-slate-500';
-              shortState = '离线(在册)';
-            } else if (!hasEndpoints) {
-              glyph = '◆';
-              statusTone = 'text-amber-600';
-              shortState = '无端点';
-            } else if (member.transport === 'relay') {
-              glyph = '⇄';
-              statusTone = 'text-amber-600';
-              shortState = '锚点中继';
-            } else if (member.is_anchor) {
-              glyph = '◈';
-              statusTone = 'text-sky-600';
-              shortState = '核心锚点';
-            }
-
             return (
               <div
                 key={member.device_id}
@@ -3010,9 +2868,8 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                         }`}
                       >
                         <div className="flex items-center gap-1.5 text-xs font-mono">
-                          <span className="text-sky-400 font-bold">{glyph}</span>
+                          <MemberStatus member={member} />
                           <span className="font-bold text-white">{memberDisplayName(member)}</span>
-                          <span className="text-[10px] text-sky-300">· {shortState}</span>
                         </div>
                         <div className="text-[10px] text-slate-300 flex items-center gap-1.5 font-mono">
                           <span className="text-sky-200 font-semibold">📍 {member.geo_city}</span>
@@ -3021,7 +2878,7 @@ export const IsometricMeshCockpit: React.FC<IsometricMeshCockpitProps> = ({
                       </div>
                     ) : (
                       <div className="flex items-center gap-1 text-[10px] font-mono">
-                        <span className={`${statusTone} font-bold`}>{glyph}</span>
+                        <MemberStatus member={member} compact />
                         <span className="font-semibold text-slate-800">
                           {member.geo_city.split(' ')[0]}
                         </span>

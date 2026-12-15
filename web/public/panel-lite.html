@@ -208,6 +208,7 @@
   /* 设备表 */
   .tablewrap { margin-top: 20px; border-radius: var(--radius); overflow: hidden; }
   .tablewrap h2 {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
     font-family: var(--font-display); font-size: 13px; font-weight: 600;
     margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--border-hairline);
     color: var(--text-secondary);
@@ -228,6 +229,13 @@
   .pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--status-offline); font-style: normal; }
   .pill.on { color: var(--status-online); background: rgba(5,150,105,0.12); }
   .pill.on i { background: var(--status-online); }
+  .pill.anchor i { border-radius: 2px; }
+  #legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; font-weight: 400; }
+  #legend span { display: inline-flex; gap: 4px; align-items: center; }
+  #legend i { width: 8px; height: 8px; border: 1px solid currentColor; }
+  #legend .member { border-radius: 50%; }
+  #legend .online { border: none; background: var(--status-online); }
+  #legend .offline { border: none; background: var(--status-offline); }
   .badge {
     font-size: 11px; padding: 2px 8px; border-radius: 6px; margin-left: 8px;
     background: var(--accent-cyan-soft); color: var(--accent-cyan); white-space: nowrap;
@@ -258,6 +266,9 @@
     .big .n { font-size: 48px; }
     .figs { grid-template-columns: repeat(3, 1fr); }
     th.hide, td.hide { display: none; }
+    th, td { padding: 10px 7px; }
+    td.id { overflow-wrap: anywhere; }
+    .badge { display: block; margin: 4px 0 0; width: fit-content; }
   }
 </style>
 </head>
@@ -298,7 +309,7 @@
     </section>
 
     <section class="tablewrap glass">
-      <h2>设备名册</h2>
+      <h2>设备名册 <span id="legend"></span></h2>
       <table>
         <thead>
           <tr>
@@ -337,6 +348,26 @@
   var statusEl = document.getElementById("status");
   var lastGood = null;          // last valid payload — kept so a drop does not blank the page
   var inflight = false;
+  var timer, retryAt = 0;
+  var english = false;
+  try { english = localStorage.getItem('cmesh.lang') === 'en'; } catch (e) {}
+  var words = english ? {
+    anchor: 'Anchor', member: 'Member', online: 'Online', offline: 'Offline', limited: 'Rate limited',
+    rate: 'Too many requests.', failed: 'Too many failed attempts. Check the panel credential.',
+    retry: 'Retrying automatically in {seconds}s.', snapshot: 'Showing the last synced snapshot.'
+  } : {
+    anchor: '锚点', member: '成员', online: '在线', offline: '离线', limited: '请求受限',
+    rate: '请求过于频繁，面板暂时限流。', failed: '凭证验证失败次数过多，请核对面板凭证。',
+    retry: '{seconds} 秒后自动重试。', snapshot: '当前显示上次同步的快照。'
+  };
+  ['anchor', 'member', 'online', 'offline'].forEach(function (key) {
+    var item = document.createElement('span');
+    var dot = document.createElement('i');
+    dot.className = key;
+    item.appendChild(dot);
+    item.appendChild(document.createTextNode(words[key]));
+    document.getElementById('legend').appendChild(item);
+  });
 
   function token() {
     // The token is never read from the URL: a query string lands in the
@@ -387,15 +418,15 @@
       var tr = document.createElement("tr");
       var st = document.createElement("td");
       var pill = document.createElement("span");
-      pill.className = "pill" + (m.online ? " on" : "");
+      pill.className = "pill" + (m.online ? " on" : "") + (m.is_anchor ? " anchor" : "");
       var dot = document.createElement("i");
       pill.appendChild(dot);
-      pill.appendChild(document.createTextNode(m.online ? "在线" : "离线"));
+      pill.appendChild(document.createTextNode(m.online ? words.online : words.offline));
       st.appendChild(pill);
       if (m.is_anchor) {
         var b = document.createElement("span");
         b.className = "badge";
-        b.textContent = "发现节点";
+        b.textContent = words.anchor;
         st.appendChild(b);
       }
       var id = document.createElement("td");
@@ -432,13 +463,44 @@
     if (!lastGood) { view.hidden = true; gate.hidden = false; }
   }
 
+  function waitForLimit(response, failed) {
+    var value = (response.headers.get('Retry-After') || '').trim();
+    var now = Date.now();
+    var deadline = /^\d+$/.test(value) ? now + Number(value) * 1000
+      : /^[a-z]{3}, /i.test(value) ? Date.parse(value) : NaN;
+    retryAt = Number.isSafeInteger(deadline) ? Math.max(now + 1000, deadline) : now + POLL_MS;
+    var conn = document.getElementById('conn');
+    conn.className = '';
+    conn.textContent = words.limited;
+    if (failed) gate.hidden = false;
+    function tick() {
+      var delay = retryAt - Date.now();
+      if (delay <= 0) { poll(); return; }
+      setStatus('warn', (failed ? words.failed : words.rate) + ' ' +
+        words.retry.replace('{seconds}', Math.ceil(delay / 1000)) +
+        (lastGood && !view.hidden ? ' ' + words.snapshot : ''));
+      timer = setTimeout(tick, Math.min(delay, 1000));
+    }
+    tick();
+  }
+
   function poll() {
-    if (inflight) return;
+    if (inflight || Date.now() < retryAt) return;
+    clearTimeout(timer);
     inflight = true;
     var t = token();
+    var keepPolling = true;
     fetch("/api/mesh", { headers: t ? { "X-Panel-Token": t } : {}, cache: "no-store" })
       .then(function (r) {
+        if (r.status === 429) {
+          keepPolling = false;
+          return r.text().catch(function () { return ''; }).then(function (body) {
+            waitForLimit(r, body.trim() === 'too many failed token attempts');
+          });
+        }
         if (r.status === 401) {
+          keepPolling = false;
+          document.getElementById('conn').textContent = '需要面板令牌';
           document.getElementById("gatehint").textContent = "令牌不正确或已更换。";
           gate.hidden = false; view.hidden = true;
           setStatus("warn", "面板令牌未被接受。");
@@ -449,7 +511,10 @@
       })
       .then(function (d) { if (d) render(d); })
       .catch(function (e) { renderStale("无法连接发现节点（" + e.message + "），正在重试…"); })
-      .then(function () { inflight = false; });
+      .finally(function () {
+        inflight = false;
+        if (keepPolling) timer = setTimeout(poll, POLL_MS);
+      });
   }
 
   document.getElementById("go").addEventListener("click", function () {
@@ -463,7 +528,6 @@
   var t = token();
   if (t) { document.getElementById("tok").value = t; poll(); }
   else { gate.hidden = false; setStatus("", "等待面板令牌。"); }
-  setInterval(poll, POLL_MS);
 })();
 </script>
 </body>

@@ -7,6 +7,8 @@ import {
   fetchLiveRoster,
   LIVE_POLL_MS,
 } from './data/liveMesh';
+import { type PanelLimit, scheduleAt } from './data/panelRequest';
+import { RetryNotice } from './components/RetryNotice';
 import {
   DEFAULT_NETWORK_NAME,
   KeyringEntry,
@@ -189,12 +191,6 @@ export default function App() {
     [keyring.entries, t]
   );
   const activeEntry = keyring.entries.find((e) => e.id === keyring.activeId) ?? null;
-  // 取数与切换都经 ref 读当前网络：切换的同一拍就能对新网络发起取数，
-  // 不必等一次渲染。
-  const activeEntryRef = useRef<KeyringEntry | null>(activeEntry);
-  useEffect(() => {
-    activeEntryRef.current = activeEntry;
-  }, [activeEntry]);
   // 401 旗标只属于当前网络：切换时清零重测。
   const [needsToken, setNeedsToken] = useState<boolean>(false);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -214,10 +210,9 @@ export default function App() {
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [showSettings]);
-  const meshDataRef = useRef<MeshApiResponse>(EMPTY_ROSTER);
-  useEffect(() => {
-    meshDataRef.current = meshData;
-  }, [meshData]);
+  const lastGood = useRef<MeshApiResponse | null>(null);
+  const refresh = useRef<() => void>(() => {});
+  const [limit, setLimit] = useState<PanelLimit | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   // 用户组 (team) filter, shared by the standard dashboard and the 3D
@@ -265,39 +260,47 @@ export default function App() {
   const isGlassDarkShell =
     (activeWorkspace === 'standard' || activeWorkspace === 'cockpit') && resolvedDark;
 
-  // Live roster. The prototype fetched a mock endpoint and fell back to
-  // canned scenarios; the product has one source of truth — the discovery
-  // node — and a failed fetch keeps the last good roster behind the
-  // "node unreachable" banner instead of painting demo data. The roster is
-  // fetched for ONE network entry (the one active when the call starts).
-  const fetchMeshFromBackend = useCallback(async (explicit?: KeyringEntry) => {
-    const entry = explicit ?? activeEntryRef.current;
-    if (!entry) return;
-    const roomId = entry.id;
-    setIsFetchingApi(true);
-    const { data, needsToken, error } = await fetchLiveRoster(meshDataRef.current, {
-      baseUrl: entry.baseUrl,
-      token: entry.token,
-    });
-    setIsFetchingApi(false);
-    // 网络可能在请求飞行中被切走：迟到的回包直接丢弃——旧网络的
-    // 数据永远不会挂在新网络的名字下面。
-    if (activeEntryRef.current?.id !== roomId) return;
-    setMeshData(data);
-    setNeedsToken(needsToken);
-    setLiveError(error);
-    if (data.retry_in_seconds) {
-      setRetryCountdown(data.retry_in_seconds);
-    }
-  }, []);
-
+  // One request and one timer per active credential. A new entry owns a
+  // new signal even on A -> B -> A, when comparing IDs would not suffice.
   useEffect(() => {
-    fetchMeshFromBackend();
-    const timer = window.setInterval(() => {
-      fetchMeshFromBackend();
-    }, LIVE_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [fetchMeshFromBackend]);
+    if (!activeEntry) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let cancelTimer: (() => void) | undefined;
+    let fetching = false;
+    const poll = async () => {
+      if (fetching || signal.aborted) return;
+      cancelTimer?.();
+      fetching = true;
+      setIsFetchingApi(true);
+      try {
+        const result = await fetchLiveRoster(lastGood.current, activeEntry, signal);
+        if (signal.aborted) return;
+        const { data, needsToken, error, limit } = result;
+        if (!error && !limit) lastGood.current = data;
+        setMeshData(data);
+        setLimit(limit ?? null);
+        setNeedsToken(needsToken);
+        setLiveError(error);
+        if (data.retry_in_seconds) setRetryCountdown(data.retry_in_seconds);
+        // A rejected key cannot fix itself. Wait for user input on 401.
+        if (!needsToken || limit) {
+          cancelTimer = scheduleAt(limit?.retryAt ?? Date.now() + LIVE_POLL_MS, poll);
+        }
+      } catch (err) {
+        if (!signal.aborted) throw err;
+      } finally {
+        fetching = false;
+        if (!signal.aborted) setIsFetchingApi(false);
+      }
+    };
+    refresh.current = poll;
+    poll();
+    return () => {
+      controller.abort();
+      cancelTimer?.();
+    };
+  }, [activeEntry]);
 
   // Store the panel credential from the header strip into the ACTIVE
   // network's entry and immediately retry that network's roster. On success
@@ -307,26 +310,26 @@ export default function App() {
     const key = tokenInput.trim();
     // 空提交直接忽略：把好凭证误存成空串等于自己拔钥匙。
     if (!key) return;
-    const current = activeEntryRef.current;
+    const current = activeEntry;
     if (!current) return;
     const updated = { ...current, token: key };
     const entries = keyring.entries.map((e) => (e.id === current.id ? updated : e));
-    activeEntryRef.current = updated;
     setKeyring({ entries, activeId: current.id });
     persistKeyring(entries, current.id);
     setTokenInput('');
-    fetchMeshFromBackend(updated);
-  }, [keyring.entries, tokenInput, fetchMeshFromBackend]);
+  }, [keyring.entries, activeEntry, tokenInput]);
 
   // 接入一张网络：数据、分区/设备/团队选择、错误与 401 旗标全部清零——
   // 切换即离开旧网络，两者数据互不混用。
   const enterRoom = useCallback(
     (entries: KeyringEntry[], activeId: string | null) => {
-      activeEntryRef.current = entries.find((e) => e.id === activeId) ?? null;
+      if (activeId === keyring.activeId) return;
       setKeyring({ entries, activeId });
       persistKeyring(entries, activeId);
       setMeshData(EMPTY_ROSTER);
-      meshDataRef.current = EMPTY_ROSTER;
+      lastGood.current = null;
+      setLimit(null);
+      setTokenInput('');
       setSelectedZoneId(null);
       setSelectedDeviceId(null);
       setSelectedTeamId(null);
@@ -339,9 +342,8 @@ export default function App() {
       }
       setNeedsToken(false);
       setLiveError(null);
-      if (activeEntryRef.current) fetchMeshFromBackend(activeEntryRef.current);
     },
-    [fetchMeshFromBackend]
+    [keyring.activeId]
   );
 
   const addRoom = useCallback(
@@ -369,12 +371,12 @@ export default function App() {
 
   // Automatic retry countdown when the discovery node is unreachable.
   useEffect(() => {
-    if (!meshData || meshData.discovery_status !== 'disconnected_cached') return;
+    if (needsToken || limit || meshData.discovery_status !== 'disconnected_cached') return;
     const timer = window.setInterval(() => {
       setRetryCountdown((prev) => (prev <= 1 ? Math.round(LIVE_POLL_MS / 1000) : prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [meshData.discovery_status]);
+  }, [meshData.discovery_status, needsToken, limit]);
 
   const handleTriggerCommEvent = (fromId: string, toId: string, label: string) => {
     setActiveCommEvent({ fromId, toId, label });
@@ -399,7 +401,8 @@ export default function App() {
   // With a last-good roster in hand (key revoked mid-session) the
   // dashboards stay visible behind the cached banner instead of being
   // swapped for the skeleton — the strip carries the "needs key" message.
-  const panelLocked = showKeyStrip && totalCount === 0;
+  const waitingForRoster = !!limit && !meshData.is_cached;
+  const panelLocked = waitingForRoster || (showKeyStrip && totalCount === 0);
 
   const normalizedIntensity = Math.max(0, Math.min(1, ambientIntensity / 100));
   const speedMultiplier = Math.max(0.25, 0.4 + normalizedIntensity * 1.1);
@@ -729,10 +732,11 @@ export default function App() {
 
           {/* Sync: icon button with accessible title */}
           <button
-            onClick={() => fetchMeshFromBackend()}
+            onClick={() => refresh.current()}
+            disabled={!!limit || isFetchingApi}
             title={t('sync.title')}
             aria-label={t('sync.title')}
-            className={`p-1.5 rounded-lg transition-colors cursor-pointer shrink-0 ${
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:cursor-wait disabled:opacity-60 shrink-0 ${
               isGlassDarkShell
                 ? 'bg-sky-600 hover:bg-sky-500 text-white'
                 : 'bg-slate-900 hover:bg-slate-800 text-white'
@@ -841,7 +845,9 @@ export default function App() {
                   : 'text-emerald-700'
               }`}
             >
-              {panelLocked
+              {limit
+                ? t('status.rateLimited')
+                : panelLocked
                 ? `○ ${t('status.notConnected')}`
                 : meshData.is_cached
                 ? `▲ ${t('status.cached')}`
@@ -871,7 +877,20 @@ export default function App() {
       {/* Gated on members.length: a 401 with no roster ever loaded also
           produces is_cached=true, but "cached data" would be a lie when
           there is nothing cached — the key strip covers that case. */}
-      {meshData.is_cached && meshData.members.length > 0 && (
+      {limit && (
+        <div className={`border-b px-6 py-2.5 text-xs ${isGlassDarkShell
+          ? 'bg-amber-400/[0.06] border-amber-400/20 text-amber-100'
+          : 'bg-amber-50 border-amber-200 text-amber-950'}`}>
+          <div className="max-w-[1440px] mx-auto flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>
+              <RetryNotice limit={limit} />{' '}
+              {meshData.is_cached && t('banner.snapshot', { version: meshData.roster_version })}
+            </span>
+          </div>
+        </div>
+      )}
+      {!limit && !needsToken && meshData.is_cached && meshData.members.length > 0 && (
         <div
           className={`border-b px-6 py-2.5 ${
             isGlassDarkShell
@@ -893,7 +912,8 @@ export default function App() {
               </span>
             </div>
             <button
-              onClick={() => fetchMeshFromBackend()}
+              onClick={() => refresh.current()}
+              disabled={isFetchingApi}
               className={`px-3 py-1 text-white rounded font-medium shrink-0 cursor-pointer whitespace-nowrap ${
                 isGlassDarkShell ? 'bg-amber-600 hover:bg-amber-500' : 'bg-amber-700 hover:bg-amber-800'
               }`}
@@ -911,11 +931,13 @@ export default function App() {
           honest per-slot copy — the page never locks. */}
       <main className="relative z-10 flex-1 max-w-[1440px] w-full mx-auto px-6 py-5">
         {/* MODE 1: STANDARD MINIMALIST PROBE DASHBOARD (UNIFIED GLASSMORPHISM) */}
-        {activeWorkspace === 'standard' && panelLocked && (
+        {waitingForRoster && <p className="text-center text-sm text-slate-500">{t('skeleton.rosterPending')}</p>}
+        {activeWorkspace === 'standard' && panelLocked && !waitingForRoster && (
           <PanelKeySkeleton isDark={isGlassDarkShell} />
         )}
         {activeWorkspace === 'standard' && !panelLocked && (
           <MinimalistProbeDashboard
+            key={keyring.activeId}
             meshData={meshData}
             selectedTeamId={selectedTeamId}
             onSelectTeam={setSelectedTeamId}
@@ -937,7 +959,7 @@ export default function App() {
         )}
 
         {/* MODE 2: 3D HOLOGRAPHIC EARTH & ISOMETRIC LAB COCKPIT */}
-        {activeWorkspace === 'cockpit' && panelLocked && (
+        {activeWorkspace === 'cockpit' && panelLocked && !waitingForRoster && (
           <PanelKeySkeleton isDark={isGlassDarkShell} />
         )}
         {activeWorkspace === 'cockpit' && !panelLocked && (
@@ -960,6 +982,8 @@ export default function App() {
             </div>
 
             <NestedHierarchyInspector
+              key={keyring.activeId}
+              limit={limit}
               meshData={meshData}
               selectedZoneId={selectedZoneId}
               selectedDeviceId={selectedDeviceId}

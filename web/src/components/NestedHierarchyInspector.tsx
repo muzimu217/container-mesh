@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MeshApiResponse, MeshMember } from '../data/meshSnapshots';
 import { RoomEndpoint, memberDisplayName } from '../data/liveMesh';
+import { type PanelLimit, panelRequest, scheduleAt } from '../data/panelRequest';
+import { useLang } from '../i18n';
+import { MemberStatus } from './MemberStatus';
+import { RetryNotice } from './RetryNotice';
 import {
   Layers,
   Server,
@@ -40,6 +44,7 @@ interface NestedHierarchyInspectorProps {
   onSelectDevice: (deviceId: string | null) => void;
   /** 当前网络的取数面：探测跟随活动网络，不读全局单例凭证。 */
   roomEndpoint: RoomEndpoint;
+  limit: PanelLimit | null;
 }
 
 export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> = ({
@@ -49,7 +54,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
   onSelectZone,
   onSelectDevice,
   roomEndpoint,
+  limit,
 }) => {
+  const { t } = useLang();
   const [rosterFilter, setRosterFilter] = useState<'all' | 'online' | 'offline' | 'no_endpoint'>(
     'all'
   );
@@ -62,53 +69,64 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
   const [probing, setProbing] = useState<boolean>(false);
   const [probeResult, setProbeResult] = useState<ProbeApiResponse | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
+  const [probeLimit, setProbeLimit] = useState<PanelLimit | null>(null);
+  const cancelProbe = useRef<() => void>(() => {});
+  const selectedZone = meshData.zones.find((z) => z.zone_id === selectedZoneId) || null;
+  const selectedDevice = meshData.members.find((m) => m.device_id === selectedDeviceId) || null;
 
   useEffect(() => {
     setProbing(false);
     setProbeResult(null);
     setProbeError(null);
-  }, [selectedDeviceId]);
-
-  const selectedZone = meshData.zones.find((z) => z.zone_id === selectedZoneId) || null;
-  const selectedDevice = meshData.members.find((m) => m.device_id === selectedDeviceId) || null;
+    setProbeLimit(null);
+    return () => cancelProbe.current();
+  }, [selectedDeviceId, selectedDevice?.online, roomEndpoint.baseUrl, roomEndpoint.token]);
 
   // runProbe fires one real measurement: the anchor dials this member's
   // announced endpoint over QUIC and times it. A failure is shown as the
   // server's own sentence — the refusal for an endpointless member and a
   // dead endpoint's dial error are both real answers, and inventing a
   // number for either is exactly what this panel must not do.
-  const runProbe = async () => {
-    if (!selectedDevice || probing) return;
+  const runProbe = () => {
+    if (!selectedDevice?.online || probing || limit) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let cancelTimer: (() => void) | undefined;
+    cancelProbe.current = () => {
+      controller.abort();
+      cancelTimer?.();
+    };
     setProbing(true);
     setProbeResult(null);
     setProbeError(null);
-    try {
-      const headers: Record<string, string> = {};
-      if (roomEndpoint.token) headers['X-Panel-Token'] = roomEndpoint.token;
-      const res = await fetch(
-        `${roomEndpoint.baseUrl}/api/probe?device=${encodeURIComponent(selectedDevice.device_id)}`,
-        {
-          method: 'POST',
-          headers,
-          cache: 'no-store',
+    const attempt = async () => {
+      try {
+        const res = await panelRequest(roomEndpoint,
+          `/api/probe?device=${encodeURIComponent(selectedDevice.device_id)}`, signal);
+        if (signal.aborted) return;
+        if ('retryAt' in res) {
+          setProbeLimit(res);
+          cancelTimer = scheduleAt(res.retryAt, attempt);
+          return;
         }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as ProbeApiResponse;
-        if (data.reachable) {
-          setProbeResult(data);
+        if (res.ok) {
+          const data = (await res.json()) as ProbeApiResponse;
+          if (signal.aborted) return;
+          if (data.reachable) setProbeResult(data);
+          else setProbeError(data.error || '拨号失败（服务端未给出原因）');
         } else {
-          setProbeError(data.error || '拨号失败（服务端未给出原因）');
+          const text = (await res.text()).trim();
+          if (!signal.aborted) setProbeError(text || `HTTP ${res.status}`);
         }
-      } else {
-        const text = (await res.text()).trim();
-        setProbeError(text || `HTTP ${res.status}`);
+      } catch (err) {
+        if (signal.aborted) return;
+        setProbeError(err instanceof Error ? err.message : String(err));
       }
-    } catch (err) {
-      setProbeError(err instanceof Error ? err.message : String(err));
-    } finally {
+      if (signal.aborted) return;
+      setProbeLimit(null);
       setProbing(false);
-    }
+    };
+    attempt();
   };
 
   const filteredMembers = meshData.members.filter((m) => {
@@ -273,29 +291,6 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               {/* Container Node Cards (Clean & Minimal — Hover status symbol for meaning) */}
               <div className="space-y-1.5">
                 {filteredMembers.map((member) => {
-                  const hasEndpoints = member.endpoints.length > 0;
-                  let glyph = '●';
-                  let statusShort = '直连';
-                  let statusColor = 'text-emerald-700';
-
-                  if (!member.online) {
-                    glyph = '○';
-                    statusShort = '离线(在册)';
-                    statusColor = 'text-slate-500';
-                  } else if (!hasEndpoints) {
-                    glyph = '◆';
-                    statusShort = '无端点';
-                    statusColor = 'text-amber-700';
-                  } else if (member.transport === 'relay') {
-                    glyph = '⇄';
-                    statusShort = '中继';
-                    statusColor = 'text-amber-700';
-                  } else if (member.is_anchor) {
-                    glyph = '◈';
-                    statusShort = '公网锚点';
-                    statusColor = 'text-sky-700';
-                  }
-
                   return (
                     <div
                       key={member.device_id}
@@ -311,13 +306,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          {/* Hoverable Status Badge */}
-                          <span
-                            title={`${member.active_comm_summary} — ${member.diagnostic_reason}`}
-                            className={`font-mono text-xs font-bold ${statusColor} cursor-help`}
-                          >
-                            {glyph}
-                          </span>
+                          <MemberStatus member={member} compact />
                           <span className="font-mono text-xs font-semibold text-slate-900 truncate">
                             {memberDisplayName(member)}
                           </span>
@@ -329,9 +318,9 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                         <div className="flex items-center gap-2 shrink-0">
                           <span
                             title={`坐标 ${member.geo_coord_label} · ${member.nat_type_label}`}
-                            className={`text-[11px] font-mono ${statusColor}`}
+                            className={`text-[11px] font-mono ${member.online ? 'text-emerald-700' : 'text-slate-500'}`}
                           >
-                            {statusShort}
+                            {t(member.online ? 'status.online' : 'status.offline')}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-600" />
                         </div>
@@ -387,13 +376,13 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   }`}
                   title={
                     selectedDevice.online
-                      ? '当前在线可达 · 心跳与控制信道正常'
+                      ? t('status.heartbeat')
                       : `当前离线 · 中性灰保留，非安全故障 · 最后在线 ${
                           selectedDevice.last_seen.replace('T', ' ').slice(0, 19) || '未知'
                         }`
                   }
                 >
-                  {selectedDevice.online ? '● 在线' : '○ 离线'}
+                  <MemberStatus member={selectedDevice} />
                 </span>
                 <span
                   className={`px-2 py-1 rounded bg-white border font-semibold cursor-help ${
@@ -404,7 +393,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   title={
                     selectedDevice.endpoints.length > 0
                       ? `已公告 ${selectedDevice.endpoints.length} 个可拨地址（${selectedDevice.endpoints.join('、')}）· 允许其他节点主动发起直连`
-                      : '无公告端点 · 未开启 --listen 或待首次公告 · 其他成员无法直接拨它，经锚点中转可达'
+                      : t('status.noEndpointHint')
                   }
                 >
                   {selectedDevice.endpoints.length > 0
@@ -502,15 +491,15 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                   <div className="flex items-center justify-between gap-2">
                     <button
                       onClick={runProbe}
-                      disabled={probing}
+                      disabled={probing || !!limit}
                       title="锚点本地向该成员已公告端点发起一次 QUIC 直连拨号并计时；无公告端点的成员会被明确拒绝，不产生编造数值"
                       className={`px-2.5 py-1.5 rounded text-xs font-medium border transition-colors cursor-pointer shrink-0 ${
-                        probing
+                        probing || limit
                           ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
                           : 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
                       }`}
                     >
-                      {probing ? '探测中…' : '立即探测'}
+                      {t(probeLimit ? 'probe.waiting' : probing ? 'probe.running' : 'probe.start')}
                     </button>
                     {probeResult && (
                       <span className="text-[10px] font-mono text-slate-400 cursor-help truncate">
@@ -530,6 +519,11 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                       >
                         锚点本次实拨
                       </span>
+                    </div>
+                  )}
+                  {probeLimit && (
+                    <div className="mt-1.5 text-[11px] text-amber-700">
+                      <RetryNotice limit={probeLimit} />
                     </div>
                   )}
                   {probeError && (
@@ -716,12 +710,12 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
                 <span className="text-slate-400 block text-[10px]">发现节点</span>
                 <span
                   className={
-                    meshData.discovery_status === 'connected'
+                    !limit && meshData.discovery_status === 'connected'
                       ? 'text-emerald-700 font-semibold'
                       : 'text-amber-700 font-semibold'
                   }
                 >
-                  {meshData.discovery_status === 'connected'
+                  {limit ? t('status.rateLimited') : meshData.discovery_status === 'connected'
                     ? '● 发现节点已连接'
                     : '▲ 发现节点失联 · 自动重连中'}
                 </span>
@@ -741,7 +735,7 @@ export const NestedHierarchyInspector: React.FC<NestedHierarchyInspectorProps> =
               <div>
                 <span className="text-slate-400 block text-[10px]">自动重试</span>
                 <span className="text-slate-800">
-                  {meshData.retry_in_seconds
+                  {limit ? <RetryNotice limit={limit} /> : meshData.retry_in_seconds
                     ? `后台自动重试 (${meshData.retry_in_seconds}s)`
                     : '无需重试 (同步正常)'}
                 </span>

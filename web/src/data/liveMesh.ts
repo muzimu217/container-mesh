@@ -16,10 +16,11 @@
 //     reads several anchors, each with its own credential, and the token
 //     never travels in a URL.
 
-import { MeshApiResponse, MeshMember } from './meshSnapshots';
+import type { MeshApiResponse, MeshMember } from './meshSnapshots';
 import type { Dict } from '../i18n/zh';
+import { LIVE_POLL_MS, panelRequest, remainingSeconds, type PanelLimit, type RoomEndpoint } from './panelRequest.ts';
 
-export const LIVE_POLL_MS = 5000;
+export { LIVE_POLL_MS, type RoomEndpoint };
 
 /**
  * Known error conditions are reported as i18n dictionary keys (the
@@ -34,13 +35,6 @@ type LiveErrorKey = keyof Dict;
 const ERR_TOKEN_REJECTED: LiveErrorKey = 'data.errCredentialRejected';
 /** Browser-level network failure while reaching the access point. */
 const ERR_UNREACHABLE: LiveErrorKey = 'data.errUnreachable';
-
-/** 一张网络的取数入口（接入点地址 + 面板凭证）。 */
-export type RoomEndpoint = {
-  /** 接入点根地址；'' = 本地（面板与发现节点同机）。 */
-  baseUrl: string;
-  token: string;
-};
 
 /**
  * Formatted fallback display name for a member that never announced
@@ -72,22 +66,32 @@ export type LiveState = {
  *
  * `previous` is the last good payload of the SAME entry (the caller resets
  * it on a switch, so a stale answer can never dress up as the new
- * network's data): on failure it is returned with discovery_status flipped to
- * 'disconnected_cached', so the cockpit keeps showing the last known state
- * behind the "node unreachable" banner instead of blanking or inventing one.
+ * network's data). Throttling preserves the last discovery status: it is
+ * an HTTP response, not evidence that the discovery node went away.
  */
 export async function fetchLiveRoster(
   previous: MeshApiResponse | null,
-  room: RoomEndpoint
-): Promise<{ data: MeshApiResponse; needsToken: boolean; error: string | null }> {
-  const headers: Record<string, string> = {};
-  if (room.token) headers['X-Panel-Token'] = room.token;
-
+  room: RoomEndpoint,
+  signal?: AbortSignal
+): Promise<{ data: MeshApiResponse; needsToken: boolean; error: string | null; limit?: PanelLimit }> {
   try {
-    const res = await fetch(`${room.baseUrl}/api/mesh`, { headers, cache: 'no-store' });
+    const res = await panelRequest(room, '/api/mesh', signal);
+    if ('retryAt' in res) {
+      return {
+        data: {
+          ...(previous ?? staleCopy(null)),
+          discovery_status: previous?.discovery_status ?? 'connected',
+          is_cached: !!previous,
+          retry_in_seconds: remainingSeconds(res.retryAt),
+        },
+        needsToken: res.failedToken,
+        error: null,
+        limit: res,
+      };
+    }
     if (res.status === 401) {
       return {
-        data: staleCopy(previous),
+        data: { ...staleCopy(previous), retry_in_seconds: null },
         needsToken: true,
         error: ERR_TOKEN_REJECTED,
       };
@@ -104,6 +108,7 @@ export async function fetchLiveRoster(
     );
     return { data, needsToken: false, error: null };
   } catch (err) {
+    signal?.throwIfAborted();
     // 跨网络取数时，浏览器对不可达地址只给一句裸的 "Failed to fetch"。
     // 说人话，但不编造具体原因。
     const msg =

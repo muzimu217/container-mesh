@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { MeshApiResponse, MeshMember } from '../data/meshSnapshots';
 import { memberDisplayName } from '../data/liveMesh';
+import { useLang } from '../i18n';
+import { MemberLegend, MemberStatus } from './MemberStatus';
 import {
   Search,
   Globe,
@@ -102,6 +104,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
   ambientIntensity = 75,
   onChangeAmbientIntensity,
 }) => {
+  const { t: translate } = useLang();
   const [layoutMode, setLayoutMode] = useState<ProbeLayoutMode>('grid');
   // Empty, and it stays empty: cmesh collects no runtime telemetry, so there
   // is nothing to stream. The control that used to animate this is gone.
@@ -223,53 +226,6 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
     if (pct >= 88) return 'bg-rose-500';
     if (pct >= 70) return 'bg-amber-500';
     return 'bg-emerald-500';
-  };
-
-  const getDeviceStatusPresentation = (m: MeshMember) => {
-    const hasEndpoints = m.endpoints.length > 0;
-    if (!m.online) {
-      return {
-        glyph: '○',
-        label: '离线 (在册)',
-        dotClass: 'bg-slate-400',
-        tone: isDark ? 'text-slate-400' : 'text-slate-500',
-        transportText: '不可达 · 保留在名册',
-      };
-    }
-    if (m.is_anchor) {
-      return {
-        glyph: '◈',
-        label: '公网锚点',
-        dotClass: 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]',
-        tone: isDark ? 'text-sky-400' : 'text-sky-700',
-        transportText: '中转节点 (Direct)',
-      };
-    }
-    if (!hasEndpoints) {
-      return {
-        glyph: '◆',
-        label: '无入站端点',
-        dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]',
-        tone: isDark ? 'text-amber-400' : 'text-amber-700',
-        transportText: '仅出站连接 (Outbound)',
-      };
-    }
-    if (m.transport === 'relay') {
-      return {
-        glyph: '⇄',
-        label: '锚点中继',
-        dotClass: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]',
-        tone: isDark ? 'text-amber-400' : 'text-amber-700',
-        transportText: '受控加密中继 (Relay)',
-      };
-    }
-    return {
-      glyph: '●',
-      label: 'P2P 直连',
-      dotClass: 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]',
-      tone: isDark ? 'text-emerald-400' : 'text-emerald-700',
-      transportText: '点对点直连 (Direct P2P)',
-    };
   };
 
   // The device's team chip text: team name when assigned, 未归属
@@ -613,12 +569,13 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
               {/* The fallbacks here used to be 'anchor-hk-01' and
                   '203.0.113.10:41820' — a device name and a public address that
                   belong to nobody. When the roster has no anchor, say so. */}
-              ◈ {anchorNode ? memberDisplayName(anchorNode) : '未发现锚点'}
+              {anchorNode && <MemberStatus member={anchorNode} compact />}{' '}
+              {anchorNode ? memberDisplayName(anchorNode) : '未发现锚点'}
               {anchorNode?.geo_city ? ` (${anchorNode.geo_city.split(' ')[0]})` : ''}
             </div>
             <div className="mt-2.5 flex items-center justify-between gap-2">
               <span className={`text-[11px] font-mono tabular-nums truncate ${textMutedClass}`}>
-                {anchorNode ? anchorNode.endpoints[0] || '无入站端点 (仅出站)' : '—'}
+                {anchorNode ? anchorNode.endpoints[0] || translate('status.noEndpoint') : '—'}
               </span>
               <button
                 onClick={() => onSwitchTo3DCockpit(selectedZoneId, selectedDeviceId)}
@@ -820,13 +777,11 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
               <div
                 className={`flex flex-wrap items-center gap-4 text-[11px] font-mono ${textMutedClass}`}
               >
-                <span>─── 实线: 直连</span>
-                <span>- - - 虚线: 中继 / 仅出站</span>
+                <MemberLegend />
               </div>
             </div>
             <div className="mt-3 grid grid-cols-1 md:grid-cols-5 gap-2.5">
               {meshData.members.map((m) => {
-                const st = getDeviceStatusPresentation(m);
                 const t: NodeRuntimeTelemetry = telemetryMap[m.device_id] || {};
                 const isSel = selectedDeviceId === m.device_id;
                 return (
@@ -846,10 +801,10 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                       <span className={`font-bold truncate ${textPrimaryClass}`}>
                         {t.flag} {memberDisplayName(m)}
                       </span>
-                      <span className={st.tone}>{st.glyph}</span>
+                      <MemberStatus member={m} compact />
                     </div>
                     <div className={`text-[11px] font-mono mt-1 truncate ${textMutedClass}`}>
-                      {m.endpoints[0] || 'endpoints: [] (仅出站)'}
+                      {m.endpoints[0] || translate('status.noEndpoint')}
                     </div>
                   </button>
                 );
@@ -866,7 +821,6 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
               /* ---------- EDGE-LIT GLASSMORPHISM BENTO CARDS (GRID MATRIX) ---------- */
               <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
                 {filteredMembers.map((member) => {
-                  const st = getDeviceStatusPresentation(member);
                   const t: NodeRuntimeTelemetry = telemetryMap[member.device_id] || {};
                   const isSelected = selectedDeviceId === member.device_id;
                   // ★ THE COLLAPSE. cmesh collects no runtime telemetry today
@@ -953,10 +907,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           {/* Right: Breathing Status Indicator + Uptime */}
                           <div className="text-right shrink-0">
                             <div className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold">
-                              <span className={`w-2 h-2 rounded-full ${st.dotClass}`} />
-                              <span className={st.tone}>
-                                {st.glyph} {st.label}
-                              </span>
+                              <MemberStatus member={member} />
                             </div>
                             <div
                               className={`text-[11px] font-mono tabular-nums mt-0.5 ${textMutedClass}`}
@@ -1143,7 +1094,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                         <span className={`truncate tabular-nums ${textMutedClass}`}>
                           {member.endpoints.length > 0
                             ? member.endpoints[0]
-                            : '◆ 未公告入站端点 (仅出站)'}
+                            : translate('status.noEndpoint')}
                         </span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
@@ -1184,7 +1135,6 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                     </thead>
                     <tbody className={`divide-y text-xs font-mono ${dividerClass}`}>
                       {filteredMembers.map((member) => {
-                        const st = getDeviceStatusPresentation(member);
                         const t: NodeRuntimeTelemetry = telemetryMap[member.device_id] || {};
                         const isSelected = selectedDeviceId === member.device_id;
                         const cpuPct = member.online ? t.cpuPercent : 0;
@@ -1209,14 +1159,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                             }`}
                           >
                             <td className="py-2.5 px-3.5 whitespace-nowrap">
-                              <span
-                                className={`inline-flex items-center gap-1.5 font-semibold ${st.tone}`}
-                              >
-                                <span className={`w-2 h-2 rounded-full ${st.dotClass}`} />
-                                <span>
-                                  {st.glyph} {st.label}
-                                </span>
-                              </span>
+                              <MemberStatus member={member} />
                             </td>
                             <td className="py-2.5 px-3.5 whitespace-nowrap">
                               <div className={`font-bold ${textPrimaryClass}`}>
@@ -1368,7 +1311,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                 ? '锚点（本部署）'
                                 : m.endpoints.length > 0
                                 ? '已公告入站端点 · 可直连'
-                                : '无入站端点 · 仅出站'}
+                                : translate('status.noEndpoint')}
                             </div>
                           </div>
                         </div>
@@ -1712,7 +1655,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           </div>
                         </div>
                         <div className={`p-2.5 rounded-xl ${subtleBgClass}`}>
-                          <div className={`text-[11px] ${textMutedClass}`}>2. 当前可达性</div>
+                          <div className={`text-[11px] ${textMutedClass}`}>2. {translate('status.heartbeat')}</div>
                           <div
                             className={`font-mono font-semibold mt-0.5 ${
                               selectedDevice.online
@@ -1722,7 +1665,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                                 : textMutedClass
                             }`}
                           >
-                            {selectedDevice.online ? '● 在线可达' : '○ 离线 (未移出)'}
+                            <MemberStatus member={selectedDevice} />
                           </div>
                         </div>
                         <div className={`p-2.5 rounded-xl ${subtleBgClass}`}>
@@ -1738,7 +1681,7 @@ export const MinimalistProbeDashboard: React.FC<MinimalistProbeDashboardProps> =
                           >
                             {selectedDevice.endpoints.length > 0
                               ? `${selectedDevice.endpoints.length} 个可用端点`
-                              : '◆ 未公告端点'}
+                              : translate('status.noEndpoint')}
                           </div>
                         </div>
                         <div className={`p-2.5 rounded-xl ${subtleBgClass}`}>
