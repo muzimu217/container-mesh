@@ -28,6 +28,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -184,6 +185,11 @@ type FileHeader struct {
 	// different process on a different machine: the decision has to
 	// travel with the file.
 	Force bool `json:"force,omitempty"`
+	// PrefixProof requests a SHA-256 digest alongside the resume offset.
+	// Legacy senders need their offset before a large part is hashed.
+	PrefixProof bool `json:"prefix_proof,omitempty"`
+	// Restart discards a mismatched prefix. It never implies Force.
+	Restart bool `json:"restart,omitempty"`
 }
 
 // MaxFileBytes caps one inbound file (default 8 GiB). Large is the point —
@@ -1271,37 +1277,42 @@ func checkMsgAck(ack []byte) error {
 	return fmt.Errorf("mesh: receiver error: %s", ack)
 }
 
-// parseResumeAck reads the byte offset out of the receiver's ack.
-//
-// The ack is "ok" for a fresh transfer and "ok <n>" when the receiver
-// holds a partial file. An ack it cannot parse means "no offset", not
-// an error: the transfer proceeds from the beginning, which is what
-// happened before the offset existed.
-func parseResumeAck(ack string) (int64, error) {
+// Only a verified digest mismatch calls for a second connection. A bad
+// offset, a local read error or a malformed digest must leave progress intact.
+func fileResumeOffset(f *os.File, h FileHeader, ack string) (int64, error) {
 	fields := strings.Fields(ack)
-	if len(fields) < 2 {
-		return 0, errors.New("mesh: no resume offset in the ack")
+	if len(fields) == 0 || fields[0] != "ok" {
+		return 0, fmt.Errorf("mesh: receiver refused: %s", ack)
 	}
-	return strconv.ParseInt(fields[1], 10, 64)
+	if len(fields) == 1 {
+		return 0, nil
+	}
+	off, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil || off < 0 || off > h.Size || len(fields) > 3 {
+		return 0, errors.New("mesh: invalid resume offset or ack format")
+	}
+	if off != 0 && h.Restart {
+		return 0, errors.New("mesh: receiver did not restart at byte zero")
+	}
+	if len(fields) == 2 {
+		// Older receivers only send the offset. They still verify the whole file.
+		return off, nil
+	}
+	want, err := hex.DecodeString(fields[2])
+	if err != nil || len(want) != sha256.Size || off == 0 {
+		return 0, errors.New("mesh: invalid resume prefix digest")
+	}
+	sum := sha256.New()
+	if _, err := io.CopyN(sum, io.NewSectionReader(f, 0, off), off); err != nil {
+		return 0, fmt.Errorf("mesh: read source prefix: %w", err)
+	}
+	if !bytes.Equal(sum.Sum(nil), want) {
+		return 0, errFilePrefixChanged
+	}
+	return off, nil
 }
 
-// hashPartialFile adds the first `n` bytes of a file to the running
-// hash.
-//
-// It is needed because the hash covers the WHOLE file: when a transfer
-// resumes, the bytes already on disk are part of that file and must be
-// hashed too — not just the bytes that arrive now.
-func hashPartialFile(path string, n int64, h io.Writer) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if _, err := io.CopyN(h, f, n); err != nil {
-		return err
-	}
-	return nil
-}
+var errFilePrefixChanged = errors.New("mesh: partial file differs from source")
 
 // firstErr returns the first non-nil error, or nil.
 func firstErr(errs ...error) error {
@@ -1313,8 +1324,39 @@ func firstErr(errs ...error) error {
 	return nil
 }
 
-// receiveFile reads one FileHeader line, streams the body to InboxDir,
-// verifies sha256, and answers "ok\n" (or an error line the sender shows).
+// A restart removes only a regular partial file. Unlinking before creating
+// a new file also preserves a completed destination if both names still
+// refer to the same inode after an interrupted link-then-remove publish.
+func openFilePart(path string, h FileHeader) (*os.File, int64, error) {
+	info, err := os.Lstat(path)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, 0, err
+	}
+	if info != nil {
+		if !info.Mode().IsRegular() {
+			return nil, 0, errors.New("partial file is not a regular file")
+		}
+		if !h.Restart && info.Size() <= h.Size {
+			f, err := os.OpenFile(path, os.O_RDWR, 0o600)
+			if err != nil {
+				return nil, 0, err
+			}
+			current, err := f.Stat()
+			if err != nil || !os.SameFile(info, current) || current.Size() != info.Size() {
+				f.Close()
+				return nil, 0, errors.New("partial file changed while opening")
+			}
+			return f, info.Size(), nil
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, 0, err
+		}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	return f, 0, err
+}
+
+// receiveFile verifies the complete file before publishing it in the inbox.
 func receiveFile(from identity.DeviceID, br *bufio.Reader, st Session, cfg ListenerConfig) error {
 	line, err := readLine(br, MaxHelloBytes)
 	if err != nil {
@@ -1357,70 +1399,43 @@ func receiveFile(from identity.DeviceID, br *bufio.Reader, st Session, cfg Liste
 	saved := filepath.Join(cfg.InboxDir, base)
 	partPath := saved + ".part"
 
-	// ★ HOW MUCH DOES THE RECEIVER ALREADY HAVE? (Round 106.)
-	//
-	// The partial file is what makes the second attempt cheap: the
-	// sender seeks to this offset and streams only what is missing.
-	//
-	// A partial file is only trusted if it is not LONGER than the file
-	// being sent. A longer prefix cannot be a prefix of it.
-	have := int64(0)
-	if info, err := os.Stat(partPath); err == nil {
-		if info.Mode().IsRegular() && info.Size() <= h.Size {
-			have = info.Size()
-		} else {
-			// Useless: drop it, so the next attempt starts clean.
-			_ = os.Remove(partPath)
-		}
-	}
-	// ★ The sender's own idea of where to resume is not trusted: it is
-	// the RECEIVER's count that counts, because the receiver is the one
-	// holding the bytes.
-	if h.ResumeFrom != have {
-		h.ResumeFrom = have
-	}
-
-	_ = st.SetWriteDeadline(time.Now().Add(resumeAckWriteTimeout))
-	// ★ The ack carries the offset the RECEIVER already has — but only
-	// when there IS one.
-	//
-	// A fresh transfer answers exactly "ok", which is what the wire
-	// contract has always been (and what the existing session test
-	// pins). A RESUMED one answers "ok <n>".
-	//
-	// ★ WHY NOT ALWAYS "ok 0": the ack is a LINE FORMAT, and a format
-	// that changes shape for every transfer is a format every reader
-	// has to understand twice. The offset only appears when it means
-	// something.
-	if have > 0 {
-		if _, err := fmt.Fprintf(st, "ok %d\n", have); err != nil {
-			return err
-		}
-	} else {
-		if _, err := fmt.Fprintln(st, "ok"); err != nil {
-			return err
-		}
-	}
-	_ = st.SetWriteDeadline(time.Time{})
-
-	// Open the PARTIAL file — appending to what is already there, so a
-	// resumed transfer continues rather than restarting.
-	tmp, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY, 0o600)
+	// Inspect and hash the same open file we append to. Never acknowledge a
+	// restart before the partial file has actually been reset.
+	tmp, have, err := openFilePart(partPath, h)
 	if err != nil {
-		return err
+		fmt.Fprintln(st, "err: cannot prepare partial file")
+		return fmt.Errorf("mesh: prepare partial file: %w", err)
 	}
 	tmpPath := tmp.Name()
-	// The hash covers the WHOLE file, so the bytes already on disk are
-	// part of it.
+	h.ResumeFrom = have
 	hash := sha256.New()
-	if have > 0 {
-		if _, err := tmp.Seek(have, io.SeekStart); err != nil {
+	writeAck := func(line string) error {
+		_ = st.SetWriteDeadline(time.Now().Add(resumeAckWriteTimeout))
+		_, err := fmt.Fprintln(st, line)
+		_ = st.SetWriteDeadline(time.Time{})
+		return err
+	}
+	// Legacy senders start their body as soon as they know the offset.
+	if have > 0 && !h.PrefixProof {
+		if err := writeAck(fmt.Sprintf("ok %d", have)); err != nil {
 			tmp.Close()
 			return err
 		}
-		// The part already on disk has to be hashed too — not just the
-		// bytes that arrive now.
-		if err := hashPartialFile(partPath, have, hash); err != nil {
+	}
+	if have > 0 {
+		if _, err := io.CopyN(hash, tmp, have); err != nil {
+			tmp.Close()
+			fmt.Fprintln(st, "err: cannot read partial file")
+			return fmt.Errorf("mesh: read partial file: %w", err)
+		}
+	}
+	if have == 0 || h.PrefixProof {
+		ack := "ok"
+		if have > 0 {
+			// Sum leaves the hash ready to absorb the missing suffix.
+			ack = fmt.Sprintf("ok %d %x", have, hash.Sum(nil))
+		}
+		if err := writeAck(ack); err != nil {
 			tmp.Close()
 			return err
 		}
@@ -1896,19 +1911,30 @@ func SendFile(ctx context.Context, cfg DialConfig, path string) (FileHeader, err
 		return FileHeader{}, fmt.Errorf("mesh: %s is not a regular file", path)
 	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil {
+	n, err := io.Copy(hash, f)
+	if err != nil {
 		return FileHeader{}, err
+	}
+	if n != st.Size() {
+		return FileHeader{}, errors.New("mesh: source size changed while hashing")
 	}
 	h := FileHeader{
-		Name:   filepath.Base(path),
-		Size:   st.Size(),
-		SHA256: fmt.Sprintf("%x", hash.Sum(nil)),
-		Force:  cfg.ForceOverwrite,
+		Name:        filepath.Base(path),
+		Size:        n,
+		SHA256:      hex.EncodeToString(hash.Sum(nil)),
+		Force:       cfg.ForceOverwrite,
+		PrefixProof: true,
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return FileHeader{}, err
+	h, err = sendFileAttempt(ctx, cfg, h, f)
+	if errors.Is(err, errFilePrefixChanged) {
+		// The first link is closed before we redial. Retry at most once.
+		h.Restart = true
+		return sendFileAttempt(ctx, cfg, h, f)
 	}
+	return h, err
+}
 
+func sendFileAttempt(ctx context.Context, cfg DialConfig, h FileHeader, f *os.File) (FileHeader, error) {
 	cfg.Kind = KindFile
 	link, _, err := dialViaPicker(ctx, cfg)
 	if err != nil {
@@ -1923,30 +1949,33 @@ func SendFile(ctx context.Context, cfg DialConfig, path string) (FileHeader, err
 	if _, err := fmt.Fprintf(link.Session(), "%s\n", hdr); err != nil {
 		return h, fmt.Errorf("mesh: send header: %w", err)
 	}
-	// Receiver answers ok before taking bytes (its inbox may be unset or
-	// the file over its cap — cheaper to learn now than after 8 GB).
-	//
-	// ★ The ack carries the offset the RECEIVER already has (Round 106):
-	// "ok" for a fresh transfer, "ok <n>" when the receiver holds a
-	// partial file. The RECEIVER's count is the one that counts — it is
-	// the one holding the bytes.
-	_ = link.Session().SetReadDeadline(time.Now().Add(fileAckTimeout))
-	if ack, err := readLine(link.br, MaxHelloBytes); err != nil {
+	// A receiver may need to read most of a large file before it can
+	// answer. Allow one second per 32 MiB, bounded by the caller's budget.
+	wait := fileAckTimeout
+	if !h.Restart {
+		bytesToHash := h.Size
+		if bytesToHash > MaxFileBytes {
+			bytesToHash = MaxFileBytes
+		}
+		wait += time.Duration(bytesToHash/(32<<20)) * time.Second
+	}
+	deadline := time.Now().Add(wait)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	_ = link.Session().SetReadDeadline(deadline)
+	ack, err := readLine(link.br, MaxHelloBytes)
+	if err != nil {
 		return h, fmt.Errorf("mesh: read file ack: %w", err)
-	} else if !bytes.HasPrefix(ack, []byte("ok")) {
-		return h, fmt.Errorf("mesh: receiver refused: %s", ack)
-	} else if off, perr := parseResumeAck(string(ack)); perr == nil && off > 0 {
-		// ★ RESUME: seek to where the receiver stopped.
-		if off > h.Size {
-			return h, fmt.Errorf("mesh: receiver claims %d bytes of a %d-byte file", off, h.Size)
-		}
-		if _, err := f.Seek(off, io.SeekStart); err != nil {
-			return h, err
-		}
-		h.ResumeFrom = off
 	}
 	_ = link.Session().SetReadDeadline(time.Time{})
-
+	h.ResumeFrom, err = fileResumeOffset(f, h, string(ack))
+	if err != nil {
+		return h, err
+	}
+	if _, err := f.Seek(h.ResumeFrom, io.SeekStart); err != nil {
+		return h, err
+	}
 	if err := sendFileBody(ctx, link.Session(), f, h.Size-h.ResumeFrom); err != nil {
 		return h, fmt.Errorf("mesh: send body: %w", err)
 	}
@@ -1955,8 +1984,8 @@ func SendFile(ctx context.Context, cfg DialConfig, path string) (FileHeader, err
 	if err != nil {
 		return h, fmt.Errorf("mesh: read verdict: %w", err)
 	}
-	if !bytes.HasPrefix(verdict, []byte("done")) {
-		return h, fmt.Errorf("mesh: receiver rejected the file: %s", verdict)
+	if string(verdict) != "done "+h.SHA256 {
+		return h, fmt.Errorf("mesh: receiver rejected the file or returned an invalid receipt: %s", verdict)
 	}
 	return h, nil
 }
