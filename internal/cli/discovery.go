@@ -824,6 +824,11 @@ func runJoin(args []string) error {
 	credFile := fs.String("cred-file", "", "read the team credential from this file (the credential is authority to join, so it is worth keeping out of the process list); a file that cannot be read or is empty is an error, never a fallback")
 	relayTrunk := fs.String("relay-trunk", "", "address of the relay trunk to join (host:port): this device stays connected to it so it can RECEIVE relayed sessions")
 	relayTrunkID := fs.String("relay-trunk-id", "", "device ID of the relay trunk (required with --relay-trunk: the join is pinned against it)")
+	// M5-27: what get requests may read. The default is this state dir's
+	// own share/ — deliberate containment, NOT a silent whole-filesystem
+	// read; the directory must EXIST (the mesh layer refuses a missing
+	// root with that hint), and --share-root points it elsewhere.
+	shareRoot := fs.String("share-root", "", "directory get requests may read from, relative paths are contained in it (default: <state>/share; it must exist — the mesh layer refuses a missing root)")
 	// The named-network form (stage one of one machine, several networks —
 	// M5-16): each --network is one network THIS process joins, with its
 	// own credential and its own device identity, state under
@@ -1147,6 +1152,10 @@ func runJoin(args []string) error {
 	// 0.0.0.0).
 	announced := []string(eps)
 	inboxDir := filepath.Join(dir, "inbox")
+	getShareRoot := *shareRoot
+	if getShareRoot == "" {
+		getShareRoot = filepath.Join(dir, "share")
+	}
 	if len(listen) > 0 {
 		l, err := mesh.NewListener(context.Background(), mesh.ListenerConfig{
 			Device:  dev,
@@ -1166,6 +1175,13 @@ func runJoin(args []string) error {
 			OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
 				fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 					from, h.Name, savedPath, h.SHA256[:12], h.Size)
+			},
+			// M5-27: the pull direction serves from the state dir's share/
+			// (or --share-root), and every served pull is audited here —
+			// the mirror of OnFile for what LEAVES this member.
+			ShareRoot: getShareRoot,
+			OnGet: func(from identity.DeviceID, remotePath, verdict string) {
+				fmt.Fprintf(stderrSink(), "📤 to %s: %s → %s\n", from, remotePath, verdict)
 			},
 			ExecDisabled: *noExec,
 			OnExec:       remoteExecNotice,
@@ -1657,6 +1673,10 @@ func runServeDiscovery(args []string) error {
 	// an anchor that relays for the whole network without being told is a
 	// public relay, and the switch is the operator's decision.
 	relayTrunk := fs.Bool("relay-trunk", false, "act as a mesh relay trunk: carry relays between two other members (default off)")
+	// M5-27: what get requests may read from THIS node (the same
+	// containment rule the join side has — default the state dir's share/,
+	// and the mesh layer refuses a missing root).
+	anchorShareRoot := fs.String("share-root", "", "directory get requests may read from on this node (default: <state>/share; it must exist — the mesh layer refuses a missing root)")
 	relayListenPort := fs.Int("relay-port", 0, "UDP port for the relay trunk's own listener (0 = share the direct-link port; ALPN separates the two protocols)")
 	// The relay quota (P-7). The defaults are the requirement's numbers
 	// (20 concurrent relays, 50 MiB/s); these flags let an operator
@@ -2102,6 +2122,18 @@ func runServeDiscovery(args []string) error {
 			OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
 				fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 					from, h.Name, savedPath, h.SHA256[:12], h.Size)
+			},
+			// M5-27: the anchor serves get requests from its own share/
+			// too (the same containment and the same audit shape).
+			ShareRoot: func() string {
+				root := *anchorShareRoot
+				if root == "" {
+					root = filepath.Join(dir, "share")
+				}
+				return root
+			}(),
+			OnGet: func(from identity.DeviceID, remotePath, verdict string) {
+				fmt.Fprintf(stderrSink(), "📤 to %s: %s → %s\n", from, remotePath, verdict)
 			},
 		}); lerr != nil {
 			fmt.Fprintf(os.Stderr, "note: cannot bind direct-link listener on %s (%v)\n", strings.Join(bindAddrs, ", "), lerr)

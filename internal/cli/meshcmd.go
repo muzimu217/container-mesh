@@ -491,6 +491,71 @@ func runSendTo(args []string) error {
 	return nil
 }
 
+// runGet implements `cmesh get <deviceID> --remote PATH --out PATH`: pull
+// a file FROM a member (M5-27 / R-4.7). The source serves only its share
+// root; the pull resumes from a local .part when the source file is
+// unchanged, and verifies the manifest digest before publishing.
+func runGet(args []string) error {
+	fs := flag.NewFlagSet("get", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	state := fs.String("state", "", "state directory (default ~/.cmesh)")
+	pass := fs.String("device-passphrase", "", "passphrase for the device file (for scripting)")
+	network := fs.String("network", "", "which network's state to use when this state directory holds several (default: the root itself)")
+	remote := fs.String("remote", "", "path to read on the source member, relative to ITS share root (required)")
+	out := fs.String("out", "", "local destination path (required; a .part beside it is the resume bookkeeping)")
+	force := fs.Bool("force", false, "replace a local file that already exists at --out (the pull refuses by default)")
+	timeout := fs.Duration("timeout", 10*time.Minute, "overall budget; large files need real time")
+	if err := fs.Parse(args); err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	if fs.NArg() != 1 {
+		return ExitError{Code: 2, Err: errors.New(
+			"usage: cmesh get [flags] --remote PATH --out PATH <deviceID> (the device ID goes last)")}
+	}
+	if *remote == "" || *out == "" {
+		return ExitError{Code: 2, Err: errors.New("get needs --remote PATH and --out PATH")}
+	}
+	target := identity.DeviceID(fs.Arg(0))
+	if !target.Valid() {
+		return ExitError{Code: 2, Err: fmt.Errorf("%q is not a valid device ID", fs.Arg(0))}
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	hctx, cancel := context.WithTimeout(ctx, *timeout)
+	defer cancel()
+
+	dir, err := stateNetworkDir(*state, *network)
+	if err != nil {
+		return ExitError{Code: 2, Err: err}
+	}
+	sess, err := openMeshSession(hctx, dir, *pass, nil)
+	if err != nil {
+		return ExitError{Code: 1, Err: err}
+	}
+	eps, err := sess.resolveTarget(hctx, target)
+	if err != nil {
+		return ExitError{Code: 1, Err: err}
+	}
+	res, err := mesh.SendGetFile(hctx, mesh.DialConfig{
+		Device:    sess.dev,
+		Resolver:  sess.resolver,
+		Target:    target,
+		Endpoints: eps,
+		Picker:    sess.picker(),
+	}, *remote, *out, *force)
+	if err != nil {
+		if res.Size > 0 {
+			fmt.Fprintf(os.Stderr, "pulled %d/%d bytes of %s from %s before the failure\n",
+				res.ResumeFrom, res.Size, *remote, target)
+		}
+		return ExitError{Code: 1, Err: err}
+	}
+	fmt.Fprintf(os.Stderr, "got %s (%d bytes) from %s → %s\n  sha256 %s — manifest verified\n",
+		res.Name, res.Size, target, *out, res.SHA256)
+	return nil
+}
+
 func runMeshPing(args []string) error {
 	fs := flag.NewFlagSet("mesh ping", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)

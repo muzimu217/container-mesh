@@ -676,6 +676,16 @@ type ListenerConfig struct {
 	// creates one in NewListener, and the connections of one transfer
 	// share it: they arrive as independent sessions.
 	Agg *fileAggLedger
+	// ShareRoot is the ONLY directory get requests (KindFileGet) may read
+	// from, resolved against symlinks. Empty = get is refused, which is
+	// the default: a pull reads this member's actual filesystem, and a
+	// read primitive must be switched on, not assumed (decisions.md,
+	// M5-27 design §3).
+	ShareRoot string
+	// OnGet is called after a get session's verdict line arrives — the
+	// pull's audit record (who pulled which path and how it ended), the
+	// mirror of OnFile for the reverse direction. Nil = silent.
+	OnGet func(from identity.DeviceID, remotePath, verdict string)
 }
 
 // Listener accepts direct links from fellow members.
@@ -1082,7 +1092,7 @@ func (l *Listener) serveSession(peerID identity.DeviceID, st Session) error {
 		return errors.New("mesh: bad hello")
 	}
 	switch h.Kind {
-	case KindPing, KindDial, KindMsg, KindFile, KindFileAgg, KindRun, KindExec, KindBench:
+	case KindPing, KindDial, KindMsg, KindFile, KindFileAgg, KindFileGet, KindRun, KindExec, KindBench:
 	default:
 		return fmt.Errorf("mesh: unknown hello kind %q", h.Kind)
 	}
@@ -1132,6 +1142,8 @@ func serveSession(kind string, peerID identity.DeviceID, br *bufio.Reader, st Se
 		return receiveFile(peerID, br, st, cfg)
 	case KindFileAgg:
 		return receiveFileAgg(peerID, br, st, cfg)
+	case KindFileGet:
+		return receiveGet(peerID, br, st, cfg)
 	case KindRun:
 		return receiveRun(br, st, cfg)
 	case KindBench:

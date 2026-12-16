@@ -94,6 +94,8 @@ func Run(args []string) error {
 		return runMsg(args[1:])
 	case "send-to":
 		return runSendTo(args[1:])
+	case "get":
+		return runGet(args[1:])
 	case "bench":
 		return runBench(args[1:])
 	case "run":
