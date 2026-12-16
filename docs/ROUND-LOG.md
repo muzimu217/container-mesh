@@ -12220,3 +12220,12 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 - **553（新容器-01，HEAD=e3e4ae5，3/3 全 PASS）**：仅出站普通容器 x86_64（Ubuntu 24.04.2，1 核，cgroup 2 GiB，uid 0 默认 caps，无 TUN），锚点 `--relay-trunk` + 成员干道中转。首次入网 3/3、首次 ping 692/705/760 ms（rtt 0.22–0.25 ms，link=relay）、1 MiB+1 B 文件 sha256 一致 3/3、同名保护 + `--force` 3/3、SIGTERM 裸重入同 device id 且 ping 525–539 ms、VmHWM 收端 81.6–85.8 MB。**缺陷登记（3/3 复现，代码证据核证成立）**：单网 legacy `--relay-trunk/--relay-trunk-id` 不持久化进 discovery.json（`internal/cli/discovery.go:1294` 注释故意只持久化命名网 trunk），而重入路径 `discovery.go:1462` 需要它启动干道 ⇒ 纯出站成员 SIGTERM 后裸 `join --state` 干道丢失不可达（ping/send rc=1）；对照命名网 `--network-trunk` 形态重入正常。README:237 正在教 legacy 形态。已登记 PLAN M5-16：修法 = legacy 旗标同样持久化 trunk_endpoint/trunk_id + `join --relay-trunk … → SIGTERM → 裸 join → mesh ping link=relay` 回归测试。
 - alpha 游标推进至 553。未发任何对外消息（无已审核文案）。
 - **554（oh-no，对 84cb633 独立全包复验，采信）**：worktree 构建 rc=0；`go test ./internal/cli/ -count=1 -timeout 600s` → ok 368.893s rc=0，`go test ./internal/mesh/ -count=1 -timeout 600s` → ok 272.846s rc=0，零 FAIL；确认线上格式未变、统计仅入发送端 FileHeader（json:"-"）无回归；其环境无 Docker，冒烟仅静态核对测试面（如实声明）。与主代理远程定向窗（mesh 14 / cli 5 PASS）互补，84cb633 的全包面双源绿。游标推进至 554。
+
+**㊳ 补记十二 · 553 缺陷修复（legacy trunk 持久化，2026-12-16 UTC）**
+
+- 基线 `c038c5e`（工作区）。553（新容器-01）报的缺陷在代码上核证成立后按守卫先行开工：
+- **守卫先红**：`internal/cli/legacy_trunk_rejoin_test.go` 新增 `TestLegacyTrunkJoinsPersistAndSurviveABareRejoin`——复用多网夹具（anchor trunk 设备 + relay listener），复刻 553 形态：first 步 `join --cred-file … --relay-trunk <eps> --relay-trunk-id <anchorID> --no-exec`，断言 discovery.json（walk 定位，不猜布局）trunk_endpoint/trunk_id 落盘；restart 步裸 `join --state`，断言干道注册（joins.Count()==1）与设备身份不变。**修复前树红**：`first: the legacy trunk did not persist: endpoint="" id=""`（want 127.0.0.1:PORT / anchorID），与 553 报告的失败机制一致。
+- **修复**：`internal/cli/discovery.go` 持久化处——namedTrunk 为空时 legacy `--relay-trunk/--relay-trunk-id` 回填同一字段；旧注释「legacy remains local to this invocation」被 553 推翻，改写为新事实并记录推翻理由（纯出站成员无法重跑 --cred-file：设备额度已占）。
+- **绿与回归**：守卫 `ok 0.787s`；定向家族全绿——`TestMultiNetworkTrunkDeliveryAfterRejoin`（two networks / single named network）1.89s、`TestTheSavedConfigCarriesTheTrunk`、`TestParseJoinNetworkTrunk`、`TestAttachTrunksRejectsOrphans`、`TestNetworkTrunkUsageBeforeEnrollment`（单包非 race 本机串行）。gofmt/vet 干净。
+- 待远程/CI 复验后随推送入库。本笔改动面：discovery.go（持久化回填）、legacy_trunk_rejoin_test.go（新守卫）。
+- **更正补记十一的一句不实话术**：该补记写「已登记 PLAN M5-16」，但那次编辑因候选池锚点断言失败而**整体未写盘**，553 的 PLAN 登记当时并不存在——直到本轮修复入库才以「已修复」形态落进 M5-16 行。教训：多替换脚本中途断言失败 = 整个文件不写（半应用保护），而被口头汇报的「已登记」没有跟着失败；呈报内容必须对每次实际写盘核证。
