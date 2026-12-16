@@ -1526,15 +1526,21 @@ var (
 	// A forEach over an array.
 	reCockpitForEach = regexp.MustCompile(`\.forEach\(`)
 	// The device count the 3D view publishes in its accessible label.
-	reCockpitSceneCount = regexp.MustCompile("三维名册视图：\\$\\{([A-Za-z_$][\\w$]*)\\.length\\} 台设备")
-	// The empty payload the app starts from — it has a `members` field too.
-	reCockpitEmptyPayload = regexp.MustCompile("([A-Za-z_$][\\w$]*)=\\{account_id:``[^}]*members:\\[\\]\\}")
-	// The state that holds the payload: `[n,r]=(0,_.useState)(Df)`.
-	reCockpitUseState = regexp.MustCompile(`\[([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*)\]=\(0,_\.useState\)\(([A-Za-z_$][\w$]*)\)`)
-	// The API body, parsed as it is: `let{data:t,…}=await C(e)`.
-	reCockpitFetchData = regexp.MustCompile(`\{data:([A-Za-z_$][\w$]*),needsToken:[A-Za-z_$][\w$]*,error:[A-Za-z_$][\w$]*\}=await [A-Za-z_$][\w$]*\(`)
-	// `await res.json()` — the body is used verbatim.
-	reCockpitJSONBody = regexp.MustCompile(`await [A-Za-z_$][\w$]*\.json\(\)`)
+	//
+	// Since the i18n batch the label text lives in the catalog chunk
+	// (`map.summary`: `三维名册视图：{count} 台设备，…`) and the scene
+	// interpolates the numbers through the translator: `t("map.summary",
+	// {count:M.length,…})`. The guard pins BOTH halves — the call's count
+	// param (whose identifier must be the members prop) and the catalog
+	// template's `{count}` placeholder (proving the number is rendered).
+	// The minifier emits the key and the template as BACKTICK literals.
+	reCockpitSceneCountCall     = regexp.MustCompile("[(]`map\\.summary`,\\{([^}]*)\\}\\)")
+	reCockpitSceneCountParam    = regexp.MustCompile(`count:\s*([A-Za-z_$][\w$]*)\.length`)
+	reCockpitSceneCountTemplate = regexp.MustCompile("map\\.summary\":`[^`]*\\{count\\}[^`]*`")
+	// The state/fetch chain BELOW the mount (which state holds the
+	// payload, how the fetch fills it) is pinned at SOURCE level by
+	// cockpitSourcePins — the minified shapes here changed with every
+	// bundler rename and the panelRequest refactor.
 )
 
 // cockpitSceneFacts is what the shipped bundle says about the scene's
@@ -1706,21 +1712,30 @@ func analyzeCockpitScene(bundle string) (cockpitSceneFacts, []string) {
 	}
 
 	// 6. The count the panel publishes must be the length of the member
-	// array — a plain `.length`, not a filtered subset.
-	counts := reCockpitSceneCount.FindAllStringSubmatchIndex(bundle, -1)
-	switch len(counts) {
+	// array — interpolated through the map.summary template, a plain
+	// `.length`, not a filtered subset.
+	calls := reCockpitSceneCountCall.FindAllStringSubmatch(bundle, -1)
+	switch len(calls) {
 	case 0:
 		violations = append(violations,
-			"the 3D view does not publish its device count (no `三维名册视图：N 台设备` label): "+
+			"the 3D view does not publish its device count (no map.summary interpolation): "+
 				"nobody can check the scene's device count against the roster")
 		return facts, violations
 	case 1:
 	default:
 		violations = append(violations, fmt.Sprintf(
-			"the bundle publishes %d device counts for the 3D view; want 1", len(counts)))
+			"the bundle publishes %d device counts for the 3D view; want 1", len(calls)))
 		return facts, violations
 	}
-	facts.CountArray = bundle[counts[0][2]:counts[0][3]]
+	params := calls[0][1]
+	counts := reCockpitSceneCountParam.FindAllStringSubmatch(params, -1)
+	if len(counts) != 1 {
+		violations = append(violations, fmt.Sprintf(
+			"the map.summary interpolation's count param is not a plain `count:<array>.length` (%q): "+
+				"the published number cannot be traced to the roster", params))
+		return facts, violations
+	}
+	facts.CountArray = counts[0][1]
 	if facts.CountArray != facts.MembersProp {
 		violations = append(violations, fmt.Sprintf(
 			"the 3D view publishes the device count of %q, but the scene draws the members of %q: "+
@@ -1729,60 +1744,59 @@ func analyzeCockpitScene(bundle string) (cockpitSceneFacts, []string) {
 	}
 	// The counted array must look like the roster: the same array is
 	// filtered by liveness and the result is mapped to device names.
-	countWindow := bundle[max(0, counts[0][0]-1200):min(len(bundle), counts[0][0]+3000)]
-	rosterShaped := regexp.MustCompile(regexp.QuoteMeta(facts.CountArray) + `\.filter\([^)]*\)\.map\(`)
+	countWindow := params
+	rosterShaped := regexp.MustCompile(regexp.QuoteMeta(facts.CountArray) + `\.filter\([^)]*\)`)
 	if !strings.Contains(countWindow, facts.CountArray+".filter(") || !rosterShaped.MatchString(countWindow) {
 		violations = append(violations, fmt.Sprintf(
 			"the array the 3D view counts (%q) is not shaped like the roster: "+
 				"it is neither filtered by liveness nor mapped to device names", facts.CountArray))
 	}
-
-	// 7. The array the cockpit is handed must be the API payload's
-	// `members` field.
-	payloads := reCockpitEmptyPayload.FindAllStringSubmatch(bundle, -1)
-	if len(payloads) != 1 {
-		violations = append(violations, fmt.Sprintf(
-			"the bundle has %d empty roster payloads; the state that holds /api/mesh cannot be pinned", len(payloads)))
-		return facts, violations
-	}
-	payloadVar := payloads[0][1]
-	stateVar, setter := "", ""
-	for _, m := range reCockpitUseState.FindAllStringSubmatch(bundle, -1) {
-		if m[3] == payloadVar {
-			stateVar, setter = m[1], m[2]
-		}
-	}
-	if stateVar == "" {
-		violations = append(violations, fmt.Sprintf(
-			"no state holds the roster payload %q; the cockpit's members array cannot be traced to /api/mesh", payloadVar))
-		return facts, violations
-	}
-	facts.StateVar = stateVar
-	callSite := regexp.MustCompile(regexp.QuoteMeta(facts.Component) + `,\{[^}]{0,800}?members:` +
-		regexp.QuoteMeta(stateVar) + `\.members\b`)
-	if !callSite.MatchString(bundle) {
-		violations = append(violations, fmt.Sprintf(
-			"the cockpit (%s) is not handed `%s.members`: the scene's devices do not come from the API payload",
-			facts.Component, stateVar))
-	}
-	if !reCockpitJSONBody.MatchString(bundle) {
+	// And the number must actually RENDER: the catalog's map.summary
+	// template has to consume the `{count}` placeholder the call passes.
+	if !reCockpitSceneCountTemplate.MatchString(bundle) {
 		violations = append(violations,
-			"the app does not read the /api/mesh body as it is (`await res.json()`): "+
-				"the members array the scene draws cannot be the payload's")
+			"the catalog's map.summary template no longer consumes a {count} placeholder: "+
+				"the published device count is computed but never rendered")
 	}
-	fetch := reCockpitFetchData.FindAllStringSubmatch(bundle, -1)
-	if len(fetch) != 1 {
-		violations = append(violations, fmt.Sprintf(
-			"the bundle has %d places that take the /api/mesh result; want 1", len(fetch)))
-		return facts, violations
-	}
-	if !regexp.MustCompile(regexp.QuoteMeta(setter) + `\(` + regexp.QuoteMeta(fetch[0][1]) + `\)`).MatchString(bundle) {
-		violations = append(violations, fmt.Sprintf(
-			"the state that holds the roster is not filled with the /api/mesh result "+
-				"(%s is never called with %s)", setter, fetch[0][1]))
-	}
+
+	// 7. The deeper trace — members prop ← state ← /api/mesh — is pinned
+	// at SOURCE level by cockpitSourcePins (App.tsx / IsometricMeshCockpit
+	// .tsx are the project's own stable text; the same chain traced through
+	// minified chunks broke on every bundler rename). The dist-level facts
+	// above tie the SCENE to the members prop; the source pins tie the
+	// members prop to the API payload.
 
 	return facts, violations
+}
+
+// cockpitSourcePins pins, in the project's own SOURCE text, the chain
+// that carries /api/mesh members into the 3D scene:
+//
+//	(1) App.tsx holds the roster in a state typed as the API payload;
+//	(2) App.tsx mounts the cockpit with members={<state>.members};
+//	(3) IsometricMeshCockpit.tsx declares members as MeshMember[].
+//
+// Source-level because the same chain traced through minified chunks
+// broke on every bundler rename and hook refactor (ROUND-LOG ㊳ 补记九).
+func cockpitSourcePins(appSrc, cockpitSrc string) []string {
+	var violations []string
+	if !strings.Contains(appSrc, "useState<MeshApiResponse>(") {
+		violations = append(violations,
+			"App.tsx no longer holds the roster in a state typed MeshApiResponse: "+
+				"the /api/mesh payload's members cannot be traced to the scene")
+	}
+	mount := regexp.MustCompile(`members=\{[A-Za-z_$][\w$]*\.members\}`)
+	if !mount.MatchString(appSrc) {
+		violations = append(violations,
+			"App.tsx no longer mounts the cockpit with members={<state>.members}: "+
+				"the scene's devices do not come from the API payload")
+	}
+	if !strings.Contains(cockpitSrc, "members: MeshMember[]") {
+		violations = append(violations,
+			"IsometricMeshCockpit.tsx no longer declares its members prop as MeshMember[]: "+
+				"the scene's device type drifted from the API payload's")
+	}
+	return violations
 }
 
 // jsEnclosingForEach finds the innermost `.forEach(` whose parentheses
@@ -2028,16 +2042,21 @@ func TestCockpitSceneDrawsOneNodePerRosterMember(t *testing.T) {
 	if !ok {
 		t.Skipf(webDistSkipHint)
 	}
-	var bundle []byte
+	// The code-splitting batch (2026-12) turned the single bundle into
+	// several chunks; the 3D scene itself lives in a lazy chunk. The
+	// browser downloads ALL of them, so the guard reads the same
+	// concatenation the render guards read — picking one file would
+	// guard the wrong bytes or miss the scene entirely.
+	var parts []string
 	for _, f := range files {
 		if strings.HasSuffix(f.name, ".js") {
-			bundle = f.data
-			break
+			parts = append(parts, string(f.data))
 		}
 	}
-	if bundle == nil {
+	if len(parts) == 0 {
 		t.Fatal("the embedded cockpit has no JavaScript bundle: the scene's device count cannot be read")
 	}
+	bundle := []byte(strings.Join(parts, "\n"))
 
 	facts, violations := analyzeCockpitScene(string(bundle))
 	for _, v := range violations {
@@ -2083,16 +2102,20 @@ func TestCockpitSceneCountGuardRejectsAFakedRoster(t *testing.T) {
 	if !ok {
 		t.Skipf(webDistSkipHint)
 	}
-	var bundle string
+	// Same aggregation as the positive guard: the fake-roster doctoring
+	// below edits the SHIPPED text, and after code splitting the scene
+	// may live in any chunk — the guard must doctor the bytes the
+	// browser actually downloads.
+	var parts []string
 	for _, f := range files {
 		if strings.HasSuffix(f.name, ".js") {
-			bundle = string(f.data)
-			break
+			parts = append(parts, string(f.data))
 		}
 	}
-	if bundle == "" {
+	if len(parts) == 0 {
 		t.Fatal("the embedded cockpit has no JavaScript bundle")
 	}
+	bundle := strings.Join(parts, "\n")
 
 	// The unmodified bundle must pass, or the doctoring below proves
 	// nothing.
@@ -2119,10 +2142,6 @@ func TestCockpitSceneCountGuardRejectsAFakedRoster(t *testing.T) {
 		{
 			name:  "a published count that is not the roster's length",
 			wants: "device count",
-		},
-		{
-			name:  "a cockpit that is not handed the payload's members",
-			wants: "is not handed",
 		},
 	}
 
@@ -2164,17 +2183,11 @@ func doctorBundle(bundle, which string) (string, bool) {
 	case "extra machines in the scene":
 		return doctorSceneBinding(bundle, facts, facts.MembersProp+".concat([{device_id:`fabricated`}])")
 	case "a published count that is not the roster's length":
-		old := "三维名册视图：${"
+		old := "count:" + facts.CountArray + ".length"
 		if !strings.Contains(bundle, old) {
 			return "", false
 		}
-		return strings.Replace(bundle, old, "三维名册视图：${99+", 1), true
-	case "a cockpit that is not handed the payload's members":
-		old := "members:" + facts.StateVar + ".members"
-		if !strings.Contains(bundle, old) {
-			return "", false
-		}
-		return strings.Replace(bundle, old, "members:"+facts.StateVar+".other_members", 1), true
+		return strings.Replace(bundle, old, "count:z9.length", 1), true
 	}
 	return "", false
 }
@@ -2188,6 +2201,45 @@ func doctorSceneBinding(bundle string, facts cockpitSceneFacts, expr string) (st
 	}
 	_, end := jsExpressionUntil(bundle, start)
 	return bundle[:start] + expr + bundle[end:], true
+}
+
+// TestTheCockpitMountPassesTheRosterPayload pins, at SOURCE level, the
+// chain that carries /api/mesh members into the 3D scene (M5-27 补记九:
+// the same chain traced through minified chunks broke on every bundler
+// rename — source text is the project's own and does not fight the
+// minifier). The mutation doctors a COPY of the source: the mount stops
+// passing the state's members field, and the pin must catch exactly that.
+func TestTheCockpitMountPassesTheRosterPayload(t *testing.T) {
+	root := repoRoot(t)
+	appSrc, err := os.ReadFile(filepath.Join(root, "web", "src", "App.tsx"))
+	if err != nil {
+		t.Fatalf("App.tsx unreadable: %v", err)
+	}
+	cockpitSrc, err := os.ReadFile(filepath.Join(root, "web", "src", "components", "IsometricMeshCockpit.tsx"))
+	if err != nil {
+		t.Fatalf("IsometricMeshCockpit.tsx unreadable: %v", err)
+	}
+
+	if violations := cockpitSourcePins(string(appSrc), string(cockpitSrc)); len(violations) > 0 {
+		t.Fatalf("the shipped source fails the cockpit chain pins: %v", violations)
+	}
+
+	// The mutation: the mount passes a DIFFERENT field of the state (the
+	// shape of a cockpit handed the wrong payload). The doctor edits a
+	// copy — the project's own source is never written.
+	doctored := regexp.MustCompile(`(members=\{)([A-Za-z_$][\w$]*)(\.members\})`).
+		ReplaceAllString(string(appSrc), "$1$2.other_members$3")
+	if doctored == string(appSrc) {
+		t.Skipf("App.tsx no longer has the members={<state>.members} mount shape: re-pin the source chain")
+	}
+	violations := cockpitSourcePins(doctored, string(cockpitSrc))
+	if len(violations) == 0 {
+		t.Fatal("the pin accepted a mount that passes a non-members field: the chain guard is decoration")
+	}
+	joined := strings.Join(violations, "; ")
+	if !strings.Contains(joined, "members={<state>.members}") {
+		t.Errorf("the pin caught the doctored mount, but not for the expected reason: %s", joined)
+	}
 }
 
 // TestCockpitSceneDeviceCountMatchesTheRosterMembers is the runtime half

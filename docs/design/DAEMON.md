@@ -40,5 +40,6 @@
 
 ## 四、参考实现素材
 
-- systemd / supervisord 两份模板已验证过配置语法（外部环境产出，合入前按本仓库
-  路径与命令行实际参数校正 ExecStart / command 行）
+- systemd / supervisord 两份模板在外部环境产出并验证过配置语法，**尚未合入本仓库**
+  （`contrib/` 目录缺位——2026-12-16 验收时发现并更正此节；合入前按本仓库路径与
+  命令行实际参数校正 ExecStart / command 行）
