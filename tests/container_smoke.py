@@ -265,12 +265,10 @@ def local_profile():
             total = None
     uid = os.geteuid() if hasattr(os, 'geteuid') else None
     limits = cgroup_limits('self')
-    ipv6 = False
-    ipv6_file = Path('/proc/net/if_inet6')
-    try:
-        ipv6 = ipv6_file.stat().st_size > 0
-    except OSError:
-        pass
+    # procfs reports zero size even for a populated interface table.
+    # This includes loopback and says nothing about outbound connectivity.
+    records = read_text('/proc/net/if_inet6')
+    ipv6 = None if records is None else bool(records.strip())
     return {
         'schema': 1,
         'kind': 'container-smoke-profile',
@@ -406,10 +404,11 @@ def preflight(binary, limits, cpus):
                                'with the cpu controller or run where cgroup v1 limits are visible')
     else:
         mount_point = v2_mount()
-        if not mount_point or not os.path.exists(os.path.join(mount_point, 'memory.max')) or \
-                not os.path.exists(os.path.join(mount_point, 'cpu.max')):
-            raise RuntimeError('cgroup v2 memory/CPU controllers are not readable; mount '
-                               '/sys/fs/cgroup and expose memory.max and cpu.max')
+        # The unified hierarchy root has no memory.max or cpu.max. Check
+        # available controllers here and the receiver's actual limits later.
+        controllers = read_text(os.path.join(mount_point, 'cgroup.controllers')) if mount_point else None
+        if not {'memory', 'cpu'}.issubset((controllers or '').split()):
+            raise RuntimeError('cgroup v2 requires memory and cpu in cgroup.controllers')
     info_mem = meminfo()
     mem_total = info_mem.get('MemTotal') or int(info.get('MemTotal') or 0)
     mem_available = info_mem.get('MemAvailable')

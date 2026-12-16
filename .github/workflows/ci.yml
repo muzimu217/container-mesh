@@ -49,6 +49,9 @@ jobs:
           go-version: '1.24'
           cache: true
 
+      - name: 容器环境采样与限额预检
+        run: python3 -I -B tests/test_container_smoke.py
+
       - name: 依赖下载
         run: go mod download
 
