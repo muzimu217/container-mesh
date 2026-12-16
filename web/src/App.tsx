@@ -1,4 +1,13 @@
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   MeshApiResponse,
   TransportMode,
@@ -17,13 +26,28 @@ import {
   persistKeyring,
 } from './data/keyring';
 import { OnboardingRoom, RoomKeyForm, RoomSwitcher, type RoomKeySubmit } from './components/KeyringUI';
-import { IsometricMeshCockpit } from './components/IsometricMeshCockpit';
 import { NestedHierarchyInspector } from './components/NestedHierarchyInspector';
 import {
   MinimalistProbeDashboard,
   ColorSchemePreference,
 } from './components/MinimalistProbeDashboard';
-import { DesignSystemManual } from './components/DesignSystemManual';
+import {
+  getCoordinateFlagsVersion,
+  preloadCoordinateFlags,
+  subscribeCoordinateFlags,
+} from './data/flag';
+
+const LazyIsometricMeshCockpit = lazy(() =>
+  import('./components/IsometricMeshCockpit').then((module) => ({
+    default: module.IsometricMeshCockpit,
+  }))
+);
+
+const LazyDesignSystemManual = lazy(() =>
+  import('./components/DesignSystemManual').then((module) => ({
+    default: module.DesignSystemManual,
+  }))
+);
 
 /**
  * The roster before the first answer arrives.
@@ -120,6 +144,26 @@ function PanelKeySkeleton({ isDark }: { isDark: boolean }) {
   );
 }
 
+function WorkspaceSkeleton({ isDark, label }: { isDark: boolean; label: string }) {
+  const shellClass = isDark
+    ? 'bg-slate-900/50 border-white/[0.08]'
+    : 'bg-white/75 border-slate-200/80';
+  const blockClass = isDark ? 'bg-slate-700/50' : 'bg-slate-200';
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`min-h-[420px] rounded-xl border p-5 ${shellClass}`}
+    >
+      <div className="animate-pulse space-y-4">
+        <div className={`h-10 w-1/3 rounded-lg ${blockClass}`} />
+        <div className={`h-[340px] w-full rounded-lg ${blockClass}`} />
+      </div>
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
+
 /**
  * 添加网络弹层：首屏圆钮与顶栏切换器的「添加网络」共用一张表单。
  * 只负责外壳与标题，表单本体在 RoomKeyForm。
@@ -170,6 +214,11 @@ function AddNetworkModal({
 
 export default function App() {
   const { t } = useLang();
+  useSyncExternalStore(
+    subscribeCoordinateFlags,
+    getCoordinateFlagsVersion,
+    getCoordinateFlagsVersion
+  );
   const [activeWorkspace, setActiveWorkspace] = useState<
     'standard' | 'cockpit' | 'spec' | 'boundary'
   >('standard');  // The roster starts EMPTY: the cockpit shows the real devices as soon as
@@ -177,6 +226,9 @@ export default function App() {
   // numbers in the meantime.
   const [roster, setMeshData] = useState<MeshApiResponse>(EMPTY_ROSTER);
   const meshData = useMemo(() => localizeRoster(roster, t), [roster, t]);
+  useEffect(() => {
+    if (meshData.members.length > 0) void preloadCoordinateFlags();
+  }, [meshData]);
   const [history, setHistory] = useState<RttHistory>(() => new Map());
   // 网络列表：本浏览器保存的各网络接入凭证（每条 = 接入点地址 + 面板凭证）。
   // 还没有任何凭证时，整个页面就是「添加网络」首屏。
@@ -973,20 +1025,26 @@ export default function App() {
         {activeWorkspace === 'cockpit' && !panelLocked && (
           <div className="flex flex-col lg:flex-row items-stretch gap-5 min-h-[640px]">
             <div className="flex-1 flex flex-col min-w-0">
-              <IsometricMeshCockpit
-                zones={meshData.zones}
-                members={meshData.members}
-                selectedTeamId={selectedTeamId}
-                isCached={meshData.is_cached}
-                selectedZoneId={selectedZoneId}
-                selectedDeviceId={selectedDeviceId}
-                onSelectZone={(zId) => setSelectedZoneId(zId)}
-                onSelectDevice={(dId) => setSelectedDeviceId(dId)}
-                activeCommEvent={activeCommEvent}
-                ambientIntensity={ambientIntensity}
-                onChangeAmbientIntensity={setAmbientIntensity}
-                resolvedDark={resolvedDark}
-              />
+              <Suspense
+                fallback={
+                  <WorkspaceSkeleton isDark={isGlassDarkShell} label={t('skeleton.pending')} />
+                }
+              >
+                <LazyIsometricMeshCockpit
+                  zones={meshData.zones}
+                  members={meshData.members}
+                  selectedTeamId={selectedTeamId}
+                  isCached={meshData.is_cached}
+                  selectedZoneId={selectedZoneId}
+                  selectedDeviceId={selectedDeviceId}
+                  onSelectZone={(zId) => setSelectedZoneId(zId)}
+                  onSelectDevice={(dId) => setSelectedDeviceId(dId)}
+                  activeCommEvent={activeCommEvent}
+                  ambientIntensity={ambientIntensity}
+                  onChangeAmbientIntensity={setAmbientIntensity}
+                  resolvedDark={resolvedDark}
+                />
+              </Suspense>
             </div>
 
             <NestedHierarchyInspector
@@ -1004,11 +1062,15 @@ export default function App() {
         )}
 
         {activeWorkspace === 'spec' && (
-          <DesignSystemManual
-            onApplyScenarioAndJump={() => {
-              setActiveWorkspace('standard');
-            }}
-          />
+          <Suspense
+            fallback={<WorkspaceSkeleton isDark={isGlassDarkShell} label={t('skeleton.pending')} />}
+          >
+            <LazyDesignSystemManual
+              onApplyScenarioAndJump={() => {
+                setActiveWorkspace('standard');
+              }}
+            />
+          </Suspense>
         )}
 
         {activeWorkspace === 'boundary' && (

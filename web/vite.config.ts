@@ -27,7 +27,15 @@ export default defineConfig(() => {
       },
     },
     build: {
-      rolldownOptions: { input: ['index.html', 'panel-lite.html'] },
+      rolldownOptions: {
+        input: ['index.html', 'panel-lite.html'],
+        output: {
+          manualChunks(id) {
+            if (/node_modules[\\/]three[\\/]/.test(id)) return 'vendor-3d';
+            if (/src[\\/]i18n[\\/](?:zh-TW|en|ja|es)\.ts$/.test(id)) return 'i18n-locales';
+          },
+        },
+      },
       outDir: 'dist',
       emptyOutDir: true,
       // The app is served from disk inside a single binary; keep the

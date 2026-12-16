@@ -349,8 +349,8 @@
 </div>
 
 <script type="module">
-import { detectLang, languageKeys, languages, saveLang, translator } from './src/i18n/catalog.ts';
-(function () {
+import { detectLang, languageKeys, languages, loadDictionary, saveLang, translator } from './src/i18n/catalog.ts';
+(async function () {
   "use strict";
   var POLL_MS = 5000;
   var TOKEN_KEY = "cmesh.panel.token";
@@ -360,14 +360,15 @@ import { detectLang, languageKeys, languages, saveLang, translator } from './src
   var lastGood = null;          // last valid payload — kept so a drop does not blank the page
   var inflight = false;
   var timer, retryAt = 0;
-  let lang = detectLang();
-  let tr = translator(lang);
-  let relative = new Intl.RelativeTimeFormat(lang);
+  let lang = 'zh';
+  let dict = null;
+  let tr = translator('zh');
+  let relative = new Intl.RelativeTimeFormat('zh');
   const picker = document.getElementById('languages');
   const conn = document.getElementById('conn');
   let currentStatus = () => tr('lite.connecting');
   function localize() {
-    tr = translator(lang);
+    tr = translator(lang, dict);
     relative = new Intl.RelativeTimeFormat(lang);
     document.documentElement.lang = languages[lang].tag;
     document.title = tr('meta.title');
@@ -378,12 +379,40 @@ import { detectLang, languageKeys, languages, saveLang, translator } from './src
     if (lastGood && !view.hidden) renderRows(lastGood);
     statusEl.querySelector('.txt').textContent = currentStatus();
   }
+
+  let switchSeq = 0;
+  async function switchLanguage(next, persist = true) {
+    if (next === lang && dict) return;
+    const seq = ++switchSeq;
+    const button = picker.querySelector(`button[data-lang="${next}"]`);
+    if (button) {
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = `${languages[next].flag} …`;
+    }
+    try {
+      const nextDict = await loadDictionary(next);
+      if (seq !== switchSeq) return;
+      lang = next;
+      dict = nextDict;
+      if (persist) saveLang(next);
+      localize();
+    } catch {
+      /* Keep the current language when an on-demand dictionary cannot load. */
+    } finally {
+      if (button) {
+        button.removeAttribute('aria-busy');
+        button.textContent = `${languages[next].flag} ${languages[next].nativeName}`;
+      }
+    }
+  }
+
   languageKeys.forEach(key => {
     const button = document.createElement('button');
-    const { tag, flag, dict } = languages[key];
+    const { tag, flag, nativeName } = languages[key];
     button.lang = tag;
-    button.textContent = `${flag} ${dict['settings.native']}`;
-    button.onclick = () => { lang = key; saveLang(key); localize(); };
+    button.dataset.lang = key;
+    button.textContent = `${flag} ${nativeName}`;
+    button.onclick = () => { void switchLanguage(key); };
     picker.appendChild(button);
   });
   ['anchor', 'member', 'online', 'offline'].forEach(function (key) {
@@ -396,6 +425,15 @@ import { detectLang, languageKeys, languages, saveLang, translator } from './src
     item.appendChild(label);
     document.getElementById('legend').appendChild(item);
   });
+  lang = detectLang();
+  try {
+    dict = await loadDictionary(lang);
+  } catch {
+    lang = 'zh';
+    dict = await loadDictionary('zh');
+  }
+  tr = translator(lang, dict);
+  relative = new Intl.RelativeTimeFormat(lang);
   localize();
 
   function token() {

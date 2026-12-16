@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import countries from '../assets/countries-50m.json' with { type: 'json' };
-import { decodeGeometry, type DecodedPolygon, type TopoTopology } from '../components/topojson.ts';
 import type { MeshMember } from './meshSnapshots';
 import type { Translate } from '../i18n/catalog';
 import { zh } from '../i18n/zh.ts';
+import { COUNTRY_FLAGS } from './countryFlags';
+import type { CountryRegion } from './countryFlagIndex';
 
 type Location = Pick<MeshMember, 'geo_city' | 'geo_coord_label' | 'geo_lat' | 'geo_lng'>;
 type Point = [number, number]; // longitude, latitude
 
 // Numeric IDs in the same offline Natural Earth data that paints the globe.
-const flags: Record<string, string> = {
-  '156': '🇨🇳', '344': '🇭🇰', '446': '🇲🇴', '158': '🇹🇼', '392': '🇯🇵', '702': '🇸🇬',
-  '276': '🇩🇪', '036': '🇦🇺', '840': '🇺🇸', '756': '🇨🇭', '356': '🇮🇳', '410': '🇰🇷',
-  '826': '🇬🇧', '250': '🇫🇷', '724': '🇪🇸', '124': '🇨🇦', '528': '🇳🇱', '380': '🇮🇹',
-  '554': '🇳🇿', '076': '🇧🇷', '458': '🇲🇾', '764': '🇹🇭', '704': '🇻🇳', '360': '🇮🇩',
-};
+const flags = COUNTRY_FLAGS;
 const places: Record<string, string> = {
   '156': '中国|中國|china|北京|上海|广州|廣州|深圳|杭州|成都|南京|武汉|武漢|重庆|重慶|beijing|shanghai|guangzhou|shenzhen|hangzhou|chengdu',
   '344': '香港|中国香港|中國香港|hong kong', '446': '澳门|澳門|macau', '158': '台北|臺北|taipei|台湾|台灣|臺灣|taiwan',
@@ -28,23 +23,41 @@ const places: Record<string, string> = {
 const byName = new Map(Object.entries(places).flatMap(([id, names]) =>
   names.split('|').map(name => [name, flags[id]] as const)));
 
-function buildIndex() {
-  return countries.objects.countries.geometries.flatMap(geometry => {
-    const flag = flags[geometry.id ?? ''];
-    if (!flag) return [];
-    return decodeGeometry(countries as unknown as TopoTopology, geometry).map(({ rings }) => {
-      let west = 180, east = -180, south = 90, north = -90;
-      for (const [x, y] of rings[0]) {
-        west = Math.min(west, x); east = Math.max(east, x);
-        south = Math.min(south, y); north = Math.max(north, y);
-      }
-      return { flag, rings, west, east, south, north };
-    });
-  });
+let index: CountryRegion[] | undefined;
+let indexLoad: Promise<void> | null = null;
+let indexVersion = 0;
+const indexListeners = new Set<() => void>();
+
+export function getCoordinateFlagsVersion(): number {
+  return indexVersion;
+}
+
+export function subscribeCoordinateFlags(listener: () => void): () => void {
+  indexListeners.add(listener);
+  return () => {
+    indexListeners.delete(listener);
+  };
+}
+
+/** Load the country geometry index off the critical path, once, on demand. */
+export function preloadCoordinateFlags(): Promise<void> {
+  if (index) return Promise.resolve();
+  if (!indexLoad) {
+    indexLoad = import('./countryFlagIndex')
+      .then(({ buildCountryFlagIndex }) => {
+        index = buildCountryFlagIndex();
+        indexVersion++;
+        for (const listener of indexListeners) listener();
+      })
+      .catch(() => {
+        indexLoad = null;
+      });
+  }
+  return indexLoad;
 }
 
 // Even-odd crossing also excludes holes in country polygons.
-function contains(rings: DecodedPolygon['rings'], x: number, y: number) {
+function contains(rings: CountryRegion['rings'], x: number, y: number) {
   let inside = false;
   for (const ring of rings) {
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -59,13 +72,12 @@ function valid(lng: number, lat: number) {
   return Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lng) <= 180 && Math.abs(lat) <= 90 && (lng !== 0 || lat !== 0);
 }
 
-let index: ReturnType<typeof buildIndex> | undefined;
 export function flagFromCoords(lat: number, lng: number): string {
   if (!valid(lng, lat)) return '';
   // The simplified coastline omits parts of Kowloon and Lower Manhattan.
   if (lat >= 22.25 && lat <= 22.39 && lng >= 114.1 && lng <= 114.25) return flags['344'];
   if (lat >= 40.68 && lat <= 40.8 && lng >= -74.03 && lng <= -73.95) return flags['840'];
-  index ??= buildIndex();
+  if (!index) return '';
   return index.find(p => lng >= p.west && lng <= p.east && lat >= p.south && lat <= p.north && contains(p.rings, lng, lat))?.flag ?? '';
 }
 
@@ -82,11 +94,12 @@ function coordinates(m: Location): Point | undefined {
   if (valid(lng, lat)) return [lng, lat];
 }
 
-// The cockpit reprojects labels every frame. Cache per immutable roster row.
-const cache = new WeakMap<Location, string>();
+// The cockpit reprojects labels every frame. Cache per immutable roster row
+// and invalidate it when the on-demand country index arrives.
+const cache = new WeakMap<Location, { version: number; flag: string }>();
 export function memberFlag(m: Location): string {
   const cached = cache.get(m);
-  if (cached !== undefined) return cached;
+  if (cached && cached.version === indexVersion) return cached.flag;
   const point = coordinates(m);
   const matches = new Set<string>();
   for (const label of [m.geo_city, m.geo_coord_label]) {
@@ -98,10 +111,10 @@ export function memberFlag(m: Location): string {
   if (point) {
     const flag = flagFromCoords(point[1], point[0]);
     if (flag) matches.add(flag);
-    else matches.clear();
+    else if (index) matches.clear();
   }
   const result = matches.size === 1 ? [...matches][0] : '';
-  cache.set(m, result);
+  cache.set(m, { version: indexVersion, flag: result });
   return result;
 }
 

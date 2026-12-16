@@ -18,7 +18,7 @@ export function SettingsPanel({
   colorSchemePref: ColorSchemePreference;
   onChangeColorSchemePref: (pref: ColorSchemePreference) => void;
 }) {
-  const { lang, setLang, t } = useLang();
+  const { lang, setLang, pendingLang, t } = useLang();
 
   const labelClass = `text-[11px] font-mono tracking-wider ${
     isDark ? 'text-slate-500' : 'text-slate-400'
@@ -50,19 +50,32 @@ export function SettingsPanel({
       <div>
         <div className={labelClass}>{t('settings.language')}</div>
         <div className={`mt-1.5 flex-wrap ${segWrap}`} role="group" aria-label={t('settings.language')}>
-          {languageKeys.map((key) => (
-            <button
-              key={key}
-              lang={languages[key].tag}
-              aria-pressed={lang === key}
-              onClick={() => setLang(key)}
-              className={`flex-1 basis-[76px] py-1.5 rounded-md whitespace-nowrap text-xs font-medium transition-colors cursor-pointer ${
-                lang === key ? segActive : segIdle
-              }`}
-            >
-              <span aria-hidden="true">{languages[key].flag}</span> {languages[key].dict['settings.native']}
-            </button>
-          ))}
+          {languageKeys.map((key) => {
+            const isPending = pendingLang === key;
+            return (
+              <button
+                key={key}
+                lang={languages[key].tag}
+                aria-pressed={lang === key}
+                aria-busy={isPending || undefined}
+                onClick={() => setLang(key)}
+                className={`flex-1 basis-[76px] py-1.5 rounded-md whitespace-nowrap text-xs font-medium transition-colors cursor-pointer ${
+                  lang === key ? segActive : segIdle
+                } ${isPending ? 'cursor-wait' : ''}`}
+              >
+                <span aria-hidden="true">{languages[key].flag}</span>{' '}
+                {isPending ? (
+                  <span
+                    aria-hidden="true"
+                    className="inline-block align-middle h-3 w-10 rounded bg-current opacity-25 animate-pulse"
+                  />
+                ) : (
+                  languages[key].nativeName
+                )}
+                {isPending && <span className="sr-only">{languages[key].nativeName}</span>}
+              </button>
+            );
+          })}
         </div>
       </div>
 

@@ -1,23 +1,47 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { zh, type Dict } from './zh.ts';
-import { zhTW } from './zh-TW.ts';
-import { en } from './en.ts';
-import { ja } from './ja.ts';
-import { es } from './es.ts';
+
+export type Lang = 'zh' | 'zh-TW' | 'en' | 'ja' | 'es';
 
 export const languages = {
-  zh: { tag: 'zh-CN', flag: '🇨🇳', dict: zh },
-  'zh-TW': { tag: 'zh-TW', flag: '🇹🇼', dict: zhTW },
-  en: { tag: 'en', flag: '🇺🇸', dict: en },
-  ja: { tag: 'ja', flag: '🇯🇵', dict: ja },
-  es: { tag: 'es', flag: '🇪🇸', dict: es },
-} satisfies Record<string, { tag: string; flag: string; dict: Dict }>;
+  zh: { tag: 'zh-CN', flag: '🇨🇳', nativeName: '简体' },
+  'zh-TW': { tag: 'zh-TW', flag: '🇹🇼', nativeName: '繁體' },
+  en: { tag: 'en', flag: '🇺🇸', nativeName: 'English' },
+  ja: { tag: 'ja', flag: '🇯🇵', nativeName: '日本語' },
+  es: { tag: 'es', flag: '🇪🇸', nativeName: 'Español' },
+} as const satisfies Record<Lang, { tag: string; flag: string; nativeName: string }>;
 
-export type Lang = keyof typeof languages;
 export type TKey = keyof Dict;
 export type Translate = (key: TKey, params?: Record<string, string | number>) => string;
 export const languageKeys = Object.keys(languages) as Lang[];
 const LANG_KEY = 'cmesh.lang';
+
+const localeLoaders: Record<Exclude<Lang, 'zh'>, () => Promise<Dict>> = {
+  'zh-TW': () => import('./zh-TW.ts').then(({ zhTW }) => zhTW),
+  en: () => import('./en.ts').then(({ en }) => en),
+  ja: () => import('./ja.ts').then(({ ja }) => ja),
+  es: () => import('./es.ts').then(({ es }) => es),
+};
+
+const dictionaries: Partial<Record<Lang, Dict>> = { zh };
+const dictionaryLoads = new Map<Lang, Promise<Dict>>();
+
+export function loadDictionary(lang: Lang): Promise<Dict> {
+  const loaded = dictionaries[lang];
+  if (loaded) return Promise.resolve(loaded);
+  const pending = dictionaryLoads.get(lang);
+  if (pending) return pending;
+  const request = localeLoaders[lang as Exclude<Lang, 'zh'>]()
+    .then((dict) => {
+      dictionaries[lang] = dict;
+      return dict;
+    })
+    .finally(() => {
+      dictionaryLoads.delete(lang);
+    });
+  dictionaryLoads.set(lang, request);
+  return request;
+}
 
 export function detectLang(): Lang {
   try {
@@ -37,8 +61,7 @@ export function saveLang(lang: Lang) {
   try { localStorage.setItem(LANG_KEY, lang); } catch { /* Session only. */ }
 }
 
-export function translator(lang: Lang): Translate {
-  const { dict } = languages[lang];
+export function translator(lang: Lang, dict: Dict = dictionaries[lang] ?? zh): Translate {
   return (key, params) => {
     const text = Object.hasOwn(dict, key) ? dict[key] : key;
     return params ? text.replace(/\{(\w+)\}/g, (match, name) => String(params[name] ?? match)) : text;
