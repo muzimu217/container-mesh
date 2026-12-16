@@ -12229,3 +12229,11 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 - **绿与回归**：守卫 `ok 0.787s`；定向家族全绿——`TestMultiNetworkTrunkDeliveryAfterRejoin`（two networks / single named network）1.89s、`TestTheSavedConfigCarriesTheTrunk`、`TestParseJoinNetworkTrunk`、`TestAttachTrunksRejectsOrphans`、`TestNetworkTrunkUsageBeforeEnrollment`（单包非 race 本机串行）。gofmt/vet 干净。
 - 待远程/CI 复验后随推送入库。本笔改动面：discovery.go（持久化回填）、legacy_trunk_rejoin_test.go（新守卫）。
 - **更正补记十一的一句不实话术**：该补记写「已登记 PLAN M5-16」，但那次编辑因候选池锚点断言失败而**整体未写盘**，553 的 PLAN 登记当时并不存在——直到本轮修复入库才以「已修复」形态落进 M5-16 行。教训：多替换脚本中途断言失败 = 整个文件不写（半应用保护），而被口头汇报的「已登记」没有跟着失败；呈报内容必须对每次实际写盘核证。
+
+**㊳ 补记十三 · M5-1 拆除一致性审计（只读，2026-12-16 UTC）**
+
+- 基线 `2584c31`（工作区，只读审计零产品改动）。M5-1 余半（`c61cbaf` 开流有界）后剩的「干道 / relay 拆除行为一致性审计」本轮闭合，六维度对照：
+- **两侧均有机制 + 守卫**：① 拒绝新连接（干道 `TestTheTrunkShutdownRefusesNewRelaysAndFreesItsSlots`；relay `TestARelayThatIsStoppingRefusesNewConnections`——旗标直臂式，注释说明为何不调 Shutdown）· ② 资源回收（干道 CloseAll + reserved=0 同守卫；relay 端口释放 `TestShutdownStopsServingReleasesPort`）· ③ 在途会话收尾（teardown 家族：flow 不被 adopted / splicer 停等；relay closeHijacked 语义）· ④ 拆除原因日志（`TestTheTeardownReasonCarriesNoPeerText`；relay 侧无原因日志面）。
+- **迟到注册**：干道为 client 侧无监听口（RelayListener.Close 属锚点装配面）；relay 双半修复——handleWS 顶部拒绝 + trackConn 迟到关闭；守卫钉拒绝半边，迟到关闭半边靠机制。
+- **两个「机制有、显式守卫无」候选（非缺陷）**：⑤ 双次 Shutdown 幂等（两侧均幂等：干道 stopping 置位 + CloseAll 空走 + reserved=0；relay http.Server 幂等 + closeHijacked 空走，测试中 Cleanup 与显式调用并存即事实证据，但无显式断言守卫）· ⑥ relay 迟到 socket 关闭的守卫半边缺失。补守卫时按「先红」流程：需要可失败的变异形态，否则就是永远绿的守卫。
+- 结论：**M5-1 拆除一致性审计闭合，无真缺陷**；⑤⑥ 登记候选池待编号。
