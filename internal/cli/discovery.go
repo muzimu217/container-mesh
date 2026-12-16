@@ -1291,16 +1291,27 @@ func runJoin(args []string) error {
 		// without the file holding anything that grants access.
 		entry = credentialMarker
 	}
-	// Only persist an explicitly named trunk. Legacy --relay-trunk remains
-	// local to this invocation.
+	// Persist the trunk whatever way it was named. The earlier rule ("only
+	// an explicitly named trunk persists; legacy --relay-trunk remains
+	// local to this invocation") was overturned by the 553 report (new
+	// container agent, 3/3 reproduced): a legacy join kept the trunk alive
+	// only for the life of the process, so a bare rejoin brought the
+	// member back UNREACHABLE — and a pure-outbound member cannot re-run
+	// --cred-file, because the credential's device quota is already spent
+	// on this very device. The named-network path always carried its
+	// trunk into this struct; the legacy flags now feed the same fields.
+	persistTrunk, persistTrunkID := namedTrunk.TrunkEndpoint, namedTrunk.TrunkID
+	if persistTrunk == "" && *relayTrunk != "" {
+		persistTrunk, persistTrunkID = *relayTrunk, *relayTrunkID
+	}
 	cfgPath, err := saveDiscoveryConfig(dir, discoveryConfig{
 		Invite:         entry,
 		AccountID:      string(inv.AccountID),
 		AccountPub:     inv.AccountPub,
 		DiscoveryAddrs: inv.DiscoveryAddrs,
 		Endpoints:      endpointsToSave(announced),
-		TrunkEndpoint:  namedTrunk.TrunkEndpoint,
-		TrunkID:        namedTrunk.TrunkID,
+		TrunkEndpoint:  persistTrunk,
+		TrunkID:        persistTrunkID,
 		NoExec:         *noExec,
 		SavedAt:        time.Now(),
 	})
