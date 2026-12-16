@@ -4,8 +4,9 @@
 > [`../DESIGN.md`](../DESIGN.md)（用什么结构）。本文回答：**一个进程如何同时持有 N 个群组的
 > 设备身份、N 条 discovery 会话和一条共享的直连监听 socket，而不破坏现有的认证与撤销模型。**
 >
-> **状态**：设计稿，未实现。需求编号待立（落地前按 T-0.1 在 REQUIREMENTS.md 编号）。
-> 文中每条「当前代码是这样」的断言都标了 file:line（撰写时逐条核实，HEAD = `78add1a`）。
+> **实现边界**：`develop` 已有单进程多网出站和逐网中转，尚未交付共用端口的多身份入站。见 §6、§9。
+> D1 的行号和规模估算以 `78add1a` 为历史基线。现行实现以 `internal/cli/stategroups.go`、`joinnetwork.go` 和 `discovery.go` 为准。
+> 每个网络有独立身份和收件箱，但显示名、位置和环境信息可能来自同一台主机。不要承诺跨网匿名。
 > 数字标注遵循 T-5.3：`[实测]` / `[推断]`。
 
 **版本**：D1（2026-11-19）
@@ -24,11 +25,7 @@
 >   为空」时才调 `GetCertificate`。多身份监听器若把默认证书放进 `Certificates`，旧客户端
 >   **根本不会进回调**。**做法：`Certificates` 留空，回调里对未命中 SNI 显式返回默认证书**
 >   （不要返回 `nil, nil`）。
-> - ⚠️ **必须加固的一处**：**TLS 会话恢复会完全绕过 `GetCertificate`**（实测第三次拨号
->   只收到 2 次回调）—— 恢复连接沿用首次会话的证书，身份路由被跳过。当前**不可利用**
->   （`deviceTLS` 不设 `ClientSessionCache`，恢复不会发生），但多宿主形态应显式
->   `SessionTicketsDisabled = true`：恢复对本产品零收益（每条直连是长连接），而它会静默
->   破坏身份路由。
+> - **恢复与选证书是不同的步骤**。恢复连接可以跳过 `GetCertificate`，但会再次调用 `VerifyConnection`。D1 建议强制关闭服务端票据的做法已被推翻：Go 1.27.2 与 quic-go v0.55.0 组合会在握手时 panic。现行客户端不设 `ClientSessionCache`，因此不主动恢复。二期不能仅靠客户端行为保证入站隔离；必须在每次连接上校验所选网络和成员归属，覆盖重连与旧客户端。
 > - 备选（SNI = `cm-<deviceid>.mesh`）与 ALPN 载体**也都实测可行**，但主方案用原文即可
 >   —— DeviceID 本就是公开的成员视图字段（证书 CN 里就是它），无新增泄漏。
 > - 仍未证实：Linux/容器环境的复跑、0-RTT 与恢复的交互、`GetConfigForClient` 拿不到 SNI
@@ -47,9 +44,7 @@
    监听器今天一张证书服务所有连接（`internal/mesh/direct.go:430-444`），多宿主要把它改成
    「每握手按对端选身份」。
 
-2. **每群组一个 discovery 客户端，一个共享监听器。** `discovery.Client` 已经是按实例持有
-   身份与地址的（`internal/discovery/client.go:63-134`），N 个实例互不干扰；直连监听器
-   共用一个 UDP 端口，入站按对端证书的 CN（DeviceID）路由到对应群组的成员视图做 pin。
+2. **每网一个发现客户端。** 当前多网进程按网建立出站连接。共享 UDP 监听器属于第二阶段：按目标身份选定网络后，只查该网的成员视图。
 
 3. **「one machine one announcer」不被违反。** 那条决策（issue #8 D-7，记录于
    `internal/discovery/client.go:79-83` 与 `internal/cli/meshcmd.go:86-91` 注释）防的是
@@ -164,8 +159,8 @@
 ├── group A: identity.Device(AD) ── discovery.Client(A) ── anchor A（members 流 + heartbeat）
 │              └─ 出站拨号用 AD 的证书（per-dial tls.Config）
 ├── group B: identity.Device(BD) ── discovery.Client(B) ── anchor B
-└── 共享 Listener（一个 UDP 端口）
-     └─ 入站：按对端证书 CN=peerID，在 {A,B} 的视图中找含 peerID 的那个视图做 pin
+└── 二期共享 Listener（一个 UDP 端口，尚未实现）
+     └─ 入站：按目标 DeviceID 选定网络，只在该网络的名册中核验对端
 ```
 
 - **N 个身份 = N 个独立密钥对**。同一台机器在两个群组各有一张 device.json，两个 DeviceID
@@ -213,18 +208,9 @@ QUIC/tls 库层已确认可行——**D76 的同端口双 ALPN 是同一机制�
 2. 监听端：`tls.Config.GetCertificate(chi)` 按 `chi.ServerName` 查
    `deviceID → 群组身份` 表：
    - 命中 → 出示该群组身份的证书；
-   - 未命中（旧拨号端不带 SNI，或 SNI 是本进程没有的 ID）→ **回落出示默认身份**（第一个
-     加入的群组）。旧拨号端随后按自己的视图 pin 我们的证书：如果默认身份恰是它视图里的
-     那个（单宿主机器的常态），握手成功；不是则 pin 失败、拨号报 `ErrAuth`——与今天
-     「拨错机器」的错误同形，不引入新失败类别。
-3. pin 侧：listener 的 `VerifyConnection` 从单一 resolver 改为**多 resolver 依次尝试**：
-   按对端证书 CN（`internal/mesh/direct.go:360` 已把 CN 解析成 DeviceID）在 N 个群组的
-   视图里找含该 ID 的视图，用该视图的 key 核验公钥。全都不含 → 拒绝（与今天「不是成员」
-   同形）。DeviceID 是公钥哈希、全局自证（`internal/identity/identity.go:78`），同一
-   CN 在多个群组视图同时出现只有一种情形：对端同一物理设备的同一身份被两个群组各自
-   批准——此时两个视图记录的是同一把公钥，用哪个视图 pin 结果相同（§8.4 分析边界）。
-4. 会话归属：pin 成功即确定群组（含对端 ID 的那个视图）。serve 层把群组名传给
-   msg/file/exec 回调与 InboxDir 解析（§8.1）。
+   - 仅旧客户端无 SNI 时，按显式配置的固定默认网络选择身份。没有默认网络或请求的身份不存在时拒绝，不能依赖启动顺序。
+3. 校验对端时只用所选网络的成员视图，禁止遍历其他网络寻找能通过的身份。即使同一对端在多个网络都获准，也不能据此改变本次请求选择的网络。
+4. 会话、消息、文件、执行策略和收件目录均绑定到同一网络（§8.1）。
 
 **协议兼容性**：SNI 是加法——旧服务端只有一张证书、没有 GetCertificate 路由，收到的
 SNI 被忽略（crypto/tls 无 SNI 匹配要求时照常握手），单宿主机器行为不变；新拨号端对旧
@@ -255,7 +241,7 @@ SNI 被忽略（crypto/tls 无 SNI 匹配要求时照常握手），单宿主机
 | `<root>` 的形态 | 行为 |
 |---|---|
 | 有 `device.json`、无 `groups/` | **单群组模式**，群组名固定 `default`。所有旧命令语义不变 |
-| 有 `groups/` | 多宿主模式；`groups/default` 可以存在（旧布局显式迁移或新机器直接用） |
+| 有 `groups/` | 命名网络使用 `groups/<名>/`；保留名 `default` 始终解析为根目录，不要创建 `groups/default` |
 | 两者并存 | `default` 优先读旧布局文件；给出迁移提示但不自动移动文件（不迁移也能跑） |
 
 规则的理由：`ensureDeviceIdentity` 与 `openMeshSession` 都按 `<dir>/device.json` 定位
@@ -282,17 +268,14 @@ SNI 被忽略（crypto/tls 无 SNI 匹配要求时照常握手），单宿主机
 - 每群组独立 graceful leave（`internal/discovery/client.go:436-462`）：SIGINT 时按群组
   依次广播 LEAVE（各自 bounded 2 s，`internal/cli/discovery.go:399`）。
 
-### 5.2 共享：一个直连监听器
+### 5.2 二期设计：共享直连监听器（未实现）
 
-`--listen` 在多宿主下只解析一次：一个 UDP socket（`net.ListenUDP`，`internal/mesh/direct.go:474`）、
-一个 `quic.Listener`，服务所有群组的入站直连。证书按 §3.3 的每握手路由。
-
-入站连接的身份判定路径（改造后）：
+多宿主下共用一个 UDP socket 和一个 `quic.Listener`。网络选择规则见 §3.3。
 
 ```
-ClientHello ──SNI(可选)──▶ GetCertificate 选我方证书
-握手完成 ──对端CN──▶ 在 N 个视图 pin ──▶ 确定 (peerID, group)
-acceptLoop/handle ──▶ 按 group 路由 inbox / msg 回调
+目标身份 ──▶ 选定唯一网络与本机证书
+对端证书 ──▶ 只用该网络的成员视图核验，失败即拒绝
+会话分发 ──▶ 使用该网络的收件箱与执行策略
 ```
 
 ### 5.3 对照「one machine one announcer」
@@ -330,27 +313,16 @@ acceptLoop/handle ──▶ 按 group 路由 inbox / msg 回调
 
 ### 6.1 join
 
-```
-# 单群组（今天形态，完全不变）
-cmesh join --state /srv/cmesh --cred cmesh1.… --listen 0.0.0.0:0
+在同一个进程中加入两张网。以下为开发分支示例。凭证文件由密钥服务单独交付，地址和设备 ID 替换为 B 网实际值。
 
-# 多宿主：同一 state root 下再加一个群组（第二个进程不启动，同一进程承接）
-cmesh join --state /srv/cmesh --group team-a --cred cmesh1.… --listen 0.0.0.0:0
-cmesh join --state /srv/cmesh --group team-b --cred cmesh1.… --listen 0.0.0.0:0
+```bash
+cmesh join --state /srv/cmesh --network a=@/run/credentials/a --network b=@/run/credentials/b --network-trunk "b=${B_TRUNK_ADDR},${B_TRUNK_ID}" --no-exec
 ```
 
-语义：
-
-- `--group` 缺省 = `default`（旧布局兼容）；
-- 多宿主下重复执行 `join --group <已有群组>` = **幂等重入**：若该群组已在本进程运行，
-  提示已在网；若不在（进程重启后补挂），加载该群组身份并入网——join 进程本身就是
-  常驻进程，N 个群组在同一个 `runJoin` 的 N 个 goroutine 中各自跑 §2.4 的编排；
-- `--relay-trunk/--relay-trunk-id` 是 per-group flag：每群组可以各自决定是否挂干道
-  （`internal/cli/discovery.go:745-752` 的编排按群组各起各的）；
-- `--listen` 是**进程级** flag：只给第一个启动的群组（或任一次显式给出），后续群组共享
-  该监听器；不给则全组纯出站（各群组各自的 trunk 可达性不受影响）；
-- 并发守卫：对 `<root>/groups/<名>/join.lock` 加文件锁（flock），同群组双进程直接拒绝——
-  这是 D-7 不变量在多宿主下的执行点（§5.3）。
+- `--network` 可重复，`--network-trunk` 绑定同一命令中指定的网络。中转地址为 UDP `host:port`，设备 ID 属于该网的中转节点。不要用发现服务的 HTTP 地址代替独立的中转地址。
+- 多网进程无直接入站监听，不接受 `--listen`、`--endpoint`、全局 `--relay-trunk` 或 `--once`。没有中转的 A 网仍能发起连接。B 网经自己的中转接收，文件落在 `groups/b/inbox/`。
+- 进程退出后，清除外部注入的 `CMESH_CRED`，不带入网参数再次运行 `cmesh join --state /srv/cmesh`，按目录重入。指定 `--network b` 可仅重入 B。每张网单独保存中转与禁用远程执行的选择。旧配置没有 `no_exec` 记录，升级后第一次重入仍需显式带 `--no-exec`。重新提供入网凭证会按本次参数重新配置。
+- 同名网络不能重复指定。Unix 用每网目录锁拒绝第二个进程；Windows 不据此承诺同样的互斥。任一网入场失败会取消同批其他网络，需独立运行时分开启动。
 
 ### 6.2 status
 
@@ -370,15 +342,12 @@ default  （旧布局单群组）    …                 yes     3        …
 实现：枚举 `<root>/groups/*`（旧布局合成一行 `default`），每群组按
 `openMeshSessionWithSnapshotTimeout` 的同构逻辑（`internal/cli/meshcmd.go:50-109`）
 取一次 verified snapshot——one-shot、NoAnnounce，与今天的 status 相同
-（`internal/cli/status.go:60-98`）。`--group <名>` 过滤单群组；`--probe` 语义不变
+（`internal/cli/status.go:60-98`）。`--network <名>` 过滤单群组；`--probe` 语义不变
 （probe 指定的 device ID 在哪个群组的视图里就按哪个群组拨）。
 
 ### 6.3 其余命令
 
-`mesh ping/dial/msg/send-to/run/bench`、`msg`、`forward` 等 one-shot 命令统一加
-`--group`（缺省 `default`）：只影响读哪个 device.json/discovery.json
-（`internal/cli/meshcmd.go:55-75` 的路径解析换成 `resolveGroupDir`），出站身份按 §3.2
-天然正确。不带 `--group` 且 `<root>` 是旧布局时行为与今天逐字节一致。
+`mesh ping`、`dial`、`msg`、`send-to`、`run`、`exec` 和 `bench` 使用 `--network` 选择身份和发现配置，省略时读默认目录。`send`、`recv` 是配对命令，不通过这份网络名册。
 
 ---
 
@@ -479,27 +448,22 @@ join 的 stderr 输出与 `slog` 日志全部带群组前缀：`slog` 用 `logge
 
 ## 9. 分阶段实施
 
-### 阶段一：多身份 join + 各自 discovery + 共享监听（可用）
+### 阶段一：每网独立身份、发现和中转
 
-| 改动 | 文件 | 内容 | 估计行数（生产/测试） |
-|---|---|---|---|
-| state 解析 | `internal/cli/stategroups.go`（新） | `resolveGroupDir(root, group)`、群组名校验、旧布局探测、join.lock | ~120 / ~150 |
-| 监听器多身份 | `internal/mesh/direct.go` | `ListenerConfig` 增加 `Identities map[identity.DeviceID]identity.Device` + `GroupOf` 回调；`NewListener` 改用 `GetCertificate`；pin 改多 resolver 依次尝试；`serveSession` 传 group | ~180 / ~250 |
-| 拨号端 SNI | `internal/mesh/direct.go` | `deviceTLS` 增加 ServerName = 目标 DeviceID（可选参数，单宿主路径不传） | ~20 / ~40 |
-| join 编排多群组 | `internal/cli/discovery.go` | `runJoin` 抽出 `runOneGroup(ctx, g)`；共享 listener 构建移出循环；per-group client/resolver/trunk/renew | ~200 / ~200 |
-| 命令面 | `internal/cli/meshcmd.go`、`internal/cli/status.go` | `resolveGroupDir` 替换路径；status 枚举 groups | ~80 / ~120 |
-| identity 去重守卫 | `internal/cli/` | 两个群组 device.json 公钥相同 → 拒绝 | ~20 / ~40 |
+`resolveNetworkDir` 负责目录，`runJoinMultiNetwork` 管进程，`runJoinNetworkGroup` 管单网。验证顺序：
 
-合计：**~620 行生产 / ~800 行测试**（区间 500–700 / 700–900，视 GetCertificate 回归
-测试的拓扑数而定）。`internal/identity`、`internal/discovery` 零改动（已是参数化设计）。
+1. 同一台机器加入 A、B，核对两个设备 ID、两份名册。B 的中转不能出现在 A 的配置中。
+2. B 无直连端点。以接收方文件内容和实际中转 ID 判定送达，检查 A 的收件箱没有同名文件。
+3. 退出后等中转登记清零，不传新凭证重入；重复传输，确认设备 ID 不变，禁用远程执行仍有效。
+4. 三身份与逐网撤销留给 M5-19 真机验证。改动显式入网失败时的整体退出语义前，先区分首次入网、已存配置重入和运行中单网掉线。
 
-**验收（全部真机/真实进程，T-2.10）**：① 两群组一进程，`status` 两行都 online；
-② 群组 A 内互 ping `link=direct`，群组 B 经 trunk `link=relay`，互不串扰；
-③ `cred revoke` A 的凭证 → A 掉线、B 在线不中断；④ 旧布局单群组回归全绿（不迁移）。
+### 阶段二：共享入站监听（待实现）
 
-### 阶段二：体验 polish
+按目标身份选择唯一网络，再用该网名册核对对端，按同一个网络分发会话、收件与日志。不以任意一个网络验证通过作为跨网授权。旧客户端无 SNI 的默认身份要固定且可复现；覆盖未知身份、恢复连接、重启与撤销。共享监听和按网重试策略需要独立验收。
 
-- `status` 表格化 + `--group` 过滤 + probe 按群组归属自动路由；
+### 后续体验
+
+- `status` 表格化 + `--network` 过滤 + probe 按群组归属自动路由；
 - 每群组独立口令的交互提示与 `--passphrase-file`；
 - per-group 端点覆盖（`--endpoint-per-group`，§8.3 边界 1 的解法）；
 - 帮助文本、`DESIGN.md`/`REQUIREMENTS.md` 编号同步、`decisions.md` 立 D<新> 号
