@@ -103,6 +103,10 @@ export function SettingsPanel({
           ))}
         </ol>
       </div>
+
+      <footer className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+        {t('brand.signature')}
+      </footer>
     </div>
   );
 }

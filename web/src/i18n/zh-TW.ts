@@ -123,8 +123,10 @@ export const zhTW: Dict = {
 
   'settings.native': '繁體',
 
-  'meta.title': 'cmesh · 網路監測台',
-  'meta.description': '私人網路裝置、心跳狀態與 3D 拓撲',
+  'onboarding.brand': '連嶼 IsleMesh',
+  'brand.signature': '连屿 IsleMesh · container-mesh',
+  'meta.title': '連嶼 IsleMesh — 你的裝置，都在同一個網路上',
+  'meta.description': '連嶼 IsleMesh — 你的裝置，都在同一個網路上',
 
   'boundary.heading': '介面與功能範圍',
 
@@ -144,7 +146,7 @@ export const zhTW: Dict = {
 
   'dash.unmeasured': '未收集',
   'dash.unassigned': '未指派',
-  'dash.title': '網路監測台',
+  'dash.title': '連嶼',
   'dash.runtime': '未收集執行階段指標',
   'dash.runtimeHint': '未收集 CPU、記憶體及磁碟使用率、流量或 SLA',
   'dash.grid': '卡片',

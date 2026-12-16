@@ -123,8 +123,10 @@ export const es: Dict = {
 
   'settings.native': 'Español',
 
-  'meta.title': 'cmesh · Monitor de red',
-  'meta.description': 'Dispositivos, latidos y topología 3D de la red privada',
+  'onboarding.brand': 'IsleMesh',
+  'brand.signature': '连屿 IsleMesh · container-mesh',
+  'meta.title': 'IsleMesh — Tus dispositivos en una misma red',
+  'meta.description': 'IsleMesh — Tus dispositivos en una misma red',
 
   'boundary.heading': 'API y alcance del producto',
 
@@ -144,7 +146,7 @@ export const es: Dict = {
 
   'dash.unmeasured': 'Sin datos',
   'dash.unassigned': 'Sin grupo',
-  'dash.title': 'Monitor de red',
+  'dash.title': 'IsleMesh',
   'dash.runtime': 'Sin métricas de ejecución',
   'dash.runtimeHint': 'No se recopilan el uso de CPU, memoria y disco, el tráfico ni el SLA',
   'dash.grid': 'Tarjetas',

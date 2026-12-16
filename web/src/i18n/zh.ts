@@ -121,8 +121,10 @@ export const zh = {
 
   'settings.native': '简体',
 
-  'meta.title': 'cmesh · 组网探针台',
-  'meta.description': '私有网络设备、心跳状态与 3D 拓扑',
+  'onboarding.brand': '连屿 IsleMesh',
+  'brand.signature': '连屿 IsleMesh · container-mesh',
+  'meta.title': '连屿 IsleMesh — 你的设备，在同一张网',
+  'meta.description': '连屿 IsleMesh — 你的设备，在同一张网',
 
   'boundary.heading': '接口与功能范围',
 
@@ -142,7 +144,7 @@ export const zh = {
 
   'dash.unmeasured': '未采集',
   'dash.unassigned': '未归属',
-  'dash.title': '组网探针台',
+  'dash.title': '连屿',
   'dash.runtime': '运行时指标：未采集',
   'dash.runtimeHint': '不采集 CPU 使用率、内存使用率、磁盘使用率、流量或 SLA',
   'dash.grid': '卡片矩阵',

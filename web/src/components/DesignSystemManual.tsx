@@ -39,10 +39,10 @@ export const DesignSystemManual: React.FC<DesignSystemManualProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 pb-5">
           <div>
             <div className="text-xs font-mono text-sky-700 font-semibold">
-              container-mesh / cmesh · DESIGN SPECIFICATION MANUAL (12 DELIVERABLES)
+              IsleMesh · DESIGN SPECIFICATION MANUAL (12 DELIVERABLES)
             </div>
             <h1 className="text-2xl font-bold text-slate-900 mt-1">
-              cmesh 桌面客户端与 3D 嵌套组网控制台 — 12 项完整设计规范与高保真原型规划
+              连屿桌面客户端与 3D 嵌套组网控制台 — 12 项完整设计规范与高保真原型规划
             </h1>
             <p className="text-sm text-slate-600 mt-1.5 max-w-3xl">
               面向 Windows / macOS 桌面应用及移动端扩展的用户态私有组网客户端规范。遵循“像一台研究仪器一样严谨，像一个日常工具一样好用”的准则，采用“机房分区 → 容器节点 → 底层配置”三级嵌套信息架构。

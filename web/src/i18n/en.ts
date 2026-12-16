@@ -123,8 +123,10 @@ export const en: Dict = {
 
   'settings.native': 'English',
 
-  'meta.title': 'cmesh · Network monitor',
-  'meta.description': 'Private network devices, heartbeat status and 3D topology',
+  'onboarding.brand': 'IsleMesh',
+  'brand.signature': '连屿 IsleMesh · container-mesh',
+  'meta.title': 'IsleMesh — All your devices on one network',
+  'meta.description': 'IsleMesh — All your devices on one network',
 
   'boundary.heading': 'API and product scope',
 
@@ -144,7 +146,7 @@ export const en: Dict = {
 
   'dash.unmeasured': 'Not collected',
   'dash.unassigned': 'Unassigned',
-  'dash.title': 'Network monitor',
+  'dash.title': 'IsleMesh',
   'dash.runtime': 'Runtime metrics not collected',
   'dash.runtimeHint': 'CPU, memory and disk use, traffic and SLA are not collected',
   'dash.grid': 'Cards',

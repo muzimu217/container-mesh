@@ -97,7 +97,7 @@ function PanelKeySkeleton({ isDark }: { isDark: boolean }) {
             isDark ? 'text-sky-400' : 'text-sky-700'
           }`}
         >
-          CMESH · PANEL
+          {t('onboarding.brand')}
         </div>
         <div className={`text-base font-bold ${textTitle}`}>{t('skeleton.title')}</div>
         <p className={`text-xs ${textMuted} leading-relaxed mt-1`}>
@@ -535,11 +535,11 @@ export default function App() {
             setSelectedZoneId(null);
             setSelectedDeviceId(null);
           }}
-          className={`text-base font-bold tracking-tight font-mono whitespace-nowrap shrink-0 ${
+          className={`text-base font-bold whitespace-nowrap shrink-0 ${
             isGlassDarkShell ? 'text-white' : 'text-slate-900'
           }`}
         >
-          cmesh
+          {t('dash.title')}
         </a>
 
         {/* Zone 2: Navigation — collapses into a dropdown below 768px */}
@@ -631,7 +631,7 @@ export default function App() {
         </div>
 
         {/* Zone 3: Room switcher (keyring) + icon controls */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex min-w-0 items-center gap-2">
           {/* 多网络切换器：点击即切换——切换即离开旧网络，旧网络数据
               清空后载入新网络。 */}
           <RoomSwitcher

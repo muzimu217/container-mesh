@@ -186,13 +186,13 @@ export function OnboardingRoom({
     <div className="w-full max-w-4xl mx-auto grid gap-10 lg:grid-cols-[1fr_340px] items-center">
       {/* 左：空白画布上的唯一动作——圆形添加按钮。 */}
       <div className="flex flex-col items-center text-center gap-4 py-12">
-        <div
-          className={`text-[11px] font-mono font-semibold tracking-[0.18em] ${
+        <h1
+          className={`text-xl font-semibold ${
             isDark ? 'text-sky-400' : 'text-sky-700'
           }`}
         >
-          CMESH · PANEL
-        </div>
+          {t('onboarding.brand')}
+        </h1>
         <button
           onClick={onAdd}
           aria-label={t('onboarding.addNetwork')}
@@ -260,7 +260,7 @@ export function RoomSwitcher({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [open]);
 
-  const chipClass = `flex items-center gap-1.5 max-w-[13rem] rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer ${
+  const chipClass = `flex w-full items-center gap-1.5 max-w-[13rem] rounded-lg border px-2.5 py-1.5 text-xs cursor-pointer ${
     isDark
       ? 'bg-slate-900/80 border-white/10 text-slate-200 hover:border-sky-500/40'
       : 'bg-slate-100/90 border-slate-200/80 text-slate-700 hover:border-sky-500/40'
@@ -270,7 +270,7 @@ export function RoomSwitcher({
   }`;
 
   return (
-    <div className="relative" ref={rootRef}>
+    <div className="relative min-w-0" ref={rootRef}>
       <button onClick={() => setOpen(!open)} className={chipClass} title={t('switcher.title')}>
         <KeyRound className="w-3.5 h-3.5 shrink-0 text-sky-500" />
         <span className="truncate">{active ? active.name : t('switcher.select')}</span>

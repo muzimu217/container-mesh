@@ -123,8 +123,10 @@ export const ja: Dict = {
 
   'settings.native': '日本語',
 
-  'meta.title': 'cmesh · ネットワーク監視',
-  'meta.description': 'プライベートネットワークのデバイス、ハートビート、3D トポロジー',
+  'onboarding.brand': 'IsleMesh',
+  'brand.signature': '连屿 IsleMesh · container-mesh',
+  'meta.title': 'IsleMesh — あなたのデバイスを、ひとつのネットワークに',
+  'meta.description': 'IsleMesh — あなたのデバイスを、ひとつのネットワークに',
 
   'boundary.heading': 'API と機能の範囲',
 
@@ -144,7 +146,7 @@ export const ja: Dict = {
 
   'dash.unmeasured': '未収集',
   'dash.unassigned': '未割り当て',
-  'dash.title': 'ネットワーク監視',
+  'dash.title': 'IsleMesh',
   'dash.runtime': '稼働指標は未収集',
   'dash.runtimeHint': 'CPU・メモリ・ディスク使用率、通信量、SLA は未収集',
   'dash.grid': 'カード',
