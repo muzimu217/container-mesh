@@ -143,6 +143,17 @@ const (
 	execKillGrace    = 10 * time.Second
 )
 
+// FileTransferStats describes the successful attempt only. Established counts
+// accepted sessions, Used counts those that carried file bytes. Relay paths
+// count once, regardless of the number of transport legs.
+type FileTransferStats struct {
+	Path        PathKind
+	Requested   int
+	Established int
+	Used        int
+	Fallback    bool
+}
+
 // FileHeader is the metadata line a file sender writes before the bytes.
 // SHA256 is computed by the sender over the whole file; the receiver
 // re-computes while writing and refuses a mismatch — integrity without
@@ -190,6 +201,8 @@ type FileHeader struct {
 	PrefixProof bool `json:"prefix_proof,omitempty"`
 	// Restart discards a mismatched prefix. It never implies Force.
 	Restart bool `json:"restart,omitempty"`
+	// Transfer is filled by the sender after verification, never on the wire.
+	Transfer FileTransferStats `json:"-"`
 }
 
 // MaxFileBytes caps one inbound file (default 8 GiB). Large is the point —
@@ -1959,7 +1972,7 @@ func SendFile(ctx context.Context, cfg DialConfig, path string) (FileHeader, err
 
 func sendFileAttempt(ctx context.Context, cfg DialConfig, h FileHeader, f *os.File) (FileHeader, error) {
 	cfg.Kind = KindFile
-	link, _, err := dialViaPicker(ctx, cfg)
+	link, path, err := dialViaPicker(ctx, cfg)
 	if err != nil {
 		return h, err
 	}
@@ -2009,6 +2022,10 @@ func sendFileAttempt(ctx context.Context, cfg DialConfig, h FileHeader, f *os.Fi
 	}
 	if string(verdict) != "done "+h.SHA256 {
 		return h, fmt.Errorf("mesh: receiver rejected the file or returned an invalid receipt: %s", verdict)
+	}
+	h.Transfer = FileTransferStats{Path: path, Requested: 1, Established: 1}
+	if h.Size > h.ResumeFrom {
+		h.Transfer.Used = 1
 	}
 	return h, nil
 }

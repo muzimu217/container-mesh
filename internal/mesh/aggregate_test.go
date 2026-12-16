@@ -317,6 +317,10 @@ func TestAggFallsBackWhenThePeerDoesNotKnowTheKind(t *testing.T) {
 	if h.SHA256 != fmt.Sprintf("%x", sha256.Sum256(body)) {
 		t.Fatal("the fallback sent a different digest")
 	}
+	want := FileTransferStats{Path: PathDirect, Requested: 2, Established: 1, Used: 1, Fallback: true}
+	if h.Transfer != want {
+		t.Fatalf("legacy peer: got %+v, want %+v", h.Transfer, want)
+	}
 	select {
 	case path := <-saved:
 		got, err := os.ReadFile(path)
@@ -410,6 +414,10 @@ func TestAggCarriesChunksOnBothConnections(t *testing.T) {
 	}
 	if len(counts) != 2 {
 		t.Fatalf("the ledger saw %d connections, want 2", len(counts))
+	}
+	want := FileTransferStats{Path: PathDirect, Requested: 2, Established: 2, Used: 2}
+	if h.Transfer != want {
+		t.Fatalf("sender reported %+v, want %+v; receiver chunks %v", h.Transfer, want, counts)
 	}
 	for id, n := range counts {
 		if n == 0 {

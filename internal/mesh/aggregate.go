@@ -498,10 +498,16 @@ func SendFileAgg(ctx context.Context, cfg DialConfig, path string, connections i
 		Force:      cfg.ForceOverwrite,
 	}
 	fileHeader := FileHeader{Name: h.Name, Size: h.Size, SHA256: h.SHA256, Force: cfg.ForceOverwrite}
+	fallback := func() (FileHeader, error) {
+		result, err := SendFile(ctx, cfg, path)
+		if err == nil {
+			result.Transfer.Requested = connections
+			result.Transfer.Fallback = true
+		}
+		return result, err
+	}
 	if h.Size == 0 {
-		// Nothing to stripe: one empty chunk still has to travel, but two
-		// connections buy nothing. The single-stream path owns it.
-		return SendFile(ctx, cfg, path)
+		return fallback()
 	}
 
 	aggCfg := cfg
@@ -512,7 +518,7 @@ func SendFileAgg(ctx context.Context, cfg DialConfig, path string, connections i
 	// below hands a relay-reachable peer to the picker'd SendFile.
 	link1, err := DialDirect(ctx, aggCfg)
 	if err != nil {
-		return SendFile(ctx, cfg, path)
+		return fallback()
 	}
 	defer link1.Close()
 	if err := announceAgg(link1.Session(), link1.br, h); err != nil {
@@ -532,12 +538,14 @@ func SendFileAgg(ctx context.Context, cfg DialConfig, path string, connections i
 	// A refused second connection is NOT a failure: the agg degrades to
 	// one worker and the transfer still completes (design §4).
 
+	// Each worker owns one counter. Read them only after wg.Wait: a
+	// connection can finish the handshake without carrying any chunks.
+	chunksSent := make([]int64, len(links))
 	var cursor int64
 	start := make(chan struct{})
 	errCh := make(chan error, len(links))
 	var wg sync.WaitGroup
-	for _, link := range links {
-		link := link
+	for i, link := range links {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -550,7 +558,7 @@ func SendFileAgg(ctx context.Context, cfg DialConfig, path string, connections i
 			}
 			defer wf.Close()
 			<-start
-			if err := aggWorker(ctx, link.Session(), wf, h, &cursor); err != nil {
+			if err := aggWorker(ctx, link.Session(), wf, h, &cursor, &chunksSent[i]); err != nil {
 				errCh <- err
 			}
 		}()
@@ -603,6 +611,15 @@ func SendFileAgg(ctx context.Context, cfg DialConfig, path string, connections i
 	if string(bytes.TrimSpace(verdict)) != "done "+h.SHA256 {
 		return fileHeader, fmt.Errorf("mesh: receiver verified a different digest: %s", verdict)
 	}
+	fileHeader.Transfer = FileTransferStats{
+		Path: PathDirect, Requested: connections, Established: len(links),
+		Fallback: len(links) < connections,
+	}
+	for _, n := range chunksSent {
+		if n > 0 {
+			fileHeader.Transfer.Used++
+		}
+	}
 	return fileHeader, nil
 }
 
@@ -633,7 +650,7 @@ func announceAgg(st Session, br *bufio.Reader, h aggHeader) error {
 // aggWorker claims chunks from the shared cursor and streams them on its
 // own connection. Reads come from the worker's OWN file handle — a shared
 // handle's seek position would race.
-func aggWorker(ctx context.Context, st Session, f *os.File, h aggHeader, cursor *int64) error {
+func aggWorker(ctx context.Context, st Session, f *os.File, h aggHeader, cursor, sent *int64) error {
 	chunks := h.chunksOf()
 	buf := make([]byte, h.ChunkSize)
 	for {
@@ -674,5 +691,6 @@ func aggWorker(ctx context.Context, st Session, f *os.File, h aggHeader, cursor 
 		if err := sendFileBody(ctx, st, bytes.NewReader(buf[:n]), n); err != nil {
 			return err
 		}
+		(*sent)++
 	}
 }

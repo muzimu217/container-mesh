@@ -488,6 +488,9 @@ func runSendTo(args []string) error {
 	}
 	fmt.Fprintf(os.Stderr, "sent %s (%d bytes) to %s\n  sha256 %s — receiver verified\n",
 		h.Name, h.Size, target, h.SHA256)
+	stats := h.Transfer
+	fmt.Fprintf(os.Stderr, "  link=%s requested=%d established=%d used=%d fallback=%t resume_from=%d restart=%t\n",
+		stats.Path, stats.Requested, stats.Established, stats.Used, stats.Fallback, h.ResumeFrom, h.Restart)
 	return nil
 }
 
