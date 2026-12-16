@@ -1,5 +1,81 @@
 # container-mesh 开发与平台 KPI 看板
 
+## M5 发送回执与容器环境核验（2026-12-16 UTC）
+
+### 发送成功回执（`451fda0`，已推 develop，CI 49779489863 绿）
+
+`send-to` 成功后在原有 `receiver verified` 行后输出一行：
+`link=direct requested=1 established=1 used=1 fallback=false resume_from=17 restart=false`
+字段来自发送端成功尝试：`link` 为实际路径（direct/relay），`requested` 为请求连接数，`established` 为已建连接数，`used` 为实际承载文件字节的连接数，`fallback` 表示聚合回落单流。线上 FileHeader JSON 不变（`json:"-"`）。
+
+定向测试（Linux amd64，2 核，Go 1.24.13，独立 `systemd-run` 隔离，GOMAXPROCS=1，GOPROXY=off，未开 race）：`go test -run "^Test(Agg|TheAggHeader|SendToReports|ChainSendTo|ResumeAfterDirect|FileRoundTrip)" -p 1 -count=1 -timeout 120s -v ./internal/mesh ./internal/cli`。`internal/mesh` 14 项 PASS，10.420 s；`internal/cli` 5 项 PASS，29.046 s；退出码 0。新增场景：单流续传 `resume_from=17`、单块双连接 `used=1`、空文件回落 `established=1 used=0 fallback=true`、中转回落 `link=relay requested=2 established=1 used=1 fallback=true`。均为同机回环，不是 WAN 吞吐。
+
+### 容器环境采样与硬限核验
+
+`tests/container_smoke.py --profile-only` 只读本机环境并输出 JSON（无需 Docker、凭证或网络；不采集主机地址/密钥；`null` 表示未知）。`--preflight-only` 在创建容器前检查：Linux 原生 Docker、ELF 架构与静态链接、Docker 限额能力（MemoryLimit/SwapLimit/CpuCfsQuota/CpuCfsPeriod/PidsLimit）、`none` 网络驱动、cgroup v1/v2 文件可读、宿主 CPU/内存/磁盘和 `--cpus` 范围；失败时给出原因和调整方向。运行阶段读取接收进程 cgroup 的 memory/memsw（v1）或 memory.max/memory.swap.max（v2）及 CPU quota/period，确认硬限真的生效（实现在 `84cb633`，已推 develop，CI 49779489863 绿）。
+
+授权测试机 `anchor-studio-aliyun`（47.113.200.83，Alibaba Cloud Linux 3，x86_64，2 核，1.96 GB，cgroup v1）实测：
+- `--profile-only` 采样的是宿主，uid 0、TUN 存在。`84cb633` 根据文件大小误报无 IPv6。复测时 `/proc/net/if_inet6` 大小为 0，实际有 2 条记录。工作区改为读取内容后返回 `true`，不可读则返回 `null`。`network_probe=null`，未测公网 IPv6 连通性。
+- 静态二进制 `CGO_ENABLED=0` 构建 10,903,736 字节，sha256 `4f5052467535360f639012a9dd2626a63c819966ba52411fa9a545bedb47c5c2`；默认动态链接构建被预检拒绝（单程序镜像无 libc）。
+- `--limits 128 256`：首次+重入各一次，全部 `sha256=ok`，`link=relay requested=1 established=1 used=1 fallback=false resume_from=0`，接收端 cgroup v1 `memory.limit_in_bytes` 128/256 MiB、`memory.memsw.limit_in_bytes` 同值、CPU quota 75000/100000（0.75 核）。
+
+| 接收端限额 | 阶段 | 启动到 ping (ms) | VmRSS (KiB) | VmHWM (KiB) |
+|---|---|---:|---:|---:|
+| 128 MiB | 首次 | 629 | 80524 | 80524 |
+| 128 MiB | 重入 | 703 | 80152 | 80152 |
+| 256 MiB | 首次 | 671 | 80784 | 80784 |
+| 256 MiB | 重入 | 641 | 80640 | 80640 |
+
+测量条件：同一宿主、Docker `none` 网络、三容器共享隔离回环、非 root、只读根、`--cap-drop=ALL`、`--pids-limit=64`、`--cpus=0.75`、锚点/发送端 256 MiB；不是跨主机、ARM64、IPv6-only 或 UDP 受限样本。
+
+### 外部回报采信（alpha 548/549/550/551）
+
+- 548（oh-no，`933b5ac`）：同机回环 128 MiB，单连接 1.91/2.14/2.37 s，`--aggregation 2` 2.44/2.47/2.58 s。六次退出码均为 0，四次抽查双端 SHA-256 一致。中位耗时从 2.14 s 增至 2.47 s（+15.4%）。该版本未报告实际承载连接数，不能确认两条连接都传了数据。`451fda0` 新增此项回执。
+- 549/550（oh-no）：e3e4ae5 上 cockpit 场景计数守卫分块扫描通过；`internal/mesh` 全包测试 268.218 s 通过。
+- 551（oh-no）：e3e4ae5 上 `cmesh get` 正向拉取、manifest sha256、同名保护、share-root 路径逃逸拒绝通过；中转路径 get 续传未覆盖。
+
+## M5 中转启动与容器收件（2026-12-15 UTC）
+
+基线 `768e1e1` 加工作区补丁。Linux amd64，2 核，Go 1.24.13。以下是两套独立实验，均为同机隔离回环。没有测公网吞吐或跨平台成功率。
+
+### 从发起 join 到能通信
+
+`TestMultiNetworkTrunkDeliveryAfterRejoin`，每格三次取中位数，单位 ms。先测已有重入修复的工作区，再测加入首拨时序与身份复用改动的工作区。CPU 上限 0.85 核、内存上限 820 MiB、GOMAXPROCS=2、GOMEMLIMIT=440MiB，未开竞态检测。登记按 50 ms 间隔观察锚点的中转登记表。首次 ping 从启动 join 计到指定中转的首次成功响应，含设备身份读取，双网还等待另一网公告。该时间不能当作单包 RTT。
+
+| 场景 | 登记前 → 后 | 首次 ping 前 → 后 |
+|---|---:|---:|
+| 单命名网首次 | 2134 → 124 | 2323 → 353 |
+| 单命名网重入 | 2170 → 100 | 2361 → 266 |
+| 双网首次 | 2260 → 284 | 2400 → 634 |
+| 双网重入 | 2699 → 375 | 2872 → 693 |
+
+### 受限容器
+
+[复测脚本](../tests/container_smoke.py)使用单程序镜像和本地 Docker。锚点、发送端、接收端共享一个隔离的回环网络。容器使用非 root 用户、只读根文件系统、独立可写状态目录、无额外能力、无 TUN、每个限 0.75 核。锚点和发送端各限 256 MiB。接收端只加入一个命名网。静态客户端 10,805,432 字节，SHA-256 `ecb306449c6fd166ce54cc7400229e91c618b87aa8f6a7de316416f6481ccc28`。
+
+| 接收端限额 | 阶段 | 文件 SHA-256 一致 | 启动到 ping 中位数 | 接收进程峰值 RSS 中位数 / 最大值 |
+|---|---|---:|---:|---:|
+| 128 MiB | 首次 | 3/3 | 736 ms | 78.71 / 79.40 MiB |
+| 128 MiB | 重入 | 3/3 | 726 ms | 77.89 / 78.04 MiB |
+| 256 MiB | 首次 | 3/3 | 694 ms | 78.92 / 79.40 MiB |
+| 256 MiB | 重入 | 3/3 | 791 ms | 77.57 / 78.20 MiB |
+
+每次传 1,048,577 字节，检查接收端内容摘要和 `.part` 残留。计时含 Docker 启动、就绪检查和发送端命令启动。峰值读取收件后 `/proc/<pid>/status` 的 `VmHWM`。同机改前客户端在 128 MiB 下重入触发容器 OOM，256 MiB 下三次重入峰值中位数 139.25 MiB。最终版在 256 MiB 下下降 44.3%。这里测的是成员启动和收件过程，P-6 另测 20 台在线时锚点 GC 后稳态。缺少 ARM64、独立出口、长时间运行和真实中断续传样本。
+
+## M5-26 双连接传输第一期（2026-12-15 UTC）
+
+本地提交 `a34ca49`。Linux amd64、Go 1.24.13、独立回环、CPU 配额 90%、内存上限 900 MiB、GOMAXPROCS=1。7 项定向用例通过，包耗时 10.194 s，其中模拟旧端等待回执超时后回落耗时 10.01 s。聚合与续传合跑 `-race -count=1 -p 1` 返回 0，包耗时 12.259 s。双连接用例校验 8 MiB 文件内容及两条连接的收块计数。未测公网吞吐、加速倍数、每 MiB CPU 成本和长时间资源占用。待补断线、同名并发、显式替换及接收端限额测试。
+
+## M5 阶段记录（2026-12-14 UTC）
+
+| 范围 | 结果 | 能说明什么 |
+|---|---|---|
+| `develop` 基线 `768e1e1` | [CI 49316398511](https://github.com/muzimu217/container-mesh/actions/runs/49316398511) 通过 | 不包含下列工作区修改 |
+| M5-16 逐网中转 | Linux amd64，Go 1.24.13，2 核，独立网络命名空间，单机回环；CPU 上限 0.85 核，内存上限 840 MiB。9 个定向测试 `-race -count=1 -p 1` 通过，包耗时 19.511 s | 单命名网及双网首次加入和重入均验证了中转 ID、收件内容、退出注销、禁用执行；双网核对 A 网未收到 B 的文件。不是 WAN 性能或整包时长 |
+| 性能 | 本轮未测吞吐、延迟或 RSS | P-3 直连目标 ≥200 MiB/s。P-4 看持续平均能力 ≥50 MiB/s，P-7 看默认配额 ≤50 MiB/s 且 ≤20 条流；两者单独验收。P-6 按 20 台场景 GC 后稳态 RSS <100 MiB。M5-14/15 仍需带条件的公网复测 |
+
+## 历史记录（下文的分支和里程碑均为当时快照）
+
 更新时间：2026-12-06 06:20（本地）。分支：`develop`。远端 develop tip：**`e571efe`**（**已推送 · 远端 CI 绿**，run 47616714963）；**本地 = 远端**（领先数 0：`git rev-list --count origin/develop..HEAD`）；远端 `origin/main` @ `34fb7de`（领先数：`git rev-list --count origin/main..HEAD`）。**本轮（M4 收口）：台账 ✔48/◐3/✘0/未验1，剩余 4 格：D4/D6（渲染层，T4c 四形态外部证据 2026-12-05 已回、值守判读达成，升 ✔ 待网主裁定）、E4（本机抓包无 root 没做成，如实记录）；F8（网主裁定不做，等可重启环境）与 F10（已完成 ✔）已结；M5 一个都不动。**　**★ 取现值只认这三条命令**（`go run ./tools/acceptance counts` · `git rev-parse origin/develop` · `git rev-list --count origin/develop..HEAD`），**上面那行的数是写下来时的快照，不是现值。**
 
 **⓿⓿⓿ 门禁（2026-11-23 05:22Z）：整条 CI 路线 exit 0、零 FAIL** —— gofmt / vet / build / **`go test ./... -race`（19 包全过）** / **e2e 49-0（含 `--large` 的 1 GiB 传输）** / 安装回归 ok / linux amd64+arm64 交叉编译 ok。

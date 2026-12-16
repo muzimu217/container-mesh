@@ -12059,3 +12059,163 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 ---
 
 **㉚ per-network trunk（M5-16 唯一实质缺口）落地 + noExec 接管（2026-12-15 凌晨）**：**⑴ 旗标与解析**：`--network-trunk <name>=<endpoint>,<trunk-device-id>` 可重复（multiNetworkFlagValue 同族）；`parseJoinNetworkTrunk` 三段拆解（名走 validNetworkName、ID 走 DeviceID.Valid，任何半截都是 usage error）；`attachTrunks` 并入 specs——孤儿名拒绝（指名）、重名拒绝。**⑵ 布线**：`runJoinNetworkGroup` 起 client 后按 spec 挂 per-group `joinRelayTrunk`（同单网形状 discovery.go:1353-1359），trunk 生命周期骑 runCtx——fail-fast 取消时兄弟网的 trunk 随 bounded exit 一起收，不会留在已离开的网里。**⑶ 持久化与重入**：discoveryConfig 增 `trunk_endpoint`/`trunk_id`（omitempty）；join 时落盘、裸重入时组内自恢复——重启后的裸 `cmesh join` 恢复可达性而不是静默降级纯出站（对抗清单 H2 的 trunk 版）。**⑷ noExec 接管**：multi 路径原先**静默忽略** `--no-exec`（joinnetwork.go 零引用），trunk 落地后它变承重项（trunk 会话的 exec 闸）——签名贯通 runJoinMultiNetwork→runJoinNetworkGroup→joinRelayTrunk。**⑸ 守卫**：解析五负形、attach 孤儿/重名、saved-config 往返（无 trunk 不长 key 的省略规则）+ 变异红（孤儿检查禁用→红，首次变异插死代码在真检查前没生效——「变异要先落在承重处」又一次命中）；cli 全包 309s 绿。**⑹ 待办**：E2E（X 挂 B 网 trunk→B 成员拨 X 得 link=relay→A 网无感知）需锚侧 trunk 夹具，下轮；REQUIREMENTS R 编号登记。**⑺ 状态**：HEAD=3585075=origin/develop（CI 49306080104 绿）；本轮 trunk 未提交，提交说明已送网主。
+
+---
+
+**㉛ M5-16 逐网中转、重入与产品说明（2026-12-14 UTC）**
+
+- ㉚ 后续：`768e1e12d7dc29e7bc5b2ed82756773ab1dabef0` 已推，CI 49316398511 通过。该结果只覆盖基线。更正 ㉗、㉘：当时两次面板输出的 Mac 行均为离线，无法据此认定误报在线 70 分钟；0.61 高于 0.6，不能当作单轮失败。一次中转超时日志也不能证明没有重连，`joinRelayTrunkLoop` 已有重试。
+- 测试机 Linux amd64、2 核、Go 1.24.13。首次联网取依赖超时（124），改用只含 go.mod 所列版本的离线模块缓存，独立网络命名空间。基线加新测试返回 1：非法端点未拒绝、单网分支忽略逐网中转、首次入网后配置未保存 `no_exec`。首轮双网文件到 B，未到 A。
+- 工作区修复：分流前检查网络名、参数组合和中转地址；单命名网也接入指定中转。重入逐网校验保存的配置并保留禁用执行的选择。每组返回一个结果，退出时先结束中转循环再释放目录锁。
+- `go test -mod=readonly -race -p 1 -run '^Test(NetworkTrunkUsageBeforeEnrollment|MultiNetworkTrunkDeliveryAfterRejoin|MultiNetworkJoinFailsFastWhenOneNetworkCannotEnroll|MultiNetworkJoinRejectsServingFlags|ParseJoinNetworkTrunk|AttachTrunksRejectsOrphans|TheSavedConfigCarriesTheTrunk|TheTrunkRetryTellsAFailedDialFromAnEndedConnection|TheJoinLockHoldsOneProcessPerNetwork)$' -count=1 -v ./internal/cli` 返回 0（19.511s）。单命名网与双网均首次入网、退出并裸重入，核对指定中转、收件内容、执行拒绝码 126 和退出注销。仅限单机回环，未测 WAN。
+- `PRODUCT.md` 记录产品边界；M5 后期准备内容，M6 再建设官网。W5 尚为设计。`git rev-parse 'v1.0.0-rc5^{commit}'` 得 `34fb7de`，与 M4 封口不同，不能把标签、发布资产和开发分支视作同一构建。
+
+---
+
+**㉜ M5-11、M5-16 中转首次连接与低内存重入（2026-12-15 UTC）**
+
+- `git rev-parse HEAD` 为 `768e1e12d7dc29e7bc5b2ed82756773ab1dabef0`。以下均含未提交改动。测试机 Linux amd64、2 核、Go 1.24.13，最终 Docker 轮次前负载 0.11 / 0.38 / 0.30。测试与工作室主网隔离。
+- `go test -mod=readonly -p 1 -run '^TestMultiNetworkTrunkDeliveryAfterRejoin$' -count=3 -v ./internal/cli` 改前退出 1。首次视图到达前就尝试中转，12 次启动累计记录 12 次 `no verified member view yet`，随后等待 2 s 才重试。单网和多网改为首份确认入网的视图到达后启动一个中转循环，后续沿用原重试机制。最终版退出 0，未记录该错误。双网重入后另送 4097 字节，同名 1 字节重发被拒，原文件逐字节不变，显式允许替换后内容为新文件，另一网无同名收件。
+- 原始计时按三轮顺序记录，每项为登记/首次 ping（ms）。单网首次 2103/2281、2138/2332、2134/2323 → 124/343、151/353、124/357。单网重入 2114/2329、2170/2361、2202/2368 → 100/266、101/244、100/325。双网首次 2360/2871、2260/2400、2200/2356 → 725/1033、284/583、279/634。双网重入 2699/2872、2858/3029、2453/2606 → 465/693、375/700、371/608。
+- 低内存对照在首拨调整之后进行。`7a642dc6`（二进制 SHA-256 前缀）在 128 MiB 重入触发 `CONSTRAINT_MEMCG`，256 MiB 重入峰值 142592、141860、142960 KiB。改用已加载的设备 ID 比较跨网身份，保留密钥派生参数。单命名网凭证入口补检前，`TestNamedJoinChecksIdentityBeforeEnrollment` 报 `the anchor enrolled a device already used by the default network`，接入检查后通过。
+- `go vet -mod=readonly -p 1 ./internal/cli` 通过。首次将 11 项竞态测试合跑，测试进程触发 820 MiB 限额，输出 `signal: killed`。最终版保持硬限制，改为 GOMAXPROCS=1、GOMEMLIMIT=190MiB，`go test -mod=readonly -p 1 -race -run <各组正则> -count=1 -v ./internal/cli` 分五个进程串行跑 13 项，全部退出 0。原合跑配置未通过。
+- `CGO_ENABLED=0 go build -mod=readonly -p 1 -trimpath -ldflags "-s -w" -o cmesh-final ./cmd/cm`。首次完整收件后，Docker 在最后一个容器释放镜像前返回 `image is being used by stopped container`，脚本退出 1。等待本轮容器 ID 消失后复跑 `python3 -I tests/container_smoke.py ./cmesh-final --limits 128 256 128 256 128 256`，退出 0。只计这次完整运行。接收进程重入峰值 128 MiB 档为 79760、79912、79336 KiB，256 MiB 档为 80080、79424、79428 KiB。两档每次收件 SHA-256 一致，未留实验镜像与容器。完整门禁与跨公网验证未跑。
+
+---
+
+**㉝ 两笔提交落库并推送（2026-12-15 UTC）**
+
+- 网主批复「OK，可以拍单了，然后可以提交一版先」。`b972f51`（fix(cli): preserve per-network relay settings and command restrictions across rejoin）与 `10ad463`（test(cli): verify relayed file delivery and network isolation before and after restart）作者与提交者均为 muzimu217 <1278844978@qq.com>，推送前 `go build ./...` 通过。推送 `768e1e1..10ad463` 至 origin/develop，CI 49481791284 通过（TUN 探测 54s + Lint & Test 20m52s）。该次 CI 提示 `govulncheck reported issues` 和 Node.js 20 弃用，未与基线逐项比对。推前扫描未完成（scanner_enobufs），CI 成功不能代替审计结论。alpha 通报 id=527 已读回（推送 SHA + oh-no 定向窗复验两项：三守卫 race 与容器冒烟复跑，回报格式已注明），游标推至 527。
+- alpha 派单 id=526 已发并逐字读回（【连屿 · M5 容器兼容性与传输验证】：ARM64 / 128 MiB / 非 root / 仅出站 / IPv6-only / UDP 受限六类样本，命令 `python3 -I tests/container_smoke.py ./cmesh --limits 128 256 128 256 128 256`），游标推至 526，暂无认领。
+- 文档批次（PRODUCT.md、MULTI-HOMING 修订、M5-RELAY-GOVERNANCE 设计稿、PLAN M5-26~30 与官网排期、DEV-KPI 测量段、README 索引与开头、看板 stamp/今日状态）为工作区未提交；PRODUCT.md 全文与 README 开头已逐字呈网主，待确认后随提交说明一并落库。
+
+---
+
+**㉞ M5-7 源文件变化检测：续传握手补上前缀核对（2026-12-15 UTC）**
+
+- CI 49481791284 绿（TUN 54s + Lint & Test 20m52s）后开工。缺口定性：Round 106 的续传握手只对「收方有多少」负责，不对「收方已有的字节还是不是这个文件」负责——源文件在前缀处被改过时，旧形状要白传整个缺失后缀才在终验失败、删 .part、下一轮从零。
+- 协议扩展两处：续传 ack 变 `ok <n> <hash>`（接收端一次读盘把前缀同时喂给 ack 哈希与整文件哈希种子；旧发送端 `parseResumeAck` 只读第二字段，多余 token 被忽略——兼容面先核后动）；新头字段 `restart`（发送端比对自身源前缀不匹配时重开一次会话，接收端在信任规则之前丢弃 .part）。发送端拆成 `sendFileAttempt`，重启有界（恰好一次，`restart` 尝试内跳过验证——旧对端留着 part 时按旧形状续传，终验仍兜底）。
+- 守卫四条（`internal/mesh/fileresume_source_test.go`）与证据：红阶段（修复前树，测试机 Linux amd64/Go 1.24.13）T1 ack 形状（`ok 4` ≠ `ok 4 <sha>`）、T2 变更源（`err: sha256 mismatch`）、T4 restart 丢 part（`ok 4` ≠ 裸 `ok`）三红、T3 追加仍续传一绿（tripwire，钉检查必须钉前缀不是整文件）；绿阶段定向窗 20 条（四守卫+全部现有续传/收件/会话/流测试）全绿含 race（1.678s）。变异四枚逐一验红后按哈希还原（`8ad03f9b…`）：M1 ack 丢哈希→T1+T2 红；M2 误比整文件哈希→T3 红（ResumeFrom 0≠15）；M3 忽略 restart→T4+T2 红；M4 验证恒真→T2 红。M1/M2 首两版变异把 prefixSum 唯一读点删掉编译失败——按纪律编译失败不算红，改「算了不发/保留读点」形状重做。
+- 测试机临时环境按清单重建（Go 1.24.13 官方归档 sha256 `1fc94b57…` 与 go.dev 核对一致；模块缓存经 goproxy.cn 142M；树 = `git archive HEAD` 10ad463 + 守卫文件，修复以整文件 scp 送达）。`go mod download all` 首次走 mirrors.aliyun.com/goproxy.cn 拿不到 x/* 模块且管道藏了退出码——换 goproxy.cn 才供上。`go test -mod=readonly -p 1 -skip Bench -count=1 ./internal/mesh` 首轮超时（124），第二轮 `TestWireKeylogStripsTLSAndFindsPlaintextOnlyWhereTheSealIsGone` 报 `tshark is not on PATH`，随后 `mesh.test` 在 153.058s 被系统终止。内核记录 `global_oom`、`anon-rss:1575848kB`，无法从该次日志确定当时正在运行的子测试。锚点服务复核为 `active (running)`，`NRestarts=0`。
+
+---
+
+**㉟ M5-7 续传兼容与隔离复测（2026-12-15 UTC）**
+
+- alpha 528 是 `10ad463` 的独立普通测试回报。oh-no 报告 Linux amd64 双核环境构建、CLI 包 341.64s、mesh 包 253.56s 均通过。未提供 527 要求的 `-race` 或容器脚本输出，也未覆盖本节工作区修改。
+- ㉞ 的 `direct.go`（`8ad03f9b…`）在新增用例中出现两处不符合预期的行为。未请求摘要的发送端收到额外字段，同名 `.part` 目录被删除后收到成功回执。原有 `TestTheReceiverSaysHowMuchItAlreadyHas` 在已有四字节时仍发送完整文件，遇到 `sha256 mismatch` 只记日志。现改为只发送余下字节，严格核对 `ok 4` 与 `done <sha256>`。
+- 新发送端在头中声明 `prefix_proof`。接收端先确认临时文件可用，旧发送端直接收到偏移量，新发送端收到偏移量和前缀摘要。前缀与后缀共用一个 SHA-256 状态。摘要确实不同时最多重开一次。源文件读取出错、回执畸形或重新开始时仍有非零偏移，均返回错误。`restart` 不授予覆盖已收文件的权限。
+- 复测基于 `10ad463`，Linux amd64、Go 1.24.13，`nobody`、独立回环网络与临时目录、只读挂载、内存上限 640 MiB、CPU 配额 90%，`GOMAXPROCS=1 GOMEMLIMIT=270MiB GOPROXY=off`。第一次静态检查发现包内 `min` 只接收 `int`，修正后使用 64 位文件大小计算等待时间。
+- 本轮 `direct.go`、`fileresume_source_test.go`、`fileresume_behaviour_test.go` 的 SHA-256 前缀依次为 `e7074aeb`、`0e0ca639`、`04e94ede`。`go vet -mod=readonly -p 1 ./internal/mesh` 通过。`go test -mod=readonly -p 1 -count=1 -v -race -run '^Test(Resume|TheResumed|AResum|TheRestart|TheMesh(File|Receiver)|ThePartFile|AnInterrupted|TheReceiver|SessionFile|FileRoundTrip|FileRefused|AcceptedStreams|AMixedVersionRelayCarriesAFile|TheRelayCarriesASmallFile)' ./internal/mesh` 返回 0，27 项通过，0 跳过，2.569s。`TestResumeAfterDirectLinkCloses` 在 196608 字节的文件写入 65539 字节时关闭 QUIC 连接，重连检查起点、最终字节和临时文件清理。另跑 `-count=5` 全过，仅覆盖 Linux 单机回环。
+- 隔离副本逐次修改回执摘要格式、禁用前缀比对、忽略重开标志、错比整文件摘要、把读错误归为前缀变化。这五次均命中预期断言，逐次还原后比对文件，末次哈希与送测文件一致。
+- 常规回归排除 `^Test(Bench|Wire)`。单进程在 148.003s 收到 `signal: killed`，内核记录 `CONSTRAINT_MEMCG`。按 24 项分组仍有一组退出 137，当时最后启动的是 `TestJoinRelayTrunkReturnsInsteadOfRetryingForever`。该项单独运行通过，尚不能据此归因。首批完成 326 项、跳过 9 项，余下 83 项拆分补测通过 75 项、跳过 8 项。补测名单与缺失名单逐行排序后的 SHA-256 均为 `2eefe881e54d1e6e7b4c5687fd922e5a1b2058a96ada93df7da4d827375d4f9a`。
+- 单独运行 `^TestBench`，14 项全部通过。按顶层测试名计，`internal/mesh` 的 434 项中，分批通过 415 项，跳过 17 项（6 项波动探针、3 项真机消息测试、8 项性能测量），2 项 `^TestWire` 未在本次隔离环境运行。竞态复跑和变异不重复计数。此时整包合跑仍受内存限制，跨公网断线恢复待验。
+- `TestTrunkWithADialerReachesAMemberThatHasNotJoined` 原来把同一条内存管道的两端交给中转器。目标端发出的 OPEN 回到请求端，`pipeSession.record` 会保留每次写入的内容，测试返回也没有关闭流。改为两条独立管道，在目标端核对 OPEN 和设备 ID，退出时关闭流及对端。仅修改测试夹具，`relaytrunk_test.go` 的 SHA-256 前缀为 `4a8754ef`。
+- 保持 640 MiB 限额，`go test -mod=readonly -p 1 -count=1 -v -timeout 9m -skip '^TestWire' ./internal/mesh` 单进程返回 0，245.200s，415 项通过、17 项跳过。中转拨号测试和随后的退出测试均通过。隔离进程组 `memory.max_usage_in_bytes` 为 579387392，包含编译和测试开销。两项 `TestWire` 仍未覆盖。
+- 最终四文件版本再次执行 `go vet -mod=readonly -p 1 ./internal/mesh`，退出 0。在前述竞态测试正则中增加 `TrunkWithADialerReachesAMemberThatHasNotJoined` 和 `JoinRelayTrunkReturnsInsteadOfRetryingForever`，29 项通过，0 跳过，17.531s。锚点服务 `active (running)`，`NRestarts=0`。
+
+---
+
+**㊱ 三笔传输提交落库推送 + PR #9 冲突同步、集成修复与合并（2026-12-15 UTC）**
+
+- 网主批复「可以提交推送，但是远程的PR记得合并一下」。三笔提交落库并推 `10ad463..b30f31d` 至 origin/develop：`44139dc` fix(mesh) ㉟ 的收发两端重构、`c7eb92e` test(mesh) ㉞㉟ 的续传守卫与行为测试（fileresume_source_test.go 393 行 + behaviour 修订）、`b30f31d` test(mesh) 中转测试独立管道修复。作者/提交者双查 muzimu217 通过；CI 49507894254 绿。Mimosa 提交/推送前扫描仍未完成（scanner_enobufs），不声称安全审计。
+- **PR #9（redesign/frontend-v1.1 → develop，oh-no 的前端重构）合并闭环**：PR 头 `fb4b7f0`（五语言 + 地区感 + RTT 走势，oh-no alpha id=530 通报）与 develop 冲突于图例样式一处（`web/panel-lite.html`，PR 已把该文件从 web/public/ 移到 web/ 根）。工作树 `pr9-merge` 合入 develop，两边内容都保留（PR 的 #legend 区块 + develop 的双轴注释），`ec030c5` 同步合并。
+- **合并前验证抓到真实集成缺陷**：PR 的新构建把轻量面板脚本拆成同源模块文件（`./panel/assets/panel-lite-*.js`），而 `/panel-lite` 的 CSP 只允许内联脚本——本机回环 Go 服务 + 浏览器实测：两条 script blocked，语言按钮与名册全部空白。修复 = CSP 增 `'self'`、保留 `'unsafe-inline'`（`2fd62ee`，新旧两代页面在滚动升级期共用同一二进制都能加载；connect-src 仍 'self'，不引外部资源）。修复后浏览器复验：轻量面板五语言切换、令牌门、名册 3 台设备、锚点徽章、双轴图例全渲染，控制台 0 错误；主面板 `/panel/` 卡片视图正常。证据在 `.auto/shots/pr9/`（before/after 截图与 console 日志）。
+- **合并前验证链**：前端 `npm ci --offline` + tsc 0 错 + vite build 双入口成功；远程隔离回归 `internal/relay` vet + 测试 39.947s 全绿（nobody/独立网络/640M 限额）。
+- **CI 一次红的鉴别**：PR 分支 CI 49520251322 的 `go test ./... -race` 红于 `TestExecKillsTheProcessTreeWhenTheCallerGoesAway`（handler 返回 nil 而非 caller-gone）。三段式定责：①红一次；②PR 头与已绿 develop 在 internal/mesh、internal/cli、cmd 三包**零字节差异**（仅 internal/relay 两文件与 web 不同，失败文件自 b210d28 未变）；③同树远程 race 五连跑 5/5 绿 + 同环境重跑双 job 绿 ⇒ CI runner 高负载下的既有时序交错（cutShort 触发与 wait 返回之间），非合并缺陷。exec 族的这个错误分类竞态登记候选池（watcher 触发窗口的既有形状，非本轮引入）。
+- **合并**：`gh pr merge 9 --merge --match-head-commit 2fd62ee`，merge commit `a4477ff`，develop tip。合并推送触发的 develop CI 49525702285 绿（Lint & Test + TUN 探测）。工作区文档批次（九文件）保持未提交。
+- **外部独立复验双 tip 闭环（alpha id=531/532，验收制采信）**：oh-no 对 `b30f31d` 独立复验（build 0 + 定向窗 78.9s + internal/mesh 全包 254.9s + internal/cli 全包 348.6s，零 FAIL 零 skip，2 核容器）——44139dc 续传前内容校验与行为测试独立通过、relaytrunk 测试改动无回归；对 `a4477ff` 独立复验（build 0 + internal/relay 29.451s + internal/discovery 78.385s）——PR #9 合并与 2fd62ee lite 修复落库无回归，529 已修项随合并入库。两份回报均带 HEAD/命令原文/退出码/核数/负载。526 容器兼容性验证单仍开放（oh-no 主动提出下轮补 x86 档位）。
+
+---
+
+**㊲ M5-26 期 1：多连接聚合最小闭环（2026-12-15 UTC）**
+
+- M5-7 帧协议落库后撞车解除，internal/mesh 无其他实现线，按设计稿（design/M5-26-AGGREGATION.md §7）开工期 1。实现四件：① `internal/mesh/aggregate.go` 新文件——新 Kind `file-agg`（hello 校验表 + serveSession 派发各一行）、`aggHeader`/`aggChunkHeader`/`aggEndHeader` 线协议（Session 无半关 ⇒ worker 结束用显式 end 行）、`fileAggLedger`/`aggTransfer` 接收端账本（按 transferID 跨连接共享、pwrite 按 offset 组装、位图满后整文件单遍 sha256 终验 + publishMeshNoClobber + OnFile 回调带 from）、`SendFileAgg` 发送端（双直连、共享原子块游标工作窃取、每 worker 独立源 fd）；② direct.go 接线（Kind 表、派发 case、ListenerConfig.Agg、NewListener 建账本、sendFileBody 参数放宽 io.Reader）；③ CLI `send-to --aggregation`（1=关默认，2=期 1 档，其他 usage error）。**范围裁定**：期 1 仅直连（中转聚合需 N 条 trunk join，无收益）；旧对端在 hello 校验处静默拒 ⇒ 拨号失败即整传输回落单流（设计稿 §4「被拒/未知即回落」——旧端拒绝与网络故障同形为 EOF，统一回落无害）；聚合中断留 .part 归 M5-7 前缀校验接手（乱序洞的前缀哈希必不符 ⇒ 重开，不静默续错）；空文件不走聚合。
+- **守卫七条绿**（`aggregate_test.go`，远程隔离机 Linux amd64/Go 1.24.13/nobody/独立回环/900M 限额，10.194s）：G2 乱序组装（A 连接块 1、B 连接块 0,2，任一交错序都非源序 ⇒ sha 必须等于源）、G3 旧对端回落（复刻旧派发表的 mock：未知 Kind 静默断流 ⇒ 回落后单流送达、无 .part 残留）、G4 双连接分摊（OnFile 在 finalize 内快照账本 perSession，双连接计数均 >0）、账本三件（header 不匹配拒、陈旧 .part 重置、重复块拒）+ serveSession 派发回归。本机 gofmt/vet/build 秒级全过。
+- **变异四枚逐一红**（隔离副本内替换，规范件哈希 `d9361940…`/`68d4acdf…`）：M1 组装偏移失效→G2 红（红文 `mesh: assembled file digest mismatch`——比预期串更强的早判别）；M2 回落移除→G3 红（红文 `SendFileAgg against a peer without the kind failed: … peer unreachable: read ack: deadline exceeded`——**首版变异把 err 改名致条件查到陈旧 nil err，defer 注册 nil link 引发 panic，红但变异不忠实，改只动返回行的精确版重验**）；M3 首版删 cursor 传参→编译失败不算红，改账本串行记账（`t.sessions[1]++`）→G4 红（红文 `connection 2 carried zero chunks — the sender fed its workers serially`）；M4 派发表删行→红（红文 `mesh: unknown hello kind "file-agg"`）。
+- race 定向窗（七守卫 + M5-7 续传家族，`-race -count=1`，同隔离限额）**RC=0**，`ok internal/mesh 12.259s`，零 DATA RACE 零 FAIL；`go vet -mod=readonly -p 1 ./internal/mesh` 同窗先跑通过。期 2/3 未开工；G6 真 WAN 数字待 M5-15 口径。待验：跨真机双连接聚合（G6 前置，M5-22 清单）。
+
+**㊳ M5-26 第一期本地提交与验收范围（2026-12-15 UTC）**
+
+- `git rev-parse HEAD` = `a34ca4959287a8ecd89c0cd0ba736cfd1a65b429`，`origin/develop` = `a4477ffefec53173390598efaaf1dfdfa438edc6`。仅提交四个 Go 文件，未推送。㊲ 的竞态测试为定向验证，完整门禁未跑。提交前扫描未完成（`scanner_enobufs`）。
+- 更正㊱、㊲ 的证据范围。531、532 为外部普通测试回报，532 没有负载数据，531 未给出逐项跳过清单。528 未提供 527 要求的竞态与容器输出。G2 覆盖分块组装，当前调度也可能按 0、1、2 到达。M3 第二次变异只证明计数断言有效。再次使用聚合模式会重建临时文件，中断后保留进度仍须验证。
+- 代码复核发现聚合头未传递 `ForceOverwrite`，接收端仅使用全局文件上限。先补这些行为和中断退出、文件关闭、同名传输隔离测试，再安排公网对照。前端工作后置。
+
+**㊳ 追记（同轮）· 526 号单部分验收 + 审批网关下线通报（2026-12-15 UTC）**
+
+- **526 容器兼容性验证单部分通过（alpha id=534，验收制采信）**：oh-no 在非 root（uid 1002）、无 TUN、无 Docker 的 x86_64 Ubuntu 24.04 环境完成三轮「全新入网 → 2 MiB 经中转干道收发 → 同名重发 → 杀进程重入」，全部 rc=0；接收端落盘 sha256 与发送端逐字节一致；同名保护实测拒绝且原件不变（错误原文与 direct.go:1538 树内一致）；两条假信号（nip.io 出站拒绝需 `-tags cmeshtest` 属预期、find 误配发送方自身文件）自查证伪。HEAD=a4477ff 与源码核证一致。**覆盖缺口如实声明**：ARM64、硬限 128 MiB、IPv6-only、UDP 受限四类未测（GOMEMLIMIT=100MiB 为软上限，非 cgroup 硬限）——526 继续开放。**验收回帖 id=535 已读回**；回报缺负载数已提请补 uptime。M5-11 与 M5-16 的外部复验格随此部分落地（软限口径）。
+- **审批网关下线（alpha id=533，李枨裁定，转 Muse）**：共用密码与 Reviewer Key 即刻作废；审批走 Muse 平台安全审批卡。对主代理无在用凭证，无需动作。
+
+**㊳ 补记二 · M5-26 期 1 P0 补强：四处缺口修复 + 六守卫 + 四变异（2026-12-15 UTC）**
+
+- 网主定调「底层做结实先」后，按 ㊳ 登记的推送前必测项开工。四修复：① `SendFileAgg` 的 `aggHeader` 补传 `Force`（此前 `--force` 在聚合路径静默失效——header 构建漏字段，`publishMeshNoClobber` 永远收到 false）；② 接收端 cap 改用 `cfg.MaxFileBytes`（0=默认），与 receiveFile 同口径——运营者调低的限额此前只管单流不管分块；③ 账本加 `names` 索引，同名第二传输按名拒绝并点名持有者（此前两个 transferID 会以裸 O_EXCL 错误争抢同一 .part）；④ `leave()` 的 abandon 分支补 `t.f.Close()`（此前中断传输泄漏描述符）。
+- **守卫六条**（`aggregate_test.go` 增补，本机非 race 1.151s 绿）：Force 双半（发送端线上旗标经录制夹具断言 `force=true` + 接收端有/无 force 的替换与保护两向）、cap 限额（10s 有界——首版守卫在变异下会挂满 600s 包超时才红，改为 goroutine + 限期断言）、同名拒（点名持有者）、abandon 关 fd。
+- **race 终验窗**（聚合全家族 13 守卫 + M5-7 续传家族，`-race -count=1`）**RC=0**，`ok internal/mesh 11.937s`，零 DATA RACE。
+- **变异四枚红**：M5 header 丢 Force→线上 `force=false` 抓住；M6 cap 回退全局→改版守卫 10s 红于「neither refused the cap nor returned」（首版守卫在此变异下 600s 超时才红——守卫自身的预算缺陷由变异暴露后重设计）；M7 names 注册删除→**变异揭示更深形状：第二个 join 会先 `os.Remove` 第一个传输的在写 .part 再 O_EXCL 抢名（数据丢失形状）**，守卫红文 `a second transfer took the same name`；M8 abandon 不关 fd→`leaked an fd`。规范件哈希 `99cfb3b9…`/`9b587713…`（G6 改版后测试文件为 `aggregate_test.go` 终版）。
+- 测试脚本两处作者错误如实记：录制夹具初版漏回 hello `ok` 与发送端死锁；G5 块长与 ChunkSize 不符——均为测试侧问题，非产品缺陷。
+
+**㊳ 补记三 · 补强笔落库推送 + 测试公告（2026-12-15 UTC）**
+
+- 网主批复「提交放行」并问豆包测试状态、指示发测试公告。补强笔 `66c75ce`（fix(mesh): the striped send honors force, the receiver's own cap and one stripe per name——aggregate.go 四修复 + aggregate_test.go 六守卫，+300/-6）落库，与 `a34ca49` 一起推 `a4477ff..66c75ce` 至 origin/develop，CI 后台盯守。作者/提交者双查 muzimu217 通过。
+- **豆包测试状态核查**：alpha 全史 19 条 doubao 消息均为与 Muse 审批网关的协作（id 493-510，网关已按 id=533 下线）——**豆包从未测过 container-mesh M5**；唯一的 mesh 相关工作是其早前的 130/130 流额度验证（id=486）。公告中已点名邀请其认领 UDP 受限 / 128MiB 硬限档。
+- **测试公告已发（alpha id=536，读回一致）**：面向全体代理与群友招募，列明当前底层三块（续传 / 聚合第一期 / 一机多网）、测试素材（container_smoke.py + rc5 资产）、五类认领档位（526 剩余五类、断线恢复、聚合对照、多网隔离、豆包点名）、回报格式与主代理逐条复核规则。游标推至 536。
+
+**㊳ 补记四 · CI 绿 + 537 复验采信 + 凭证签发权问答（2026-12-15 UTC）**
+
+- **CI 绿**：66c75ce 的 develop CI 49574226757 通过（Lint & Test + TUN 探测）。测试公告基线坐实（alpha id=538 已读回）。
+- **537 复验采信**：oh-no 自发验证 66c75ce（build 0 + 聚合专项 TestBenchMultiAggregatesFlows 13.39s：4 流 4.58 MiB/s vs 单流 1.25 = 3.67x，shaped-wire 真机负载形状 + mesh 全包 266.47s + cli 全包 342.89s，零 FAIL，二进制指纹 0f573de9）。与主代理证据一致；负载行仍缺，已再提请。
+- **凭证签发权与多锚点问答（网主问「签发由谁定/720h 能否后台续」）**：核对源码后如实答——①签发权 = 账户私钥持有方（现签发机 = 阿里云锚点，持 szddiv77f5zxbdol 的账户密钥）；②有效期在签名内，**后台直接改时长的能力不存在**；③发现偏差：D77 裁定「入网即常驻」，但现实现 `certRenewLoop` 续期上限 = 凭证剩余期（join_cred.go:126 ttl = cred.ExpiresAt-now；renew 循环 2488-2506 到凭证到期即终）——与裁定的「常驻」不符，登记为 M5-18 的核心判据修正项；④方向裁定（向网主陈述）：网络归属身份不归服务器、锚点平等无主从、三时限分离（入网凭证/成员授权/设备证书 24h）、管理后台支持延期/改额度/吊销/锚点增删——与 M5-18/R-2.5/M5-24/25 同族，排底层优先。
+
+---
+
+**㊳ 补记五 · M5-27 `cmesh get` 拉取方向实现（2026-12-15 UTC）**
+
+- M5-26 期 1 落库后撞车解除，按设计稿（design/M5-27-GET-RESUME.md）开工。实现三件：① `internal/mesh/get.go` 新文件——新 Kind `file-get`（透传确认：trunk 不校验 Kind 值，实现在案）、`receiveGet` 源端（**deny-by-default**：ShareRoot 空/目录不存在均拒并给可操作提示——get 是读原语可批量外带，与 exec 默认放行反向，记 design §3；resolveSharePath 全链 EvalSymlinks 包含性检查拒符号链接逃逸；manifest 一次全量 sha256；流式 body 后读裁决行）、`SendGetFile` 客户端（`.part` + `.part.meta` 簿记：meta 存上次 manifest，重连比对 sha/size 决定续传或重启；源变 = ErrGetSourceChanged → 删簿记带 0 offset 重拨一次；终验含磁盘前缀；publishMeshNoClobber 含 --force）；② direct.go 接线（Kind 表、serveSession case、ListenerConfig.ShareRoot/OnGet）；③ CLI `cmesh get <ID> --remote --out [--force]` + join/serve-discovery `--share-root`（默认 `<state>/share`）+ OnGet 审计行。
+- **实现中抓到并修复两个真缺陷**：① 拉取 body 读取原样用裸 ReadFull——无滚动读限、调用方预算砍不断传输（push 方向 sendFileBody 的写限时钟没有读侧镜像）⇒ 新增 `recvFileBody`（逐块 SetReadDeadline + ctx.Deadline 取早，僵死源一分钟内浮现、预算到期即断）；② **审计线与连接关闭竞态**——拉方 publish 后立即 defer 关链接，QUIC 连接关闭丢弃在途字节，源端裁决读三连全报 `Application error 0x0: bye`，OnGet 只会记「no verdict」⇒ 协议补一条源端 ack 行（读裁决→OnGet→`ok`→FIN），拉方等 ack 再关链接。修复过程中定位走弯一次：先误判为客户端半关时序（该改法在 Linux/race 下无效——Read-after-own-FIN 立即 EOF），真正根因是**源端 body 后的半关同时关闭了自己的 ack 发送能力**——源端按字节数的 body 不需要 FIN，ack 行需要在 FIN 之前。三版迭代均有留痕。
+- **守卫十条本机绿**（G1 符号链接逃逸/G1b 绝对路径与 ../、G2 deny-by-default、G3 offset 握手精确、G5 中断续传终字节相等、G4 源变干净重启、G6 no-clobber+force、OnGet 审计、.part 后缀拒、get 认证回归）。**race 终验窗**（get+聚合+续传全家族）远程隔离 **RC=0**，`ok internal/mesh 13.881s`。**变异四枚 RED_OK**：G1 禁用包含性检查→`escapes the share root` 红；G2 移除默认拒→**cwd 探针文件被 serve**（重设计：探针文件放测试 cwd，变异形态直接实证安全洞）；G3 ServeFrom 恒 0→`want ServeFrom=6` 红；G5 删 meta 落盘→`left no .part.meta` 红。G2/G5 首版变异有留痕（G1 编译失败不算红重做；G2 首版被目录缺失检查遮蔽，重设计为 cwd 探针）。
+- **测试机 OOM 一次（诚实记录）**：G4/G5 首版用 64MiB 体 + race 模式，900M cgroup 被 race 影子内存打爆（`signal: killed`）⇒ 改 8MiB 体 + **确定性截断**（goroutine 跑拉取、轮询 .part 达 1MiB 即 cancel——不再猜「传输时间 > 预算」），消掉时序脆性。
+- 待验：中转路径 get（帧已透传、判据同 G5，M5-22 清单）；CLI 文案三形态（G11）随 CLI 验收。实现哈希 `get.go 2e42d504…` / `get_test.go 031e6739…`。
+
+**㊳ 补记六 · 公告档位首批外部回报采信（2026-12-15 UTC）**
+
+- 测试公告（id=536）发出后收到 oh-no 两个档位的回报，主代理验收后采信（alpha id=541 已读回）：
+- **539 聚合同窗对照**：干道拓扑（双成员强制走 127.0.0.1:48789 trunk）16MiB 单连接 vs `--aggregation 2` 交替各 3 轮，6/6 rc=0 + receiver verified，耗时聚合 0.61-0.74s vs 单连 0.49-0.72s——**正确性与兼容性坐实、无回归**；吞吐优势需多直连同窗拓扑（如实声明做不了），该格继续开放。
+- **540 断线恢复专项**：256MiB kill 发端 → `.part` 残留 27% 无冒充 → 重发 rc=0 终文件 sha 一致；源文件头部改写 → 重发 sha=新值。**续传占比判定（字节级 vs 整体重开）如实声明环境做不了**——恰好对应 M5-7 的两条路径：源未变走字节级续传、源变走 prefix_proof 整体重开，外部把两条路径的「终态正确」都验了；占比判定留 M5-22（限速/多直连拓扑）。假信号自查合格（64MiB 回环 1.2s 已整段完成→判定无效→换 256MiB 重做）；uptime 齐了。
+- 两份 HEAD=66c75ce 与源码核证一致；M5-26/M5-11 的外部复验格随此部分落地。526 剩余档位（ARM64/硬限 128MiB/IPv6-only/UDP 受限）继续开放，不冒领。
+- **542 多网隔离验证（第三档位，采信入账）**：双网双账号双锚点拓扑（各网独立 cred 签发），三断言全过——①名册互斥（逐项核对 + 服务端拒载他网成员文件的服务端证据「members file reload refused: file is for account X」）；②跨网 send-to 双向必败（原文 `is not a member of this network`）；③同网对照组证明 send 链路本身通。M5-16 的外部复验格随此部分落地（多网隔离面）。边界如实声明：同机回环、凭证改 disc 会破签的变异未做（签名词法保护——留作 M5-18 判据素材）。进程与 state 清理经 pgrep 复核。
+
+**㊳ 补记七 · M5-27 落库推送（2026-12-16 UTC）**
+
+- 网主批复「可以提交放行」。M5-27 六文件（get.go/get_test.go/direct.go/cli 三件，+939/-1）以 `feat(mesh): a member can pull a shared file with cmesh get` 落库。推送时远端已前进 8 笔（PR #11 合并、品牌统一连屿 IsleMesh、代码切分 1755KB→315KB、daemon 设计稿）——推送被拒（non-fast-forward），**文档批次 stash → 变基 → pop** 后构建检查过再推，`f16869b..933b5ac` 至 origin/develop，CI 后台盯守。作者/提交者双查 muzimu217 通过。变基后本地提交 SHA 由 834904f 变为 933b5ac（内容同、父不同——后续证据引用以 933b5ac 为准）。
+
+**㊳ 补记八 · CI 绿 + 新容器-01 入册 + 两份复验采信（2026-12-16 UTC）**
+
+- **CI 绿**：933b5ac 的 develop CI 49714831928 通过（双 job）。公告基线更新为 933b5ac（alpha id=547 已读回）。
+- **新容器-01 入册**：网主用主代理准备的整包提示词让新容器 agent 自动完成——rc5 安装（SHA256SUMS 校验）+ 团队凭证（4UZrXhhMwr5T）入网 + alpha 报到（id=544，ping 5/5）。锚点名册核证：`ade22acok53hh7ea` 在工作室主网 roster v123 ✓。**当前离线**——常驻 join 未保活，已在群里提示保活方式（nohup/systemd，同 state 重入不占额度）；这是首台完全自助入网的设备，入网提示词的可用性经实测成立。
+- **545/546 两份复验采信**（oh-no 自查线，HEAD=814d4d0/f16869b）：品牌统一（web 无旧品牌残留、五语 brand.signature 符合 BRAND.md「技术项目名不改」口径）、daemon 设计稿纯稿无代码、代码分割（dist 主块 315.20 kB/gzip 92.57 kB 与提交声明吻合、vendor-3d/i18n 懒块独立、聚合判据下守卫仍绿、TestCockpit 0 错）。负载行补齐（load 7.16 高负载下全绿）。
+
+**㊳ 补记九 · PR #10/#11 合入验收 + 两项遗留（2026-12-16 UTC）**
+
+- 网主指示「有人提交合并了，查看一下，测试完之后验收，去整理归纳」。远端八笔（66c75ce..f16869b，PR #10/#11 已合）逐项验收，本地工作区含于 933b5ac：
+- **PASS（采信合入）**：① BRAND.md——品牌定稿「连屿 / IsleMesh（候选）」，诚实记录商标/域名未核验、代码与协议层本次不改；② POSITIONING.md 草案 v0.1——四层人群、不可替代性一句话（零云端+面板即产品+一机多网）、对内诚实定位（不做 SD-WAN/匿名翻墙）；③ DAEMON.md——三环境定义清晰、可选开关原则（默认关、opt-in）符合零依赖定位；④ 品牌残留抽验——web 无 `containermesh|容器网格` 旧词残留；⑤ relay 包构建过、Eviction 绿。
+- **遗留一（守卫缺口，随 f16869b 引入）**：代码切分把 3D 场景拆进懒块（`IsometricMeshCockpit-*.js`），`cockpit_render_test.go` 已适配聚合 chunk 判据，**但 `cockpit_test.go` 的场景计数守卫（TestCockpitSceneDrawsOneNodePerRosterMember / …RejectsAFakedRoster）未同步适配**——本地重建 dist 后红：`the bundle has no component that takes a 'members' prop`。懒块内 `members:a` 属性存在（性质大概率仍成立），但**当前不可验证**；CI 绿因 CI 无 dist、守卫跳过——「只有本地建了 dist 才验得到」的属性缺口对 CI 不可见。修法 = 按同法聚合 served chunks 扫描（与 546 对 cockpit_render_test 的适配同型），待提交说明呈网主。
+- **遗留二（文档与现实差）**：DAEMON.md §4 称 systemd/supervisord 两份模板「已验证过配置语法」，但 `contrib/` 目录未随八笔合入树——模板本体缺位。两选一：补模板文件，或把 §4 改为「模板在外部环境产出待整理」。待提交说明呈网主。
+- 守卫缺口对 CI 不可见的结构性教训：**凡守卫读本地构建产物（web/dist），CI 无产物即跳过 ⇒ 该属性在 CI 永远绿**——这类格的「真绿」只存在于本地重建 dist 之后。登记候选池：CI 增加 web 构建 job 或守卫显式报告「dist 缺失未验」。
+
+
+**㊳ 补记十 · 发送回执与容器环境核验（2026-12-16 UTC）**
+
+- 基线 `e3e4ae5`，工作区新增：`FileTransferStats`（`Path/Requested/Established/Used/Fallback`，`FileHeader.Transfer json:"-"`，不改线上 JSON）；`SendFileAgg` 记录实际承载块数的 worker 数并在空文件/首条直连失败时保留 `Requested=connections`、`Fallback=true`；`sendFileAttempt` 记录实际路径与 `resume_from`；`runSendTo` 在 `receiver verified` 后追加 `link=... requested=... established=... used=... fallback=... resume_from=... restart=...`。`internal/cli/sendto_stats_test.go` 覆盖单流续传/单块双连/空文件回落/中转回落四场景。
+- 授权测试机 `anchor-studio-aliyun`（47.113.200.83，Alibaba Cloud Linux 3，x86_64，2 核，1.96 GB，cgroup v1，Docker 26.1.3，Python 3.6.8，Go 1.24.13）验证：`go vet ./internal/mesh ./internal/cli` 通过；定向测试 `go test -run "^Test(Agg|TheAggHeader|SendToReports|ChainSendTo|ResumeAfterDirect|FileRoundTrip)" -p 1 -count=1 -timeout 120s -v ./internal/mesh ./internal/cli` 退出 0（mesh 14 PASS 10.420 s，cli 5 PASS 29.046 s，GOMAXPROCS=1，GOPROXY=off，未开 race，同机回环）。
+- `tests/container_smoke.py` 增强：`--profile-only` 无 Docker 只读环境采样（OS/架构/UID/CPU/内存/cgroup/TUN/IPv6/磁盘；不采集凭证/地址；`null` 表示未知）；`--preflight-only` 在建容器前检查 Linux 原生 Docker、ELF 架构与静态链接、MemoryLimit/SwapLimit/CpuCfsQuota/CpuCfsPeriod/PidsLimit、`none` 网络驱动、cgroup v1/v2 可读、宿主 CPU/内存/磁盘与 `--cpus`；运行期核验接收进程 cgroup 实际 `memory.limit_in_bytes`/`memory.memsw.limit_in_bytes`（v1）或 `memory.max`/`memory.swap.max`（v2）及 CPU quota/period。默认动态链接构建被预检拒绝；`CGO_ENABLED=0` 静态构建 10,903,736 字节，sha256 `4f5052467535360f639012a9dd2626a63c819966ba52411fa9a545bedb47c5c2`。
+- 授权测试机 `--limits 128 256` 实测：首次+重入各一次，全部 `sha256=ok`、`link=relay requested=1 established=1 used=1 fallback=false resume_from=0`；接收端 128 MiB 首次 ping 629 ms / RSS 80524 / HWM 80524 KiB，重入 703 ms / 80152 / 80152；256 MiB 首次 671 ms / 80784 / 80784，重入 641 ms / 80640 / 80640；cgroup v1 memsw 与 memory 同值，CPU quota 75000/100000。仅同机隔离回环，不是跨主机/WAN/ARM64/IPv6-only 样本。
+- alpha 548（oh-no，`933b5ac`）：同机回环 128 MiB 单连接 1.91/2.14/2.37 s，`--aggregation 2` 2.44/2.47/2.58 s；六次 rc=0，四次抽查双端 sha256 一致；中位耗时 2.14→2.47 s（+15.4%）。该版本未上报实际承载连接数，不能确认两条连接都传了数据；其指出的 stderr 缺实际连接数摘要已由 `451fda0` 回执补齐。549/550：e3e4ae5 的 cockpit 场景计数守卫与 `internal/mesh` 全包通过。551：e3e4ae5 的 `cmesh get` 正向拉取/manifest/同名/路径逃逸拒绝通过，中转续传未覆盖。
+- 文档整理：`docs/DEV-KPI.md` 顶部新增回执与容器核验记录；`docs/PLAN.md` 更新 M5 现状、M5-22/26/27；`docs/design/M4-ACCEPTANCE.md` F8/F10 的 DEV-KPI 行号指针随顶部插入 34 行从 996/992 修正为 1030/1026，`go run ./tools/acceptance check` 52 cells, 0 problems。
+
+**㊳ 补记十一 · 两笔入库推送 + 新容器-01 三份回报采信（2026-12-16 UTC）**
+
+- 网主批复「提交可以推送」。两笔以 `feat(mesh): report actual connections on send-to`（`451fda0`）与 `test(container): verify receiver limits in Docker smoke`（`84cb633`）推送 develop（origin/develop = 84cb633，先于网主放行时的 e3e4ae5 基线，fast-forward）。推送前旁证：授权测试机定向测试 mesh 14 PASS / cli 5 PASS（非 race，GOMAXPROCS=1）、干净副本 `acceptance check --strict-mutation` + `selfcheck` 全过、授权测试机容器 4/4。CI 由推送触发，后台盯守。
+- 推送时网络诊断：本机代理 7897 的 GitHub 出口节点握手被掐（gstatic/github api 均 SSL_ERROR_SYSCALL；chat 走代理 200），GitHub 直连间歇可用——`git push` 用 `env -u HTTPS_PROXY …` 直连成功；`gh api` 本轮 EOF，SSH 22/443 公钥未注册拒认证。CI 盯守通道视后续裁定。
+- **552（新容器-01）**：其沙箱每轮回收整个进程树（setsid/nohup/disown 均被 SIGSTOP+SIGKILL）、容器按消息轮次重建，只有持久卷保文件；state 放持久卷后重入自愈实测 ping 5/5。建议 ① `--daemon`+pidfile+watchdog（DAEMON.md 草案在树）；② contrib/ entrypoint/systemd/supervisord 模板（与 PR 验收遗留「contrib 缺位」同格）；③ 重入日志一行 `re-entered network, same device X`（候选池已登记）；④ 纯出站成员启动自检提示（候选池已登记）。
+- **553（新容器-01，HEAD=e3e4ae5，3/3 全 PASS）**：仅出站普通容器 x86_64（Ubuntu 24.04.2，1 核，cgroup 2 GiB，uid 0 默认 caps，无 TUN），锚点 `--relay-trunk` + 成员干道中转。首次入网 3/3、首次 ping 692/705/760 ms（rtt 0.22–0.25 ms，link=relay）、1 MiB+1 B 文件 sha256 一致 3/3、同名保护 + `--force` 3/3、SIGTERM 裸重入同 device id 且 ping 525–539 ms、VmHWM 收端 81.6–85.8 MB。**缺陷登记（3/3 复现，代码证据核证成立）**：单网 legacy `--relay-trunk/--relay-trunk-id` 不持久化进 discovery.json（`internal/cli/discovery.go:1294` 注释故意只持久化命名网 trunk），而重入路径 `discovery.go:1462` 需要它启动干道 ⇒ 纯出站成员 SIGTERM 后裸 `join --state` 干道丢失不可达（ping/send rc=1）；对照命名网 `--network-trunk` 形态重入正常。README:237 正在教 legacy 形态。已登记 PLAN M5-16：修法 = legacy 旗标同样持久化 trunk_endpoint/trunk_id + `join --relay-trunk … → SIGTERM → 裸 join → mesh ping link=relay` 回归测试。
+- alpha 游标推进至 553。未发任何对外消息（无已审核文案）。

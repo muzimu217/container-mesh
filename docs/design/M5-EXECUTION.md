@@ -64,7 +64,7 @@
 |---|---|---|---|
 | M5-20 安装器托管布局统一 | 安装器与 systemd 同路径（readlink -f 一致）；升级原子+回滚点 | 无 | 1–2 轮 |
 | M5-21 孤儿包清理收尾 | p2p2 已删（D79）；CI 时长对照表 | 无 | 0.5 轮 |
-| M5-22 真 WAN 拓扑实验室 | 新机 30 分钟起三形态；脚本被 CI 校验。**C 线早开工（M5-15/19 都等它）** | D78 | 2–3 轮 |
+| M5-22 真 WAN 拓扑实验室 | 新机 30 分钟起三形态；脚本被 CI 校验。**C 线早开工（M5-15/19 都等它）**。已有 `tests/container_smoke.py --profile-only` 无 Docker 环境采样、`--preflight-only` 容器预检、运行期 cgroup 硬限核验；授权测试机 128/256 MiB 单网首次+重入通过。跨主机/不同容器限制矩阵与三形态真 WAN 拓扑脚本仍待完成 | D78 | 2–3 轮 |
 | M5-23 交付件一致性 | README 命令逐条可跑（脚本化）；go version -m 对齐；两套安装器产物一致 | rc4 放行 | 1–2 轮 |
 
 ## 6. W5 · 中转治理（M5-24~25，串行收尾）
@@ -94,9 +94,20 @@
 |---|---|---|
 | L0 守卫/单元 | 红→绿 + 变异证据 | 钉值不钉自推公式 |
 | L1 门控测试 | 流额度/配额对照/忙机器尾延迟 | 跑则有结论，不跑则明说 |
-| L2 回环 E2E | 单机 Docker 三形态；锚点宣告私网（D78） | hairpin 假象不再犯 |
-| L3 真机 | 175 唯一授权主机 | 锚点 SHA = 被测 SHA |
+| L2 回环 E2E | 单机 Docker 三形态；锚点宣告私网（D78）；`container_smoke.py` 预检/采样/cgroup 硬限核验 | hairpin 假象不再犯；回环样本不顶 WAN |
+| L3 真机 | 仅使用网主指定的测试环境 | 分别记录测试二进制和在运行锚点的版本，不把同机回环计为跨机样本 |
 | L4 真 WAN | M5-15 专属 | 只作实测记录不作承诺（§9-8） |
+
+### 多主机 / 多容器限制采样（M5-22 子项）
+
+同一主机上的多个容器不算独立主机样本。每份样本记录以下字段，凭证、私钥、令牌和公网/内网地址不进入回报：
+
+1. **环境**：OS/发行版、内核、架构（amd64/arm64 等）、是否原生 Docker、宿主 CPU 核数与内存、临时目录/Docker 根磁盘余量。
+2. **容器硬限**：`--memory`/`--memory-swap` 或 cgroup v2 `memory.max`/`memory.swap.max` 实际值、CPU quota/period（例如 0.75 核）、`--pids-limit`、非 root UID、只读根、`--cap-drop=ALL`、TUN 是否存在。软限（GOMEMLIMIT）与硬限分开记。
+3. **网络形态**：`--network none` 隔离回环、纯出站中转、直连可达、IPv6-only、UDP 受限分别记；回环或同机 Docker 样本不得写成 WAN 或跨主机成功率。
+4. **执行结果**：二进制 SHA-256、命令原文、退出码、收发端 sha256、`.part` 残留、`send-to` 的 `link/requested/established/used/fallback/resume_from`、接收进程 VmRSS/VmHWM，以及失败时的完整错误行。
+
+采样命令：`python3 -I tests/container_smoke.py --profile-only`（无 Docker 也可运行，只读本机；`null` 表示未知）；`--preflight-only` 检查 Docker/ELF/cgroup/资源是否足以建容器；完整收件用 `python3 -I tests/container_smoke.py ./cmesh --limits 128 256 --cpus 0.75`。授权主机 `47.113.200.83` 已完成 x86_64、cgroup v1、0.75 核、128/256 MiB 单命名网首次与重入样本；ARM64、IPv6-only、UDP 受限、独立出口和其他容器运行时仍需外部样本。
 
 稳定性前置：M5-4 完成前，W1 计时类判据（M5-9 ≤10s）不动手。
 
