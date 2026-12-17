@@ -299,7 +299,7 @@ func TestRelayJoinFailureIsReported(t *testing.T) {
 	done, cancel := context.WithCancel(context.Background())
 	cancel()
 	before := time.Now()
-	joinRelayTrunk(done, nil, nil, "", "", t.TempDir(), false)
+	joinRelayTrunk(done, nil, nil, "", "", t.TempDir(), false, "")
 	if elapsed := time.Since(before); elapsed > 5*time.Second {
 		t.Fatalf("the join helper took %s on a finished context: it must return, not spin", elapsed)
 	}

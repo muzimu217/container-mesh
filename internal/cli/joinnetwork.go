@@ -320,6 +320,14 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 	}
 	defer unlock()
 
+	// The pull direction's root for THIS network: the same default the
+	// single-network join uses (<state>/share). Stage one has no per-group
+	// --share-root override — a trunked group still serves pulls from its
+	// own share directory, because a relayed get is served by the same
+	// dispatch as a direct one (M5-27; the trunk's ListenerConfig must
+	// carry the root or receiveGet refuses every relayed pull).
+	getShareRoot := filepath.Join(dir, "share")
+
 	var inv discovery.Invite
 	var dev *identity.Device
 	var credJoined *credential.Credential
@@ -468,7 +476,7 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 			if cl.Joined() {
 				if spec.TrunkEndpoint != "" && trunk.done == nil && ctx.Err() == nil {
 					fmt.Fprintf(os.Stderr, "[%s]   trunk    %s (device %s)\n", label, spec.TrunkEndpoint, spec.TrunkID)
-					trunk.start(runCtx, dev, resolver, identity.DeviceID(spec.TrunkID), spec.TrunkEndpoint, filepath.Join(dir, "inbox"), noExec)
+					trunk.start(runCtx, dev, resolver, identity.DeviceID(spec.TrunkID), spec.TrunkEndpoint, filepath.Join(dir, "inbox"), noExec, getShareRoot)
 				}
 				if approvedAt.IsZero() {
 					approvedAt = time.Now()

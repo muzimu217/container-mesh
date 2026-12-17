@@ -1470,7 +1470,7 @@ func runJoin(args []string) error {
 		case <-cl.Updates():
 			if cl.Joined() {
 				if *relayTrunk != "" && !*once && ctx.Err() == nil {
-					trunk.start(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"), *noExec)
+					trunk.start(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"), *noExec, getShareRoot)
 				}
 				if approvedAt.IsZero() {
 					approvedAt = time.Now()
@@ -2670,14 +2670,14 @@ type memberTrunk struct {
 	done chan struct{}
 }
 
-func (m *memberTrunk) start(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, noExec bool) {
+func (m *memberTrunk) start(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, noExec bool, shareRoot string) {
 	if m.done != nil || ctx.Err() != nil {
 		return
 	}
 	m.done = make(chan struct{})
 	go func() {
 		defer close(m.done)
-		joinRelayTrunk(ctx, dev, resolver, trunkID, endpoint, inboxDir, noExec)
+		joinRelayTrunk(ctx, dev, resolver, trunkID, endpoint, inboxDir, noExec, shareRoot)
 	}()
 }
 
@@ -2693,7 +2693,18 @@ func (m *memberTrunk) stopAndWait(stop context.CancelFunc) {
 // can reach it. execDisabled travels with the member's own --no-exec: a
 // relayed command is served by the same dispatch as a direct one, so a flag
 // that covered only the listener would leave this door open.
-func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, execDisabled bool) {
+//
+// shareRoot travels for the same reason: a relayed get is served by the
+// same dispatch as a direct one (ServeRelayedSession → serveSession →
+// receiveGet, one mapping for both transports), so a root named for the
+// direct listener must reach the trunk's sessions too. It did not: the
+// trunk's ListenerConfig carried no ShareRoot, receiveGet saw an empty
+// root and refused EVERY relayed pull with "this member shares no files"
+// — a member reachable only over the trunk (the exact shape the trunk
+// exists for) could share, but nobody could pull from it. Found by an
+// external tester (580): the same build, same root, same anchor — a
+// --listen'd member served the pull, a pure-outbound one refused it.
+func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, execDisabled bool, shareRoot string) {
 	joinRelayTrunkLoop(ctx, relayTrunkRetryInitial,
 		func() error {
 			return mesh.JoinRelayTrunk(ctx, mesh.RelayJoinConfig{
@@ -2718,6 +2729,7 @@ func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveVie
 							fmt.Fprintf(stderrSink(), "📩 from %s: %s\n", from, text)
 						},
 						InboxDir:     inboxDir,
+						ShareRoot:    shareRoot,
 						ExecDisabled: execDisabled,
 						OnExec:       remoteExecNotice,
 						OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
