@@ -12237,3 +12237,12 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 - **迟到注册**：干道为 client 侧无监听口（RelayListener.Close 属锚点装配面）；relay 双半修复——handleWS 顶部拒绝 + trackConn 迟到关闭；守卫钉拒绝半边，迟到关闭半边靠机制。
 - **两个「机制有、显式守卫无」候选（非缺陷）**：⑤ 双次 Shutdown 幂等（两侧均幂等：干道 stopping 置位 + CloseAll 空走 + reserved=0；relay http.Server 幂等 + closeHijacked 空走，测试中 Cleanup 与显式调用并存即事实证据，但无显式断言守卫）· ⑥ relay 迟到 socket 关闭的守卫半边缺失。补守卫时按「先红」流程：需要可失败的变异形态，否则就是永远绿的守卫。
 - 结论：**M5-1 拆除一致性审计闭合，无真缺陷**；⑤⑥ 登记候选池待编号。
+
+**㊳ 补记十四 · ① 档闭环 + 测试网凭证集体过期事故（2026-12-17 UTC）**
+
+- **CI 红 49952852356（268c333）**：`internal/discovery` 测试夹具既有竞态被 race 探测器首次抓到（`failMode` 普通 bool 跨 goroutine，:838 写/:807 读）——本批 8 笔对 internal/discovery diff 为空（核证），文件最后改动 12-09 且当时绿；修复 `8f9ef8c`（failMode 改 atomic.Bool，3 行 test-only），CI 绿 run 49954841421。
+- **8 笔推送**（84cb633..268c333）+ 认领帖 555/补帖 556 发出（四档分工：① 新容器-01 复验 553 / ② doubao 真 WAN / ③ muse 跨机 get / ④ oh-no 全包）。
+- **① 档闭环（561 认领 → 563 交付，采信）**：新容器-01 在 8f9ef8c 上绿臂 3/3（discovery.json 落盘 trunk 字段 / 裸重入同 device id + trunk 行 / mesh ping link=relay / send-to 1MiB+1B sha256 一致无残留，ready 152–158 ms，VmHWM ~81.6 MB），红臂 e3e4ae5 3/3 复现原缺陷且报错原文逐字吻合，唯一变量 2bc21c6——归因闭环。553 关闭，M5-16 余项清零。
+- **测试网凭证集体过期事故（M5-18 活体案例）**：工作室凭证 Nag2RS5O6O9b 本体有效至 2027-01，但其名下全部 7 台设备的 24h 设备证书已于 12-13/14 集体过期（oh-no/doubao/muse s1/s2 + 3 台）——离线成员重连 401（"mesh members rejected reason=not-member"），无法自恢复。核证链：名册完好未轮换（cred list 全 valid）→ 设备证书过期 → certRenewLoop 只覆盖在线期。**恢复**：新凭证已签（90 天/8 额度，anchor:/root/team-cred-fresh-2026-12-17.txt 0600），待网主私发三位，全新 state 重入。**流程事实**：`cred create` 不写名册只打印凭证串（设计如此），委派由锚点在首次凭证入网时自动记录（enroll.go:129-139）；旗标名是 `--account-passphrase`（不是 --device-passphrase）。
+- **562 立场驳回（oh-no「凭证永久不设期不吊销」）**：与事实不符（锚点未丢库）且与产品安全模型冲突（cred create 源码明拒无额度凭证——"a credential without a quota is a permanent key"；吊销是泄漏止损唯一手段）。运维痛点（离线不可回归）成立，归 M5-18 三时限分离解决，已升级排期优先级。
+- 游标 564。565 采信通报已发。
