@@ -1798,3 +1798,9 @@ oh-no 08:32Z / 08:46Z 交 T4b 回报。**群主在 alpha 的第一句就是「�
 **★ 本批产品能力**：签名 announce 增 display_name / env 自报 / rtt_micros / 成员 geo 四旗标（全部进签名范围+变异实证）；`--network-name` 网名；面板未采集降噪（5 行→1 行；环境块条件化——无自报整块消失）；`cmesh overview` 成员侧总览切换器（回环-only/零泄密）；抽屉极简重排（四芯片+悬停详情）；探测模块 v1。
 
 **★ 详录见 ROUND-LOG.md 第七十三 章。**
+
+**★ 2026-12-17 · ④ 档外部全包回归 + 续期时钟缺陷首刀（M5-18）**
+
+- **外部 -race 全包回归（oh-no 571/573/574，HEAD 852c5c5）**：20/21 包绿（internal/mesh 单包 `-timeout 40m` 复验 560.8s），零 DATA RACE 警告——8f9ef8c heartbeat race 修复经全包复验成立。两处 FAIL 判环境不立案：deploy/anchor 11 例 docker.sock permission denied（无 docker 容器；CI runner 有 docker 且该步绿）；mesh 10m 包级超时（2 核满载 + 吞吐类测试，40m 复验绿）。571 另两处同判环境：acceptance 守卫在 shallow 克隆按设计 skip（CI 显式 fetch-depth: 0）；`TestRelayDuplicateRoleEvictsStaleWaiter` close 1000 = 已知负载敏感 flake。
+- **续期时钟缺陷根因核证与修复（12-17 工作室七设备集体 401 的真根因）**：入网证书被钳 24h（join_cred.go:144）而续期间隔按凭证剩余期/4（旧上限 30 天）——默认一年凭证间隔 22.5 天 ≫ 证书 24h，成员全程在线也在 24h 后 401。修复：`certRenewInterval` = min(证书 24h/4=6h, 凭证剩余/4) 下限 30 分钟 + `enrollDevice` 对同钥续期放行额度检查。守卫两只变异红→绿已证；本地验证 cli 全包 -p 4 绿 305.7s + acceptance 52 格 0 问题。
+- 测量条件：本地 Mac（darwin/arm64）单包非 race `-p 4`；外部为 2 核容器 -race 满载。④ 档四档现状：① ④ 闭环，② 等 175 UDP 放行（网主侧），③ 等修复落地后入网。
