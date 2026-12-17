@@ -797,14 +797,14 @@ func TestJoinedAnnounceFailuresKeepHeartbeat(t *testing.T) {
 	s := newStack(t, 1)
 
 	var mu sync.Mutex
-	failMode := false
+	var failMode atomic.Bool
 	var stamps []time.Time
 	hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/mesh/register" {
 			mu.Lock()
 			stamps = append(stamps, time.Now())
 			mu.Unlock()
-			if failMode {
+			if failMode.Load() {
 				return &http.Response{
 					StatusCode: http.StatusServiceUnavailable,
 					Body:       io.NopCloser(strings.NewReader("stub: upstream unavailable")),
@@ -835,7 +835,7 @@ func TestJoinedAnnounceFailuresKeepHeartbeat(t *testing.T) {
 	waitFor(t, 8*time.Second, "member joins", func() bool { return cl.Joined() })
 
 	mu.Lock()
-	failMode = true
+	failMode.Store(true)
 	flipAt := len(stamps)
 	mu.Unlock()
 
