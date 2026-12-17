@@ -210,6 +210,13 @@ type Client struct {
 	// measured latency; zero until the first beat finishes.
 	lastRttMicros atomic.Int64
 
+	// notMemberHinted gates the one-time actionable hint a JOINED device
+	// gets when the anchor starts refusing its heartbeats with 401
+	// not-member (a lapsed certificate after a long offline stretch).
+	// Without the gate every heartbeat for the rest of the process's
+	// life would repeat the same paragraph into the log.
+	notMemberHinted atomic.Bool
+
 	// stopAnnounce cancels the announce loop's context. The departure
 	// uses it to abort an announce that is in flight, without tearing
 	// down the members stream: the LEAVE broadcast and the stream close
@@ -634,6 +641,14 @@ func (c *Client) Run(ctx context.Context) error {
 		case <-t.C:
 			err := c.Announce(announceCtx)
 			if err != nil {
+				// A JOINED device that starts answering not-member has
+				// almost always lapsed its certificate (offline longer
+				// than the renewal window). The generic "announce failed"
+				// line says nothing about recovery; the hint names the
+				// one command that re-enrolls the SAME device key. Once.
+				if hint := NotAMemberHint(c.Joined(), err); hint != "" && !c.notMemberHinted.Swap(true) {
+					c.log.Warn(hint)
+				}
 				c.log.Warn("announce failed", "err", err)
 			} else {
 				// Registered fine but still no verified view of our own
@@ -727,6 +742,36 @@ func IsNotAMember(err error) bool {
 		return rej.Status == http.StatusUnauthorized
 	}
 	return false
+}
+
+// NotAMemberHint turns a 401 not-member answer into the operator's next
+// action — but only for a device that HAD joined. Three shapes reach the
+// announce loop's failure branch and they must not all say the same
+// thing:
+//
+//   - never joined + not-member is the normal pre-approval state (the
+//     caller already polls fast for it — no hint, it would fire on every
+//     joiner);
+//   - any other failure is a network fault ("the node is unreachable") —
+//     no membership advice applies;
+//   - JOINED + not-member is almost always a lapsed certificate: the
+//     device was offline longer than its certificate's validity, and the
+//     renewal loop only runs while the process is up. The recovery is
+//     one command — re-enroll with the SAME state directory (which keeps
+//     the device key) and a live credential — and this hint is the only
+//     place the operator is told so.
+//
+// The caller prints it at most once per process (the renewal-eligible
+// alternative is certRenewLoop, which handles the still-online case
+// silently).
+func NotAMemberHint(joined bool, err error) string {
+	if !joined || !IsNotAMember(err) {
+		return ""
+	}
+	return "the anchor no longer recognizes this device (401 not a member). " +
+		"If this device was offline for longer than its certificate validity, " +
+		"re-enroll with the SAME state directory and a live credential: " +
+		"cmesh join --state <dir> --cred-file <credential> (the device key is kept)"
 }
 
 // registerRejectedError is the internal alias of the exported type, so the
