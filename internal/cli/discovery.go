@@ -2617,11 +2617,23 @@ func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identi
 		if err != nil {
 			// An expired credential is TERMINAL, not transient: retrying
 			// cannot fix it, and the device's membership now has a definite
-			// end (when its current certificate lapses). Any other failure
-			// is worth a retry.
+			// end (when its current certificate lapses). A REVOKED
+			// credential is terminal for renewal too: the owner turned the
+			// key off, and the anchor will refuse every re-enroll with the
+			// same refusal forever — retrying every 30 s would hammer the
+			// anchor with an answer that will never change and bury the
+			// one line the operator needs. Any other failure is worth a
+			// retry.
 			if time.Until(cred.Public.ExpiresAt) <= 0 {
 				fmt.Fprintf(os.Stderr, "credential expired at %s; this device's membership ends when its certificate lapses\n",
 					cred.Public.ExpiresAt.UTC().Format(time.RFC3339))
+				return
+			}
+			if strings.Contains(err.Error(), "has been revoked") {
+				fmt.Fprintf(os.Stderr, "certificate renewal stopped: %v\n"+
+					"  this credential was revoked by the owner, so this device cannot renew its certificate.\n"+
+					"  To rejoin with a NEW credential (same state directory keeps this device key):\n"+
+					"    cmesh join --state <dir> --cred-file <credential>\n", err)
 				return
 			}
 			fmt.Fprintf(os.Stderr, "certificate renewal failed (%v); will retry\n", err)
