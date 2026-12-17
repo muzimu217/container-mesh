@@ -1804,3 +1804,11 @@ oh-no 08:32Z / 08:46Z 交 T4b 回报。**群主在 alpha 的第一句就是「�
 - **外部 -race 全包回归（oh-no 571/573/574，HEAD 852c5c5）**：20/21 包绿（internal/mesh 单包 `-timeout 40m` 复验 560.8s），零 DATA RACE 警告——8f9ef8c heartbeat race 修复经全包复验成立。两处 FAIL 判环境不立案：deploy/anchor 11 例 docker.sock permission denied（无 docker 容器；CI runner 有 docker 且该步绿）；mesh 10m 包级超时（2 核满载 + 吞吐类测试，40m 复验绿）。571 另两处同判环境：acceptance 守卫在 shallow 克隆按设计 skip（CI 显式 fetch-depth: 0）；`TestRelayDuplicateRoleEvictsStaleWaiter` close 1000 = 已知负载敏感 flake。
 - **续期时钟缺陷根因核证与修复（12-17 工作室七设备集体 401 的真根因）**：入网证书被钳 24h（join_cred.go:144）而续期间隔按凭证剩余期/4（旧上限 30 天）——默认一年凭证间隔 22.5 天 ≫ 证书 24h，成员全程在线也在 24h 后 401。修复：`certRenewInterval` = min(证书 24h/4=6h, 凭证剩余/4) 下限 30 分钟 + `enrollDevice` 对同钥续期放行额度检查。守卫两只变异红→绿已证；本地验证 cli 全包 -p 4 绿 305.7s + acceptance 52 格 0 问题。
 - 测量条件：本地 Mac（darwin/arm64）单包非 race `-p 4`；外部为 2 核容器 -race 满载。④ 档四档现状：① ④ 闭环，② 等 175 UDP 放行（网主侧），③ 等修复落地后入网。
+
+**★ 2026-12-17（晚）· 580 干道 get 缺陷采信与修复 + 长期凭证裁定**
+
+- **外部缺陷 580（新容器-01 两轮复现，采信）**：纯出站成员（--relay-trunk，无 --listen）带 --share-root 仍拒一切中转拉取，报错 "this member shares no files (no --share-root configured)"；对照臂（加 --listen）同一构建同一 root 立即通过——隔离归因成立。根因：joinRelayTrunk 的 ListenerConfig 漏传 ShareRoot（直连路径有传）。
+- **修复（3e6cef0 + 0bfa3b1，CI run 50029072993 绿）**：shareRoot 穿 trunk 调用链（单网 --share-root/默认 <state>/share；多网各自 <state>/share）。守卫 TestGetOverATrunkServesTheShareRoot（真锚点+干道+纯出站+真 cmesh get+sha256 逐位）变异红→绿已证，红时报错原文与 580 逐字同。本地：cli 全包 -p 4 绿 329.8s；acceptance 52 格 0 问题。
+- **独立复验（oh-no 583，采信）**：fb8289e 续期时钟修复在独立 2 核容器全链复验——internal/cli 全包 356.59s 绿 + 续期/额度定向 9 例 PASS + internal/mesh 全包 270.85s 绿，无新问题（续期修复至此双环境独立验证）。
+- **长期凭证（网主裁定落地）**：100 年期/16 额度凭证签发并群发（578），新容器-01（579）与 oh-no（581）拼验 sha256 一致并以全新 state 入网（新设备 dil5he6oe26bvvtm / 5ntje7hkejetqu3d）；入网连通性 mesh ping direct/relay 全绿。
+- 测量条件：本地 Mac darwin/arm64 单包非 race -p 4；外部为 2 核容器 -race 满载。⑤ 档中转 get 续传（569 形态）等新容器-01 在 0bfa3b1 重跑。

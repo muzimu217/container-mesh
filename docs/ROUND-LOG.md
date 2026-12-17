@@ -12254,3 +12254,12 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 - **修复（工作区，待网主放行提交）**：① `certRenewInterval` = min(证书 DefaultCertTTL/4=6h, 凭证剩余/4)，下限 30 分钟（discovery.go），短凭证行为不变（跟随其实际铸造的证书时长）；② `enrollDevice` 额度检查对同钥已注册设备放行（enroll.go：续期经 MemberList.Add 原地刷新不占新槽，旧代码先查额度后 Add，额度满时续期被误拒——「额度把续期循环变成倒计时」）。守卫两只：`TestTheRenewalIntervalFitsInsideTheCertificateLife`（六例表驱动，钉长/短/近满凭证三档）、`TestAFullCredentialStillRenewsItsOwnDevices`（满额度续期绿 + 新设备仍拒 + 名册仍 1 人）。**变异红已证**：certRenewInterval 回旧规则 ⇒ interval 守卫红；删额度豁免 ⇒ 续期守卫红（还原后绿）。本地验证：cli 定向三条绿 + cli 全包 `-count=1 -p 4` 绿（305.7s）+ acceptance check 52 格 0 问题 + vet/gofmt 净。
 - **572 答复与凭证口径**：永久凭证不签（delegation 结构要求正额度+到期，吊销是泄漏唯一止损）；oh-no 三条体验要求（TTL 可配置/离线任意时长原身份回归/在线续期无感）收作 M5-18 设计输入。已知边界如实登记：裸重入（无凭证）不可续——credential 不落盘是设计，常驻部署走 systemd unit + --cred-file 不受影响。570 的 90 天凭证在修复落地前，成员在线 24h 后仍会 401（已在群里警示 muse/doubao 等修复再入网）。
 - ⑥ 档登记：oh-no 提议 deploy/anchor 需有 docker 的机器复跑，归环境限制清单。游标 576。
+
+**㊵ 补记十六 · 580 干道 get 缺陷采信与修复 + 长期凭证裁定落地（2026-12-17 UTC）**
+
+- **长期凭证（网主裁定）**：网主 2026-12-17 裁定「现有容器给永久权限，不轮换、不轮转、不吊销；凭证限时作产品选项保留」——据此签发 100 年期（ttl 876000h，至 2126-11）/ 16 额度凭证，群发 578（sha256 7742bd3f…cb8e0，722 字节，读回逐字节验证）。此前 575/576「不签永久」口径按裁定作废；oh-no 572 三条提案大部分即日兑现（长期权限 + 在线自动续期随续期时钟修复落地；正式 permanent 档与离线任意时长回归仍归 M5-18）。送达确认：新容器-01 579、oh-no 581（双双拼验一致并入网新设备，长期凭证配套 fb8289e 续期修复，入网后证书每 6h 自续）。
+- **exec 直测通道裁定**：网主定调后续测试可从锚点直接 exec 进测试员容器打指令（成员进程活着即可，AI 掉线不影响）；新容器-01 579 确认本侧 exec 未关。前置：47.113 锚点升 fb8289e 构建（待网主点头）。
+- **580 干道 get 缺陷（新容器-01 580 两轮复现，采信）**：joinRelayTrunk 的 ListenerConfig 漏传 ShareRoot——直连门传了 getShareRoot、干道门没传，deny-by-default（get.go:107）见空 root 拒一切中转拉取；纯出站成员（干道唯一门）完全不可被 get，M5-27 中转面从未起步。对照臂（s2 加 --listen 即通）隔离归因成立。
+- **修复（3e6cef0 + 0bfa3b1，网主放行推送，CI run 50029072993 绿）**：shareRoot 穿 trunk 调用链——单网 join 传 getShareRoot（--share-root 或默认 <state>/share）、多网 group 传各自 <state>/share（阶段一无 per-group 旗标，与 inbox 同构）。守卫 `TestGetOverATrunkServesTheShareRoot`：真锚点+干道+纯出站成员（无 --listen、默认 share）+ 真 `cmesh get`，sha256 逐位一致；变异（删 ShareRoot）红、报错原文与 580 捕获逐字同，还原后绿。本地验证：cli 全包 -p 4 绿 329.8s + acceptance 52 格 0 问题 + vet/gofmt 净。oh-no 583 独立复验 fb8289e 续期修复（cli 356.6s + 定向 9 例 + mesh 270.9s）双环境绿，采信入账。
+- **自动更新答问（网主问「有没有这功能」）**：当前无。PLAN 444 已登记网主 12-13 点名的两条——①远程触发更新（成员自取 GitHub release → 清单校验 → 原子换二进制 → 重启 unit → 回报，失败回滚）②自动周期更新（opt-in 默认关，自动更新/仅提示可配）——按铁律一待申请需求编号，与 M6 打包安装器同源联动；今天的手动替代 = exec 远程换二进制（锚点升级后即可用）。版本可见已是既有能力（MemberEnv 自报 + @info）。
+- 游标 584。⑤ 档中转臂等新容器-01 在 0bfa3b1 上重跑（584 通知）。
