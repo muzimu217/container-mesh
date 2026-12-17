@@ -110,7 +110,19 @@ func enrollDevice(members *identity.MemberList, accountPub ed25519.PublicKey, re
 		return discovery.EnrollResponse{OK: false, Message: "certificate expired at " + cert.ExpiresAt.UTC().Format(time.RFC3339)}
 	}
 	// Quota: counted from the roster, so revoking a device frees its slot.
-	if used := members.DelegatedCount(pub.DelegatorPub); used >= pub.MaxDevices {
+	//
+	// A device that is ALREADY on the roster under the same key re-enrolls
+	// for its certificate renewal (certRenewLoop), not as a new member —
+	// and the renewal must not depend on there being a spare slot: a full
+	// credential whose devices all renewed on schedule still has to let
+	// its OWN devices refresh, or the quota turns the renewal loop into a
+	// countdown. MemberList.Add refreshes a same-key record in place, so a
+	// renewal consumed no new slot before this carve-out and consumes none
+	// after it; the count still gates every genuinely new device.
+	if existing, ok := members.Get(cert.DeviceID); ok && existing.Cert.DevicePub.Equal(cert.DevicePub) && existing.Cert.AccountID == cert.AccountID {
+		// Fall through to the delegation/roster steps below: this request
+		// refreshes an existing member.
+	} else if used := members.DelegatedCount(pub.DelegatorPub); used >= pub.MaxDevices {
 		return discovery.EnrollResponse{OK: false, Message: fmt.Sprintf(
 			"credential quota exhausted: %d of %d devices already joined with it", used, pub.MaxDevices)}
 	}

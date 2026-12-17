@@ -2518,6 +2518,41 @@ func watchApprovals(ctx context.Context, membersPath, certsDir string, start *id
 // in seconds.
 var certRenewIntervalHook func(remaining time.Duration) time.Duration
 
+// certRenewInterval picks how long to wait before the next re-enroll.
+//
+// ★ THE BOUND THAT MATTERS IS THE CERTIFICATE'S, NOT THE CREDENTIAL'S.
+// Enrollment clamps every device certificate to DefaultCertTTL (24 h) no
+// matter how long the credential runs, so a renewal cadence must land well
+// inside that clamp. A quarter of the certificate's life (6 h) renews a
+// certificate roughly four times over before the current one lapses —
+// even if every attempt failed for a whole day, the next success still
+// lands before expiry. A quarter of the CREDENTIAL's life answers a
+// different question ("how often may I re-read the credential") and with
+// a year-long credential leaves the 24 h certificate unattended for
+// weeks: that mismatch is the 2026-12-17 outage.
+//
+// The floor keeps a failing endpoint from hammering the anchor (a renewal
+// every 30 min is still 48 requests a day at worst, and each success
+// resets the clock anyway). The 6 h ceiling IS the certificate's quarter —
+// it is the product of the clamp, not an arbitrary comfort number, so it
+// moves if DefaultCertTTL ever does.
+func certRenewInterval(credentialRemaining time.Duration) time.Duration {
+	// The tighter of the two clocks wins: a quarter of the certificate's
+	// clamp for long-lived credentials, a quarter of the credential's
+	// REMAINING life for short ones (a guest credential of a few hours
+	// mints a certificate only as long as itself — join_cred.go clamps to
+	// min(credRemaining, DefaultCertTTL) — so its cadence follows what it
+	// actually minted).
+	interval := credential.DefaultCertTTL / 4
+	if r := credentialRemaining / 4; r < interval {
+		interval = r
+	}
+	if interval < 30*time.Minute {
+		interval = 30 * time.Minute
+	}
+	return interval
+}
+
 // certRenewLoop re-enrolls this device before its certificate lapses.
 //
 // The certificate's lifetime used to be the whole membership: when it
@@ -2528,11 +2563,26 @@ var certRenewIntervalHook func(remaining time.Duration) time.Duration
 // quota is counted from the roster, so a renewal does not consume a slot);
 // the missing half was the client: nobody ever asked for a fresh one.
 //
-// The loop re-enrolls at a quarter of the credential's remaining life,
-// bounded to [1 h, 30 d]. Each renewal mints a certificate valid until the
-// CREDENTIAL expires — so a member stays exactly as long as its
-// credential does, and when the owner turns the credential (`cred revoke`
-// or its expiry) the membership really does end, which is the ruling.
+// The loop re-enrolls at a quarter of the CERTIFICATE's life, bounded to
+// [30 min, 6 h]. The certificate — not the credential — is the thing that
+// expires first: enrollment clamps every certificate to DefaultCertTTL
+// (24 h) regardless of how long the credential runs, so the interval must
+// fit INSIDE that clamp. The old interval (a quarter of the credential's
+// remaining life, bounded to [1 h, 30 d]) was written when the default
+// credential itself lived 24 h — its quarter (6 h) sat inside the
+// certificate's window and the two never disagreed. When the default
+// credential became a year (fe1b0b7) the interval grew to 22.5 days while
+// the certificate stayed 24 h: a member — even one that never went
+// offline — hit its certificate's expiry long before the first renewal
+// and fell out of the network with 401s (the 2026-12-17 workshop outage,
+// seven devices at once). A short credential still behaves as before:
+// its remaining life stays smaller than the certificate clamp, so the
+// quarter-of-remaining floor keeps covering it.
+//
+// Each renewal mints a certificate valid until the CREDENTIAL expires —
+// so a member stays exactly as long as its credential does, and when the
+// owner turns the credential (`cred revoke` or its expiry) the membership
+// really does end, which is the ruling.
 //
 // Renewal is idempotent on the anchor: the roster entry is refreshed and
 // the fresh view is pushed to every member.
@@ -2549,13 +2599,7 @@ func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identi
 				cred.Public.ExpiresAt.UTC().Format(time.RFC3339))
 			return
 		}
-		interval := remaining / 4
-		if interval < time.Hour {
-			interval = time.Hour
-		}
-		if interval > 30*24*time.Hour {
-			interval = 30 * 24 * time.Hour
-		}
+		interval := certRenewInterval(remaining)
 		if certRenewIntervalHook != nil {
 			interval = certRenewIntervalHook(remaining)
 		}
