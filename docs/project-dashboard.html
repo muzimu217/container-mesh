@@ -163,7 +163,7 @@
   </article>
 </section>
 <section class="grid two section">
-  <article class="card"><div class="section-head"><h2>今日状态</h2><p><b>M5 · 底层可靠性优先</b> · 远端 develop <code>84cb633</code>（CI 通过 run 49779489863）。M5-26 双连接聚合已推 <code>a34ca49</code>/<code>66c75ce</code>；M5-27 <code>cmesh get</code> 已推 <code>933b5ac</code>。send-to 成功回执（<code>451fda0</code>）与容器预检+硬限核验（<code>84cb633</code>）已推送并 CI 绿；授权测试机完成无 Docker 采样与 128/256 MiB 首次+重入硬限收件。oh-no 548/549/550/551 与新容器-01 552/553 已核：回环聚合无增益、e3e4ae5 cockpit/mesh 全包、get 正向与路径逃逸拒绝通过。<a href="DEV-KPI.md">查看样本与测量条件</a> · 领先数见 <code>git rev-list --count origin/develop..HEAD</code>。跨主机/ARM64/IPv6-only/UDP 受限、双网低内存重入、同网多锚点与公网吞吐仍待验收。M5 后期核对产品内容，M6 建设官网。</p></div>
+  <article class="card"><div class="section-head"><h2>今日状态</h2><p><b>M5 · 底层可靠性优先</b> · 远端 develop <code>b2d6db0</code>（CI 通过 run 49978171532）。M5-18 续期时钟缺陷首刀已推（<code>2255beb</code> 修复 + <code>24137c2</code> 双守卫变异红证 + <code>b2d6db0</code> 记录）：续期间隔改按证书 24h/4 算、额度满同设备续期放行——12-17 七设备集体 401 的真根因关闭，成员在线不再 24h 掉线。④ 档外部全包回归闭环（oh-no 574：20/21 包 -race 绿零 DATA RACE）。M5-26 双连接聚合（<code>a34ca49</code>/<code>66c75ce</code>）、M5-27 <code>cmesh get</code>（<code>933b5ac</code>）、send-to 回执（<code>451fda0</code>）、容器预检（<code>84cb633</code>）、553 legacy trunk 修复（<code>2bc21c6</code>，新容器-01 563 双臂复验闭环）均已在库。<a href="DEV-KPI.md">查看样本与测量条件</a>。② doubao 等 175 安全组 UDP 4500/4502（网主侧）；③ muse 与 oh-no 回网等新 tip 部署/凭证；裸重入无凭证不可续仍为 M5-18 余项。M5 后期核对产品内容，M6 建设官网。</p></div>
 <!-- board:first-screen:begin -->
     <div class="card" style="margin-bottom:12px">
       <div class="section-head" style="margin-bottom:4px"><h3 style="margin:0;font-size:14px">验收台账现值</h3><span class="pill yellow">离封口还差 0 格</span></div>
