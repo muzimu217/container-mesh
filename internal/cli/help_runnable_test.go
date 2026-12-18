@@ -164,12 +164,22 @@ func TestTheHelpExamplesParse(t *testing.T) {
 	}
 
 	checked := 0
+	// ★ TIMEOUTS ARE SORTED, NOT SILENT. (M5-4 sweep guards.) The old
+	// accounting was broken in BOTH directions — this file SKIPPED a
+	// timed-out example before counting it (coverage shrank silently) and
+	// had no zero-sweep guard at all. Now: a timed-out example whose
+	// output carries a parse error still fails the sweep; one that
+	// produced output parsed and waited (an inherent server) is counted
+	// and disclosed; one that produced NOTHING is unanswered and fails
+	// the sweep below.
+	var waited []string
+	var unanswered []string
+	budgetGone := false
 	for _, line := range helpExampleLines(t) {
 		// ★ THE SWEEP STOPS WHEN ITS BUDGET IS GONE. (Round 101.)
 		if time.Since(sweepStart) > helpSweepBudget {
-			t.Logf("the sweep ran out of its budget after %d example lines; "+
-				"the rest were not checked", checked)
-			return
+			budgetGone = true
+			break
 		}
 		args := splitHelpExample(line)
 		if len(args) == 0 {
@@ -229,17 +239,60 @@ func TestTheHelpExamplesParse(t *testing.T) {
 		cmd := exec.CommandContext(ctx, bin, args[1:]...)
 		cmd.Stdin = strings.NewReader("")
 		out, _ := cmd.CombinedOutput()
-		if ctx.Err() != nil {
-			continue
-		}
 		text := string(out)
 		// The command may fail for any REASON — it needs a peer, a state
 		// directory, an identity. What it must not do is refuse to
 		// PARSE, because the parse error is a statement about the LINE.
+		// A parse error prints immediately, so this check runs even when
+		// the command was killed mid-wait. (M5-4 sweep guards.)
 		if strings.Contains(text, "usage:") || strings.Contains(text, "flag provided but not defined") {
 			t.Errorf("the help's own example does not parse:\n  %s\n%s", line, text)
+			checked++
+			continue
+		}
+		if ctx.Err() != nil {
+			// Killed mid-wait. The parse question is answered only if the
+			// command said SOMETHING: an empty output means it was killed
+			// before it could have parsed — unanswered, and the sweep
+			// fails on it below; anything else parsed and is waiting (an
+			// inherent server), counted and disclosed below.
+			if len(out) == 0 {
+				unanswered = append(unanswered, line)
+			} else {
+				waited = append(waited, line)
+				checked++
+			}
+			continue
 		}
 		checked++
+	}
+	// ★ A GUARD AGAINST THE EMPTY SWEEP. (M5-4 sweep guards.) The document
+	// sweep has had one since Round 99; this file never did. Without it, a
+	// refactor of helpExampleLines that returns nothing would make this
+	// test pass while checking nothing at all.
+	if checked == 0 && len(unanswered) == 0 && !budgetGone {
+		t.Fatal("no help example line was checked: the extractor found " +
+			"nothing, so this test would pass on any help text")
+	}
+	// ★ COVERAGE LOSS IS A FAILURE, NOT A LOG LINE. (M5-4 sweep guards.)
+	// A sweep that stopped early checked LESS than the help promises, and
+	// a green result here would vouch for lines it never ran.
+	if budgetGone {
+		t.Fatalf("the sweep ran out of its %s budget after %d example lines: "+
+			"the rest were NOT checked, so a green result would be a lie "+
+			"(raise the budget only if the help truly outgrew it)", helpSweepBudget, checked)
+	}
+	if len(unanswered) > 0 {
+		t.Fatalf("%d help example line(s) were killed by their 3-second "+
+			"budget with NOTHING on the output — the parse question is "+
+			"unanswered, so they were NOT checked:\n  %s\n"+
+			"each one must either parse fast enough to say something, or "+
+			"the line must stop waiting", len(unanswered), strings.Join(unanswered, "\n  "))
+	}
+	if len(waited) > 0 {
+		t.Logf("%d help example line(s) parsed and then waited "+
+			"(inherent servers/probes) — counted as checked:\n  %s",
+			len(waited), strings.Join(waited, "\n  "))
 	}
 	t.Logf("checked %d help examples", checked)
 }

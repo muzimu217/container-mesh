@@ -164,6 +164,16 @@ func TestTheDocumentedCommandLinesParse(t *testing.T) {
 	scratch := t.TempDir()
 
 	var checked int
+	// ★ TIMEOUTS ARE SORTED, NOT SILENT. (M5-4 sweep guards.) checked
+	// used to be incremented BEFORE the command ran, and a command killed
+	// by its 3-second budget was counted as covered without its output
+	// ever being looked at. Now: a killed command whose output carries a
+	// parse error still fails the sweep; one that produced output parsed
+	// and waited (an inherent server) is counted and disclosed; one that
+	// produced NOTHING is unanswered and fails the sweep below.
+	var waited []string
+	var unanswered []string
+	budgetGone := false
 	sweepStart := time.Now()
 	for _, rel := range docExampleDirs {
 		files := []string{filepath.Join(root, rel)}
@@ -210,22 +220,49 @@ func TestTheDocumentedCommandLinesParse(t *testing.T) {
 				// per-command timeouts, and says so in the log rather
 				// than pretending it checked everything.
 				if time.Since(sweepStart) > docSweepBudget {
-					t.Logf("the sweep ran out of its budget after %d command lines; "+
-						"the rest were not checked", checked)
+					budgetGone = true
 					break
 				}
 				for _, cmd := range extractCmeshCommands(line) {
 					if !isRunnableDocExample(cmd) {
 						continue
 					}
+					waitedNow, unansweredNow, err := runDocExample(bin, cmd, scratch)
+					if unansweredNow {
+						unanswered = append(unanswered, cmd)
+						continue
+					}
 					checked++
-					if err := runDocExample(bin, cmd, scratch); err != nil {
+					if waitedNow {
+						waited = append(waited, cmd)
+					}
+					if err != nil {
 						t.Errorf("%s:%d: the documented command does not parse:\n  %s\n  %v",
 							relPath, lineNo+1, cmd, err)
 					}
 				}
 			}
 		}
+	}
+	// ★ COVERAGE LOSS IS A FAILURE, NOT A LOG LINE. (M5-4 sweep guards.)
+	// A sweep that stopped early checked LESS than the documents promise,
+	// and a green result here would vouch for lines it never ran.
+	if budgetGone {
+		t.Fatalf("the sweep ran out of its %s budget after %d command lines: "+
+			"the rest were NOT checked, so a green result would be a lie "+
+			"(raise the budget only if the documents truly outgrew it)", docSweepBudget, checked)
+	}
+	if len(unanswered) > 0 {
+		t.Fatalf("%d documented command line(s) were killed by their "+
+			"3-second budget with NOTHING on the output — the parse question "+
+			"is unanswered, so they were NOT checked:\n  %s\n"+
+			"each one must either parse fast enough to say something, or "+
+			"the line must stop waiting", len(unanswered), strings.Join(unanswered, ";\n  "))
+	}
+	if len(waited) > 0 {
+		t.Logf("%d documented command line(s) parsed and then waited "+
+			"(inherent servers/probes) — counted as checked:\n  %s",
+			len(waited), strings.Join(waited, ";\n  "))
 	}
 	if checked == 0 {
 		t.Fatal("no documented command line was checked: the extractor found " +
@@ -315,18 +352,31 @@ func isRunnableDocExample(cmd string) bool {
 	return false
 }
 
-// runDocExample runs a documented command and reports whether it failed
-// with a PARSE error.
+// runDocExample runs a documented command and answers the PARSE question.
 //
 // The parse failures are: a usage message, an unknown flag, an unknown
 // command, and "flag needs an argument". workDir is the command's working
 // directory — a scratch directory, so a transcript line with a RELATIVE
 // state directory (the M4 ledger's `--state m`) writes nothing into the
 // package directory.
-func runDocExample(bin, cmd, workDir string) error {
+//
+// The two boolean returns sort out the TIMED-OUT shapes (M5-4 sweep
+// guards). A parse error prints immediately, so the output answers the
+// parse question even for a killed command:
+//
+//	unanswered=true  → killed with EMPTY output: the parse question is
+//	                   UNANSWERED; the caller fails the sweep on these.
+//	waited=true      → killed with output that carries no parse error:
+//	                   the line parsed and the command is an inherent
+//	                   waiter (a port-forward, a listener); the caller
+//	                   counts it as checked and DISCLOSES the list.
+//
+// The first revision returned plain nil on every timeout without looking
+// at the output at all — both shapes above were silently "covered".
+func runDocExample(bin, cmd, workDir string) (waited, unanswered bool, err error) {
 	fields := splitDocCommand(cmd)
 	if len(fields) == 0 {
-		return nil
+		return false, false, nil
 	}
 	args := fields[1:]
 	// Replace the placeholder tokens with values that parse.
@@ -386,11 +436,11 @@ func runDocExample(bin, cmd, workDir string) error {
 	if strings.Contains(strings.Join(args, " "), "$") {
 		// A variable we did not recognise: the line cannot be run as
 		// written, and that is not a finding about the DOCUMENT.
-		return nil
+		return false, false, nil
 	}
 	// A line with a redirect or a pipe is a shell recipe, not a command.
 	if strings.Contains(cmd, "|") || strings.Contains(cmd, ">") || strings.Contains(cmd, "&") {
-		return nil
+		return false, false, nil
 	}
 	// ★ `cmesh doctor` PROBES THE NETWORK. (Round 100.) It waits for the
 	// dial to time out when the route is slow or broken — 6.3 seconds on
@@ -450,26 +500,26 @@ func runDocExample(bin, cmd, workDir string) error {
 	// placeholder.
 	proc.Dir = workDir
 	out, _ := proc.CombinedOutput()
-	// A command that did not finish is not a parse failure; it is a
-	// command that WAITS (a network probe, a prompt). The parse question
-	// was already answered by the time it started waiting.
-	if ctx.Err() != nil {
-		return nil
-	}
 	text := string(out)
-	for _, marker := range []string{
-		"usage: cmesh",
-		"flag provided but not defined",
-		"unknown command",
-		"unknown subcommand",
-		"flag needs an argument",
-		"unknown shorthand flag",
-	} {
-		if strings.Contains(text, marker) {
-			return &parseError{marker: marker, output: text}
-		}
+	// ★ A TIMEOUT IS NOT AUTOMATICALLY "UNCHECKED". (M5-4 sweep guards,
+	// second revision.) A parse error prints immediately, before any
+	// waiting, so the output answers the parse question even for a killed
+	// command. What the sweep must never do is what the first revision
+	// did: return nil on a timeout without even looking at the output.
+	if pe := parseErrorIn(text); pe != nil {
+		return false, false, pe
 	}
-	return nil
+	if ctx.Err() == nil {
+		return false, false, nil
+	}
+	// Killed mid-run. The parse question is answered only if the command
+	// said SOMETHING; an empty output means it was killed before it could
+	// have parsed — that is the unanswered shape, and the caller fails
+	// the sweep on it.
+	if len(out) == 0 {
+		return false, true, nil
+	}
+	return true, false, nil
 }
 
 // parseError says a documented line did not parse.
@@ -484,4 +534,26 @@ func (e *parseError) Error() string {
 		first = first[:i]
 	}
 	return e.marker + ": " + first
+}
+
+// parseMarkers are the usage failures. A parse error prints immediately —
+// before any waiting — so these are checkable even from the output of a
+// killed (timed-out) command.
+var parseMarkers = []string{
+	"usage: cmesh",
+	"flag provided but not defined",
+	"unknown command",
+	"unknown subcommand",
+	"flag needs an argument",
+	"unknown shorthand flag",
+}
+
+// parseErrorIn reports the first parse marker found in the output, if any.
+func parseErrorIn(text string) *parseError {
+	for _, marker := range parseMarkers {
+		if strings.Contains(text, marker) {
+			return &parseError{marker: marker, output: text}
+		}
+	}
+	return nil
 }
