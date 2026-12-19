@@ -549,9 +549,6 @@ func runBannerProbe(t *testing.T, withTrunk bool) string {
 		t.Fatal("the anchor never answered /healthz")
 	}
 
-	// A moment for the banner's last lines.
-	time.Sleep(500 * time.Millisecond)
-
 	// Stop it gracefully, then take the stderr.
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	done := make(chan error, 1)
