@@ -24,6 +24,7 @@ import (
 // TestTheLegacyTransportFlagReachesTheConfig covers the flag → config
 // half.
 func TestTheLegacyTransportFlagReachesTheConfig(t *testing.T) {
+	t.Parallel()
 	t.Run("off-by-default", func(t *testing.T) {
 		var cf commonFlags
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)
@@ -70,6 +71,7 @@ func TestTheLegacyTransportFlagReachesTheConfig(t *testing.T) {
 // are split at random and the QUIC handshake packets are dropped as
 // "stray traffic" — the direct path then never works, silently.
 func TestTheDirectPathNeverRunsTwoReadersOnOneSocket(t *testing.T) {
+	t.Parallel()
 	t.Run("the-quic-path-leaves-the-socket-alone", func(t *testing.T) {
 		var cf commonFlags
 		fs := flag.NewFlagSet("test", flag.ContinueOnError)

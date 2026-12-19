@@ -29,6 +29,7 @@ import (
 // as it comes off the command line and the list as the listener resolved
 // it, and reads the file back.
 func TestJoinSavesTheResolvedEndpoints(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "discovery.json")
 

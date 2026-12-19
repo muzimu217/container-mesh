@@ -18,6 +18,7 @@ import (
 // decode to the same bytes. The end-to-end half is
 // TestTheAnchorTakesTheBase64LineOfAccountShow.
 func TestTheAccountKeyFlagReadsBothLinesOfAccountShow(t *testing.T) {
+	t.Parallel()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)

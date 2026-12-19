@@ -18,6 +18,7 @@ import (
 // os.IsPermission branch from loadTeamStore — the error loses the hint
 // and this guard goes red ("does not name the fix").
 func TestTheUnreadableTeamStoreNamesTheExactFix(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root reads through chmod 000; the permission-error path needs a non-root owner")
 	}
@@ -48,6 +49,7 @@ func TestTheUnreadableTeamStoreNamesTheExactFix(t *testing.T) {
 // is exercised on the real anchor; this guard pins the mode alignment,
 // which is the part every platform can verify.)
 func TestTheTeamStoreSaveAlignsWithTheRoster(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	roster := filepath.Join(dir, "members.json")
 	if err := os.WriteFile(roster, []byte("[]"), 0o640); err != nil {

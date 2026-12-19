@@ -6,6 +6,7 @@ package cli
 import "testing"
 
 func TestParseBenchBytes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		text string
 		want int64

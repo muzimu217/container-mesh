@@ -18,6 +18,7 @@ import (
 //
 // The string is built in two places, and BOTH are covered here.
 func TestTheRelayLinkClassNamesTheAnchorThatCarriedIt(t *testing.T) {
+	t.Parallel()
 	// The direct class.
 	if reachabilityDirect != "direct" {
 		t.Fatalf("the direct link class is %q, want \"direct\"", reachabilityDirect)
@@ -31,6 +32,7 @@ func TestTheRelayLinkClassNamesTheAnchorThatCarriedIt(t *testing.T) {
 // The assembled string is what the CLI prints, so the CONTRACT is the
 // string. This test pins the shape the acceptance list names.
 func TestTheRelayLinkLineCarriesTheViaClause(t *testing.T) {
+	t.Parallel()
 	via := "x6gkxwn4a7cvgdsq"
 	linkClass := "relay"
 	if via != "" {
@@ -55,6 +57,7 @@ func TestTheRelayLinkLineCarriesTheViaClause(t *testing.T) {
 // compiles against a tree that predates the clause, which is what
 // lets it prove that the clause was ever missing.
 func TestTheSourceBuildsTheViaClause(t *testing.T) {
+	t.Parallel()
 	src := readCommandSource(t)
 	if !strings.Contains(src, `"relay via="`) {
 		t.Fatal("the CLI no longer builds a \"relay via=\" clause; " +

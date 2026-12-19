@@ -16,6 +16,7 @@ import (
 )
 
 func TestResolveNetworkDirKeepsOldLayoutForDefault(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"", "default"} {
 		dir, err := resolveNetworkDir(root, name)
@@ -29,6 +30,7 @@ func TestResolveNetworkDirKeepsOldLayoutForDefault(t *testing.T) {
 }
 
 func TestResolveNetworkDirPutsNamedNetworksUnderGroups(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir, err := resolveNetworkDir(root, "team-a")
 	if err != nil {
@@ -40,6 +42,7 @@ func TestResolveNetworkDirPutsNamedNetworksUnderGroups(t *testing.T) {
 }
 
 func TestNetworkNameRefusesPathTraversalAndJunk(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"..", ".", "a/b", "a\\b", "A", "has space", "a=cred", "-lead", "under_score", "", strings.Repeat("a", 33)} {
 		if err := validNetworkName(name); err == nil {
 			t.Errorf("validNetworkName(%q) accepted an invalid name", name)
@@ -63,6 +66,7 @@ func TestNetworkNameRefusesPathTraversalAndJunk(t *testing.T) {
 }
 
 func TestEnumerateStateNetworks(t *testing.T) {
+	t.Parallel()
 	t.Run("old layout only", func(t *testing.T) {
 		root := t.TempDir()
 		if err := os.WriteFile(filepath.Join(root, "discovery.json"), []byte("{}"), 0o600); err != nil {
@@ -124,6 +128,7 @@ func TestEnumerateStateNetworks(t *testing.T) {
 }
 
 func TestParseJoinNetworkValue(t *testing.T) {
+	t.Parallel()
 	t.Run("bare name re-enters", func(t *testing.T) {
 		spec, err := parseJoinNetworkValue("team-a")
 		if err != nil {
@@ -168,6 +173,7 @@ func TestParseJoinNetworkValue(t *testing.T) {
 }
 
 func TestHasNetworkLayoutNeedsADirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if hasNetworkLayout(root) {
 		t.Fatal("a fresh root reports the multi-network layout")
@@ -190,6 +196,7 @@ func TestHasNetworkLayoutNeedsADirectory(t *testing.T) {
 }
 
 func TestStateNetworkDirCombinesStateAndNetwork(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir, err := stateNetworkDir(root, "")
 	if err != nil {

@@ -25,6 +25,7 @@ import (
 // internal/cli/cred.go). This test pins that rule where it is used.
 
 func TestTheStatusMessageDistinguishesAnAnchorFromAMember(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// A node with a device identity and an ACCOUNT is an anchor: it is
@@ -49,6 +50,7 @@ func TestTheStatusMessageDistinguishesAnAnchorFromAMember(t *testing.T) {
 // A node with a device identity and NO account is a member that has
 // not joined yet — the original message was right for it.
 func TestTheStatusMessageStillTellsAMemberToJoin(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "device.json"), `{"device_id":"d1"}`)
 
@@ -61,6 +63,7 @@ func TestTheStatusMessageStillTellsAMemberToJoin(t *testing.T) {
 // The rule itself: the presence of account.json is what makes a node
 // an anchor.
 func TestTheAnchorIsTheNodeWithAnAccount(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "device.json"), `{"device_id":"d1"}`)
 	if isAnchorState(dir) {

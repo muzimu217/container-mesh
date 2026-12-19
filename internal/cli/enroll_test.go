@@ -64,6 +64,7 @@ func enrollFixture(t *testing.T, quota int, ttl time.Duration) (*identity.Accoun
 }
 
 func TestEnrollAdmitsDelegatedDevice(t *testing.T) {
+	t.Parallel()
 	acc, _, req, members := enrollFixture(t, 5, time.Hour)
 
 	res := enrollDevice(members, acc.PublicKey(), req, time.Now().UTC())
@@ -88,6 +89,7 @@ func TestEnrollAdmitsDelegatedDevice(t *testing.T) {
 }
 
 func TestEnrollRefusesBadRequests(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 
 	t.Run("tampered credential", func(t *testing.T) {

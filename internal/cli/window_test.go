@@ -15,6 +15,7 @@ import (
 // but zero must not reach time.After as-is: that expires immediately, which was
 // observed as "no partner appeared within 0s" on the second relay of a list.
 func TestPairWindowDefaultsPerRelayCount(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		window  time.Duration

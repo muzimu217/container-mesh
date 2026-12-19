@@ -60,6 +60,7 @@ func meshSource(t *testing.T, name string) string {
 
 // ★ B5: `msg` MUST SAY HOW MANY MESSAGES IT DELIVERED, AND TO WHOM.
 func TestTheMsgCommandReportsWhatItDelivered(t *testing.T) {
+	t.Parallel()
 	src := commandSource(t, "meshcmd.go")
 	if !strings.Contains(src, "delivered %d message(s) to %s") {
 		t.Fatal("the msg command no longer reports \"delivered N message(s) to <id>\"; " +
@@ -73,6 +74,7 @@ func TestTheMsgCommandReportsWhatItDelivered(t *testing.T) {
 // bytes arrived" from "the bytes arrived intact" — and a transfer that
 // arrives corrupted looks exactly like one that arrived.
 func TestTheSendToCommandReportsTheReceiverVerifiedIt(t *testing.T) {
+	t.Parallel()
 	src := commandSource(t, "meshcmd.go")
 	if !strings.Contains(src, "receiver verified") {
 		t.Fatal("the send-to command no longer says the receiver verified the bytes; " +
@@ -91,6 +93,7 @@ func TestTheSendToCommandReportsTheReceiverVerifiedIt(t *testing.T) {
 // through the CLI untouched — so the contract is asserted where it is
 // built, and the CLI's job is to carry it.
 func TestTheRunCommandPrintsTheAcceptanceLines(t *testing.T) {
+	t.Parallel()
 	src := meshSource(t, "exec.go")
 	for _, want := range []string{"hostname", "os ", "version", "go "} {
 		if !strings.Contains(src, want) {
@@ -106,6 +109,7 @@ func TestTheRunCommandPrintsTheAcceptanceLines(t *testing.T) {
 // the acceptance cell. A bench that reported only one direction would
 // still print numbers.
 func TestTheBenchCommandReportsBothDirections(t *testing.T) {
+	t.Parallel()
 	src := commandSource(t, "bench.go")
 	for _, want := range []string{"direction=", "sent=", "received="} {
 		if !strings.Contains(src, want) {
@@ -127,6 +131,7 @@ func TestTheBenchCommandReportsBothDirections(t *testing.T) {
 // bench test at all covered the list. So this is the cell that needs
 // the work.
 func TestTheNonAlignedSizesAreExercisedByABenchTest(t *testing.T) {
+	t.Parallel()
 	want := []string{"4095", "4097", "65537", "1048577", "33554431"}
 
 	// The mesh package's bench tests are where a size table lives.

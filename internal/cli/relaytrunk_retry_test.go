@@ -39,6 +39,7 @@ func (e endedError) Is(target error) bool { return target == mesh.ErrRelayJoinEn
 // TestTheTrunkRetryTellsAFailedDialFromAnEndedConnection pins the decision
 // itself, one call at a time.
 func TestTheTrunkRetryTellsAFailedDialFromAnEndedConnection(t *testing.T) {
+	t.Parallel()
 	const initial = 2 * time.Second
 	dial := errors.New("mesh: dial: connection refused")
 	ended := endedError{cause: io.EOF}
@@ -85,6 +86,7 @@ func TestTheTrunkRetryTellsAFailedDialFromAnEndedConnection(t *testing.T) {
 // after them must start over — not carry the failures from before, and not
 // grow with each restart.
 func TestTheJoinLoopDropsTheBackoffAfterAConnectionThatWorked(t *testing.T) {
+	t.Parallel()
 	dial := errors.New("mesh: dial: connection refused")
 	ended := endedError{cause: errors.New("connection reset by peer")}
 	outcomes := []error{dial, dial, ended, ended, ended, dial, dial}

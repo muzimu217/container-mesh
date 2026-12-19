@@ -53,6 +53,7 @@ import (
 // behaves correctly in every case the old tests covered, and only
 // differs in the one case that matters — an expired certificate.
 func TestTheMemberSideResolverAnswersTheNarrowMembershipQuestion(t *testing.T) {
+	t.Parallel()
 	// The revocation watch finds the narrow capability by type
 	// assertion. If the production resolver does not carry it, the
 	// watch silently falls back to the wide question.
@@ -92,6 +93,7 @@ var _ interface {
 // TestTheSnapshotAdapterAnswersTheNarrowQuestion is the mesh-side half:
 // the adapter the member-side resolver wraps must carry it too.
 func TestTheSnapshotAdapterAnswersTheNarrowQuestion(t *testing.T) {
+	t.Parallel()
 	var r mesh.MemberResolver = mesh.SnapshotAdapter{}
 	if _, ok := r.(interface {
 		StillMember(id identity.DeviceID) bool
@@ -106,6 +108,7 @@ func TestTheSnapshotAdapterAnswersTheNarrowQuestion(t *testing.T) {
 // A member whose certificate lapsed is still in the view. The narrow
 // question must say so — otherwise the watch tears its session down.
 func TestAnExpiredCertificateIsStillAMemberInTheSnapshot(t *testing.T) {
+	t.Parallel()
 	acc, err := identity.GenerateAccount()
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +152,7 @@ func TestAnExpiredCertificateIsStillAMemberInTheSnapshot(t *testing.T) {
 // It is the test the round-86 fix was missing: the earlier one
 // exercised the FIXTURE's resolver, so it could not see the gap.
 func TestAWatchOnTheMemberSideDoesNotKillAnExpiredMembersSession(t *testing.T) {
+	t.Parallel()
 	acc, err := identity.GenerateAccount()
 	if err != nil {
 		t.Fatal(err)

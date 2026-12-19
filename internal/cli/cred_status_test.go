@@ -25,6 +25,7 @@ import (
 // The order is the point: a REVOKED credential must be reported as
 // revoked whether or not it has also expired.
 func TestARevokedCredentialSaysRevokedEvenAfterItExpires(t *testing.T) {
+	t.Parallel()
 	acc, _, _, _ := credFixture(t)
 	now := time.Now().UTC()
 
@@ -55,6 +56,7 @@ func TestARevokedCredentialSaysRevokedEvenAfterItExpires(t *testing.T) {
 // TestAnExpiredButNotRevokedCredentialSaysExpired is the other half:
 // the status query must not cry revocation when there is none.
 func TestAnExpiredButNotRevokedCredentialSaysExpired(t *testing.T) {
+	t.Parallel()
 	acc, _, _, _ := credFixture(t)
 	now := time.Now().UTC()
 
@@ -78,6 +80,7 @@ func TestAnExpiredButNotRevokedCredentialSaysExpired(t *testing.T) {
 
 // TestAValidCredentialIsStillValid is the control.
 func TestAValidCredentialIsStillValid(t *testing.T) {
+	t.Parallel()
 	acc, _, _, _ := credFixture(t)
 	now := time.Now().UTC()
 

@@ -42,6 +42,7 @@ func pairWindowHelpText() string {
 }
 
 func TestHandshakeErrorDoesNotBlameTheCode(t *testing.T) {
+	t.Parallel()
 	msg := peerHandshakeErrorText()
 	if strings.Contains(msg, "same code") || strings.Contains(msg, "use the same") {
 		t.Fatalf("the handshake error still blames the code: %q", msg)
@@ -52,6 +53,7 @@ func TestHandshakeErrorDoesNotBlameTheCode(t *testing.T) {
 }
 
 func TestPairWindowHelpStatesTheRealRule(t *testing.T) {
+	t.Parallel()
 	help := pairWindowHelpText()
 	if !strings.Contains(help, "single relay") {
 		t.Fatalf("the --pair-window help does not say that 0 waits forever only with one relay: %q", help)

@@ -29,6 +29,7 @@ func readCommandSource(t *testing.T) string {
 // So the switch could stop working (or start working when it should
 // not) and the whole suite would stay green.
 func TestTheSourcePrintsBothBannerStates(t *testing.T) {
+	t.Parallel()
 	src := readDiscoverySource(t)
 	if !strings.Contains(src, "relay trunk: ON") {
 		t.Fatal("the anchor no longer prints \"relay trunk: ON\"; " +
@@ -44,6 +45,7 @@ func TestTheSourcePrintsBothBannerStates(t *testing.T) {
 // the banner tells the operator that relays are off and not what to
 // do about it.
 func TestTheOffBannerNamesTheSwitch(t *testing.T) {
+	t.Parallel()
 	src := readDiscoverySource(t)
 	i := strings.Index(src, "relay trunk: off")
 	if i < 0 {

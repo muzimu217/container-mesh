@@ -18,6 +18,7 @@ import (
 // this lock; the Windows stub is covered by its own shape (nothing to
 // flock there).
 func TestTheJoinLockHoldsOneProcessPerNetwork(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "groups", "alpha")
 
 	unlock, err := lockNetworkDir(dir)

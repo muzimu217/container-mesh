@@ -18,6 +18,7 @@ import (
 // the mutex): a clock that fires after the session opened cancels a command
 // that is already running.
 func TestConnectClockPutsItsTwoEventsInOrder(t *testing.T) {
+	t.Parallel()
 	t.Run("the session opened first", func(t *testing.T) {
 		cancelled := false
 		c := newConnectClock(time.Hour, func() { cancelled = true })

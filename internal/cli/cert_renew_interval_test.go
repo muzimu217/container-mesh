@@ -27,6 +27,7 @@ import (
 // credential NEAR ITS END must renew on what remains of the credential,
 // because past it nothing can mint anything.
 func TestTheRenewalIntervalFitsInsideTheCertificateLife(t *testing.T) {
+	t.Parallel()
 	day := 24 * time.Hour
 	halfYear := 182 * day
 	year := 365 * day

@@ -15,6 +15,7 @@ import (
 )
 
 func TestPortCheckNamesThePortToOpen(t *testing.T) {
+	t.Parallel()
 	rep := checkAnchorPorts("0.0.0.0:18090", true, []string{"0.0.0.0:18090"})
 	joined := strings.Join(rep.Hints, "\n")
 	if !strings.Contains(joined, "18090") {
@@ -26,6 +27,7 @@ func TestPortCheckNamesThePortToOpen(t *testing.T) {
 }
 
 func TestPortCheckFlagsLoopbackOnly(t *testing.T) {
+	t.Parallel()
 	rep := checkAnchorPorts("127.0.0.1:18090", true, []string{"127.0.0.1:18090"})
 	joined := strings.Join(rep.Hints, "\n")
 	if !strings.Contains(joined, "loopback") {
@@ -37,6 +39,7 @@ func TestPortCheckFlagsLoopbackOnly(t *testing.T) {
 }
 
 func TestPortCheckFlagsUnboundPort(t *testing.T) {
+	t.Parallel()
 	rep := checkAnchorPorts("0.0.0.0:18090", false, nil)
 	joined := strings.Join(rep.Hints, "\n")
 	if !strings.Contains(joined, "NOT bound") {
@@ -45,6 +48,7 @@ func TestPortCheckFlagsUnboundPort(t *testing.T) {
 }
 
 func TestPortCheckReportsBothProtocols(t *testing.T) {
+	t.Parallel()
 	rep := checkAnchorPorts("0.0.0.0:18090", true, []string{"0.0.0.0:18090"})
 	if len(rep.Checks) != 2 {
 		t.Fatalf("expected a TCP and a UDP check, got %d: %+v", len(rep.Checks), rep.Checks)
@@ -67,6 +71,7 @@ func TestPortCheckReportsBothProtocols(t *testing.T) {
 }
 
 func TestPortCheckSaysBothPortsOpen(t *testing.T) {
+	t.Parallel()
 	// The deployment insight that costs operators the most time: the SAME
 	// port number is used for discovery (TCP) and direct links (UDP).
 	rep := checkAnchorPorts("0.0.0.0:18090", true, []string{"0.0.0.0:18090"})
