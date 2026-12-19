@@ -72,12 +72,12 @@ type PullManifest struct {
 // symlink planted inside the root that points at /etc/shadow resolves
 // OUTSIDE it and is refused here, which is the containment that makes a
 // read primitive safe to expose.
-func resolveSharePath(root, requested string) (string, error) {
+func resolveSharePath(verb, root, requested string) (string, error) {
 	if requested == "" {
-		return "", errors.New("mesh: get needs a path")
+		return "", errors.New("mesh: " + verb + " needs a path")
 	}
 	if filepath.IsAbs(requested) {
-		return "", errors.New("mesh: get paths are relative to the share root")
+		return "", fmt.Errorf("mesh: %s paths are relative to the share root", verb)
 	}
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
@@ -86,14 +86,14 @@ func resolveSharePath(root, requested string) (string, error) {
 	candidate := filepath.Join(absRoot, filepath.Clean(requested))
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
-		return "", fmt.Errorf("mesh: get %s: %w", requested, err)
+		return "", fmt.Errorf("mesh: %s %s: %w", verb, requested, err)
 	}
 	resolvedRoot, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
 		return "", err
 	}
 	if resolved != resolvedRoot && !strings.HasPrefix(resolved, resolvedRoot+string(filepath.Separator)) {
-		return "", fmt.Errorf("mesh: get %s escapes the share root", requested)
+		return "", fmt.Errorf("mesh: %s %s escapes the share root", verb, requested)
 	}
 	return resolved, nil
 }
@@ -127,7 +127,7 @@ func receiveGet(peerID identity.DeviceID, br *bufio.Reader, st Session, cfg List
 		fmt.Fprintln(st, "err: bad pull request")
 		return errors.New("mesh: bad pull request")
 	}
-	path, err := resolveSharePath(cfg.ShareRoot, req.Path)
+	path, err := resolveSharePath("get", cfg.ShareRoot, req.Path)
 	if err != nil {
 		fmt.Fprintf(st, "err: %v\n", err)
 		return err

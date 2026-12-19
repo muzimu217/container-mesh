@@ -285,6 +285,7 @@ Usage:
         direction (0 = unlimited). QUIC retransmissions are reported as n/a.
 
   cmesh run <deviceID> @info | @disk [PATH] | @mem | @cat FILE | @ls [DIR]
+              (@cat/@ls read only inside the member's share root)
         Run a built-in read-only verb on a member and print the result.
         Remote exit code propagates.
 

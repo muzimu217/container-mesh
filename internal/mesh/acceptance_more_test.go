@@ -83,7 +83,7 @@ func TestRunCatMovesEveryAcceptanceSizeByteExact(t *testing.T) {
 		size := size
 		t.Run(fmt.Sprintf("%d bytes", size), func(t *testing.T) {
 			f := newDirectFixture(t)
-			l := startListener(t, f)
+			l, share := startShareListener(t, f)
 
 			// The payload is a POSITION-DEPENDENT pattern, so a transfer
 			// that mixed up two chunks of the same length cannot pass.
@@ -91,10 +91,11 @@ func TestRunCatMovesEveryAcceptanceSizeByteExact(t *testing.T) {
 			for i := range want {
 				want[i] = byte(i*31 + i/251)
 			}
-			path := filepath.Join(t.TempDir(), "cat-payload.bin")
-			if err := os.WriteFile(path, want, 0o600); err != nil {
+			sharePath := filepath.Join(share, "cat-payload.bin")
+			if err := os.WriteFile(sharePath, want, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			path := "cat-payload.bin"
 
 			link, err := DialDirect(context.Background(), DialConfig{
 				Device:           f.bob,

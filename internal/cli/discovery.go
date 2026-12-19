@@ -810,7 +810,7 @@ func runJoin(args []string) error {
 	// keeping messages and files. It has to cover both ways a command can
 	// reach this device — its own listener, and the relayed sessions it
 	// serves through a trunk — so it is passed to both below.
-	noExec := fs.Bool("no-exec", false, "refuse remote commands (cmesh exec) from other members; messages and files are still accepted")
+	noExec := fs.Bool("no-exec", false, "refuse remote commands (cmesh exec and run verbs like @cat/@ls) from other members; messages and files are still accepted")
 	// The timeout bounds the APPROVAL WAIT and nothing else. It used to be
 	// wrapped onto the signal context, which is the whole member process's
 	// lifetime — so an approved member was torn down by the deadline and
@@ -1717,7 +1717,7 @@ func runServeDiscovery(args []string) error {
 	verbose := fs.Bool("v", false, "verbose (debug) logging")
 	// The anchor is a member too: without this it accepts remote commands
 	// from every member, like any other.
-	noExec := fs.Bool("no-exec", false, "refuse remote commands (cmesh exec) from members; messages and files are still accepted")
+	noExec := fs.Bool("no-exec", false, "refuse remote commands (cmesh exec and run verbs like @cat/@ls) from members; messages and files are still accepted")
 	if err := fs.Parse(args); err != nil {
 		return ExitError{Code: 2, Err: err}
 	}

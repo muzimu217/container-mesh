@@ -12,11 +12,19 @@
 //	@info            host identity: hostname/OS/arch/uptime/version
 //	@disk [PATH]     filesystem usage for PATH (default /)
 //	@mem             memory summary (Linux: /proc/meminfo)
-//	@cat <FILE>      read one file, cap 64 MiB
-//	@ls [DIR]        directory listing with sizes
+//	@cat <FILE>      read one file from the share root, cap 64 MiB
+//	@ls [DIR]        directory listing under the share root
 //
-// Only approved members can reach these (mTLS pinning); verbs are
-// read-only by construction.
+// Only approved members can reach these (mTLS pinning). Two fences hold
+// beyond that (M5 run-verb guard):
+//
+//   - a member started with --no-exec refuses run sessions too — exit 126,
+//     same shape as the exec refusal. Read-only was the old claim; a read
+//     primitive over the whole filesystem is not read-only in any sense
+//     that matters, so the flag now gates BOTH kinds.
+//   - @cat and @ls read ONLY inside the share root (the same containment
+//     and symlink escape rules `cmesh get` enforces, resolveSharePath).
+//     Absolute paths are refused: @cat /etc/shadow must stay impossible.
 package mesh
 
 import (
@@ -28,7 +36,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -86,12 +93,40 @@ func readRunFrame(br *bufio.Reader) (byte, []byte, error) {
 	return frame[0], frame[1:], nil
 }
 
+// runRefusedMessage names the flag behind the run refusal, same shape and
+// reason as the exec refusal: a --no-exec member accepts no remote
+// commands, built-in verbs included.
+const runRefusedMessage = "run refused: this member does not accept remote commands (it was started with --no-exec)\n"
+
+// runSharePath fences a run verb's path argument into the share root —
+// the same resolveSharePath that `cmesh get` serves through, so a symlink
+// planted in the root pointing at /etc/shadow resolves OUT of it and is
+// refused, and so is an absolute path. An empty share root refuses with
+// the same actionable wording get uses (default-deny).
+func runSharePath(cfg ListenerConfig, requested string) (string, error) {
+	if cfg.ShareRoot == "" {
+		return "", errors.New("mesh: this member shares no files (no --share-root configured)")
+	}
+	return resolveSharePath("run", cfg.ShareRoot, requested)
+}
+
 // receiveRun dispatches a built-in verb. The peer identity is stamped into
-// every log-worthy surface by the caller; verbs themselves are read-only.
+// every log-worthy surface by the caller; verbs are read-only AND fenced
+// (see runSharePath).
 func receiveRun(br *bufio.Reader, st Session, cfg ListenerConfig) error {
 	line, err := readLine(br, maxRunArgv)
 	if err != nil {
 		return err
+	}
+	if cfg.ExecDisabled {
+		// Refused before the request is unpacked, like receiveExec: the
+		// answer does not depend on what was asked.
+		fail := func() {
+			_ = writeRunFrame(st, RunTagErr, []byte(runRefusedMessage))
+			_ = writeRunExit(st, execExitRefused)
+		}
+		fail()
+		return nil
 	}
 	var req RunRequest
 	if err := json.Unmarshal(line, &req); err != nil {
@@ -144,10 +179,14 @@ func receiveRun(br *bufio.Reader, st Session, cfg ListenerConfig) error {
 		}
 	case "@cat":
 		if len(req.Args) == 0 {
-			fail(2, "cat: needs a file path")
+			fail(2, "cat: needs a file path (relative to the share root)")
 			return nil
 		}
-		p := filepath.Clean(req.Args[0])
+		p, perr := runSharePath(cfg, req.Args[0])
+		if perr != nil {
+			fail(1, "cat: "+strings.TrimPrefix(perr.Error(), "mesh: "))
+			return nil
+		}
 		fi, err := os.Stat(p)
 		if err != nil {
 			fail(1, "cat: "+err.Error())
@@ -181,7 +220,12 @@ func receiveRun(br *bufio.Reader, st Session, cfg ListenerConfig) error {
 		if len(req.Args) > 0 {
 			dir = req.Args[0]
 		}
-		ents, err := os.ReadDir(filepath.Clean(dir))
+		rooted, lerr := runSharePath(cfg, dir)
+		if lerr != nil {
+			fail(1, "ls: "+strings.TrimPrefix(lerr.Error(), "mesh: "))
+			return nil
+		}
+		ents, err := os.ReadDir(rooted)
 		if err != nil {
 			fail(1, "ls: "+err.Error())
 			return nil

@@ -95,7 +95,7 @@ func TestGetRefusesSymlinkEscape(t *testing.T) {
 // and ../ climbs are refused before the filesystem is touched.
 func TestGetRefusesAbsolutePathAndTraversal(t *testing.T) {
 	for _, req := range []string{"/etc/passwd", "../../etc/passwd", "sub/../../escape"} {
-		if _, err := resolveSharePath(t.TempDir(), req); err == nil {
+		if _, err := resolveSharePath("get", t.TempDir(), req); err == nil {
 			t.Fatalf("the request %q was accepted", req)
 		}
 	}

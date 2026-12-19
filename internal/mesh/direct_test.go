@@ -71,6 +71,25 @@ func startListener(t *testing.T, f *directFixture) *Listener {
 	return l
 }
 
+// startShareListener is startListener with a share root, for tests that
+// exercise the fenced verbs (@cat/@ls): the root is a fresh temp dir and
+// is returned alongside the listener.
+func startShareListener(t *testing.T, f *directFixture) (*Listener, string) {
+	t.Helper()
+	root := t.TempDir()
+	l, err := NewListener(context.Background(), ListenerConfig{
+		Device:    f.aline,
+		Members:   MemberListAdapter{List: f.members},
+		Addrs:     []string{"127.0.0.1:0"},
+		ShareRoot: root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Close)
+	return l, root
+}
+
 func dialTo(t *testing.T, f *directFixture, eps []string, kind string) *Link {
 	t.Helper()
 	link, err := DialDirect(context.Background(), DialConfig{
@@ -389,12 +408,12 @@ func TestBoundAddrsFiltersWildcard(t *testing.T) {
 // round 52). The handshake cap belongs to readLine, not the session body.
 func TestRunCatStreamsPastHelloLimit(t *testing.T) {
 	f := newDirectFixture(t)
-	l := startListener(t, f)
-	path := filepath.Join(t.TempDir(), "cat-large.txt")
+	l, share := startShareListener(t, f)
 	want := bytes.Repeat([]byte("x"), MaxHelloBytes+1024)
-	if err := os.WriteFile(path, want, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(share, "cat-large.txt"), want, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	path := "cat-large.txt"
 
 	link, err := DialDirect(context.Background(), DialConfig{
 		Device:           f.bob,
