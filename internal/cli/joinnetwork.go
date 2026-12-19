@@ -64,13 +64,22 @@ func networkViewPrefix(label string) string {
 
 // printNetworkSnapshot prints the member view the client holds. label ""
 // keeps the single-network join's historic format.
+//
+// Prints go through stderrSink(), not os.Stderr directly: this function
+// runs inside the RESIDENT member goroutine, which outlives the command
+// that spawned it — and the test fixtures restore os.Stderr while that
+// goroutine is still printing (race-detector report: CI run
+// 50429573206, TestARevokedDeviceIsToldItWasRemoved). stderrSink() is
+// the atomic indirection the rest of the resident print paths already
+// use
+// (discovery.go:2758).
 func printNetworkSnapshot(cl *discovery.Client, dev *identity.Device, label string) {
 	snap := cl.Snapshot()
 	if snap == nil {
 		return
 	}
 	pre := networkViewPrefix(label)
-	fmt.Fprintf(os.Stderr, "%snetwork view v%d: %d member(s)\n", pre, snap.Version, len(snap.Members))
+	fmt.Fprintf(stderrSink(), "%snetwork view v%d: %d member(s)\n", pre, snap.Version, len(snap.Members))
 	for id, mv := range snap.Members {
 		mark := ""
 		if dev != nil && id == dev.ID() {
@@ -84,7 +93,7 @@ func printNetworkSnapshot(cl *discovery.Client, dev *identity.Device, label stri
 		if len(mv.Endpoints) > 0 {
 			eps = "  " + strings.Join(mv.Endpoints, ",")
 		}
-		fmt.Fprintf(os.Stderr, "%s  %-16s %s%s%s\n", pre, id, state, eps, mark)
+		fmt.Fprintf(stderrSink(), "%s  %-16s %s%s%s\n", pre, id, state, eps, mark)
 	}
 }
 
