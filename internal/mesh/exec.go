@@ -192,6 +192,15 @@ func receiveRun(br *bufio.Reader, st Session, cfg ListenerConfig) error {
 			fail(1, "cat: "+err.Error())
 			return nil
 		}
+		if !fi.Mode().IsRegular() {
+			// id=648 section-3 ruling: a directory (or any non-regular
+			// file) must come back as a failure with a reason. Before this
+			// fence, os.Open succeeded on a directory and the read loop
+			// treated EISDIR as a plain read error, silently breaking out
+			// with rc=0 and empty output.
+			fail(1, fmt.Sprintf("cat: %s is not a regular file", req.Args[0]))
+			return nil
+		}
 		if fi.Size() > maxRunCat {
 			fail(1, fmt.Sprintf("cat: %s exceeds %d MiB cap", p, maxRunCat/(1<<20)))
 			return nil
