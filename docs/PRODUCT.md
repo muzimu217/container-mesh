@@ -16,7 +16,7 @@ cmesh 是给容器、服务器和电脑用的轻量自托管组网工具。成�
 
 **操作。** 在可信设备上，用 `cmesh exec` 运行指定程序，终端会显示输出和退出码。如果只想收消息和文件，启动时加上 `--no-exec`。
 
-[安装和组网示例](../README.md#1-安装) · [版本与下载](https://github.com/muzimu217/container-mesh/releases)
+[安装和组网示例](../README.md#快速开始) · [版本与下载](https://github.com/muzimu217/container-mesh/releases)
 
 ## 一个设备，两张网
 
