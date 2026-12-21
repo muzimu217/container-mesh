@@ -93,9 +93,11 @@ import (
 // The reasoning for each number stayed here, because that is where the
 // evidence for it is:
 //
-//   - udpBufferTargetBytes = 7 MiB: quic-go's own
-//     DesiredReceiveBufferSize. The product should not ask for LESS
-//     than the library does.
+//   - udpBufferTargetBytes = 16 MiB: item 4 of the owner's 2026-12-18
+//     ruling (B-9), overriding the 7 MiB the test officer suggested. It
+//     is still more than quic-go's own DesiredReceiveBufferSize.
+//     TestTheBufferTargetIsSixteenMebibytes (udpbuffer_product_test.go)
+//     pins the value.
 //   - udpBufferMinBytes = 4 MiB: a relay record is up to 1 MiB of
 //     plaintext, about 1.4 MB on the wire in the JSON envelope, and the
 //     buffer has to hold THREE of them — the application on the relay

@@ -158,3 +158,78 @@ func TestTheProductReportsTheShortfallOnItsOwnSocket(t *testing.T) {
 			"reason), or the operator still does not know what to look for: %q", msg)
 	}
 }
+
+// TestTheBufferTargetIsSixteenMebibytes pins the VALUE of the request.
+//
+// Item 4 of the owner's 2026-12-18 ruling (B-9) is 16 MiB. Every other
+// test in udpbuffer_test.go and in this file asserts against the
+// CONSTANT (or a lower bound formula), so a revert of the constant to
+// the 7 MiB it replaced leaves all of them green. This one names the
+// number.
+//
+// ★ IT IS THE VALUE, NOT A FORMULA. "The request holds four relay
+// records" is true at 7 MiB as well; only the literal is not.
+//
+// ★ AND IT FOLLOWS THE PRODUCT'S OWN REQUEST, WHERE THE MACHINE CAN
+// TELL. On a machine whose ceiling grants more for 16 MiB than for
+// 7 MiB, the product's function must leave the socket with the 16 MiB
+// grant — there the number in the constant is shown on a real socket. On
+// a machine whose ceiling cannot tell the two requests apart (a CI
+// runner's rmem_max), the value is what is pinned.
+func TestTheBufferTargetIsSixteenMebibytes(t *testing.T) {
+	const ruled = 16 << 20
+	const replaced = 7 << 20
+
+	if udpBufferTargetBytes != ruled {
+		t.Fatalf("★ THE DEFECT: the product asks the kernel for a %d byte UDP buffer; "+
+			"the ruling (2026-12-18, B-9) is %d bytes", udpBufferTargetBytes, ruled)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("the buffer accounting is a Unix convention")
+	}
+
+	// A socket created the way the product creates its listeners, handed
+	// to the product's own function.
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	granted, _ := requestUDPReceiveBuffer(conn)
+
+	ruledGrant := grantOfAnExactRequest(t, ruled)
+	replacedGrant := grantOfAnExactRequest(t, replaced)
+	t.Logf("the product's socket got %d bytes; on this machine a request for %d bytes gets %d "+
+		"and a request for %d bytes gets %d", granted, ruled, ruledGrant, replaced, replacedGrant)
+
+	if ruledGrant == replacedGrant {
+		t.Logf("NOTE: this machine's ceiling grants the same for %d and %d bytes, so it cannot "+
+			"tell the two requests apart — the value pinned above carries the check here",
+			ruled, replaced)
+		return
+	}
+	if granted != ruledGrant {
+		t.Fatalf("★ THE DEFECT: the product's own request left the socket with %d bytes, but on "+
+			"this machine a request for the ruled %d bytes gets %d (the replaced %d bytes "+
+			"gets %d)", granted, ruled, ruledGrant, replaced, replacedGrant)
+	}
+}
+
+// grantOfAnExactRequest reports what this machine's kernel grants a fresh
+// socket that asks for exactly size bytes, read back the way the product
+// reads its own grant.
+func grantOfAnExactRequest(t *testing.T, size int) int {
+	t.Helper()
+	c, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	// Match requestUDPReceiveBuffer's non-fatal handling of SetReadBuffer
+	// errors so a kernel that refuses an oversized request with ENOBUFS
+	// rather than clamping it does not cause a false failure here.
+	if err := c.SetReadBuffer(size); err != nil {
+		t.Logf("a request for a %d byte receive buffer returned: %v", size, err)
+	}
+	return grantedReceiveBufferOf(c)
+}

@@ -65,11 +65,27 @@ import (
 const (
 	// udpBufferTargetBytes is what the product asks the kernel for.
 	//
-	// 7 MiB is quic-go's own DesiredReceiveBufferSize, and the product
-	// should not ask for LESS than the library does: a socket that gets
-	// less than quic-go wants is a socket whose buffer the library's own
-	// logging complains about.
-	udpBufferTargetBytes = 7 << 20
+	// 16 MiB, by item 4 of the owner's 2026-12-18 ruling (B-9: the
+	// anchor's UDP buffers are unified at 16 MiB), overriding the 7 MiB
+	// the test officer suggested.
+	//
+	// ★ THE CEILING IS NOT AN ALLOCATION. A socket buffer size is a limit
+	// on what may be queued, not memory set aside: the kernel allocates
+	// as datagrams arrive and frees them as they are read. Asking for
+	// 16 MiB therefore costs an idle node nothing.
+	//
+	// ★ A SMALLER GRANT IS HANDLED AS IT ALWAYS WAS. The request is a
+	// request: a kernel whose ceiling is lower than the target grants
+	// what the ceiling allows, silently (Linux caps it at
+	// net.core.rmem_max). requestUDPReceiveBuffer reads that grant back,
+	// and a grant below udpBufferMinBytes is reported as a shortfall — a
+	// warning, and the node starts.
+	//
+	// The target is still above quic-go's own DesiredReceiveBufferSize
+	// (7 MiB). Where the kernel grants that much, the library finds the
+	// buffer it wants and leaves it alone; where it does not, the
+	// library's own request is capped the same way as this one.
+	udpBufferTargetBytes = 16 << 20
 
 	// udpBufferMinBytes is the floor the product considers usable.
 	//
