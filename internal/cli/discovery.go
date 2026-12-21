@@ -2650,7 +2650,40 @@ func certRenewFailureAdvice(err error) string {
 // Renewal is idempotent on the anchor: the roster entry is refreshed and
 // the fresh view is pushed to every member.
 func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identity.Device, transport http.RoundTripper) {
-	if cred == nil || dev == nil {
+	if cred == nil {
+		// D-1: a saved-state re-entry brings the device identity back but no
+		// credential, so there is nothing to renew WITH. This branch used to
+		// return silently, and the member ran with renewal quietly off: when
+		// its certificate expired the anchor refused everything and the only
+		// output was announce failures — the real-machine run behind D-1
+		// counted 17,546 of them and not one line saying why. The behavior
+		// is unchanged — the loop still returns, nothing self-heals, renewal
+		// stays off — but the operator now gets the reason and the re-entry
+		// command, through the same stderr logger every other internal
+		// detail takes (level=WARN, so a plain run still shows it). A device
+		// that never joined by credential does not reach this branch: its
+		// caller only starts the loop for a network whose record says it
+		// joined by credential (joinedByCredentialRecord), so the warning
+		// never badgers an invite device for a credential it was never
+		// given.
+		//
+		// The line carries the WHOLE story, the same story the 401 hint
+		// tells: what it costs (the anchor refusing every request with "401
+		// not a member" once the certificate lapses), the way back (the
+		// SAME state directory, which keeps the device key), and the
+		// command. This branch is exactly where that device stands, and
+		// nothing here says the certificate has lapsed YET — the hint only
+		// prints after a 401 arrives — so the warning is the operator's
+		// complete next step, not a pointer to an explanation that has not
+		// happened yet.
+		log().Warn("certificate renewal is disabled: this saved-state re-entry carries no credential",
+			"reason", "the re-entry restores the device identity but no credential, so there is nothing to renew with",
+			"effect", "the certificate runs to its expiry, and the anchor then answers every request with 401 not a member — the device is out of the network until it rejoins",
+			"next", "re-enroll with the SAME state directory and a live credential (the device key is kept):",
+			"recovery", rejoinCommand)
+		return
+	}
+	if dev == nil {
 		return
 	}
 	// expiredNotice is what both exits on an expired credential print,

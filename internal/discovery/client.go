@@ -164,6 +164,16 @@ type ClientConfig struct {
 	// Set it only for a device whose recovery really is the re-enroll
 	// command (one that enrolled with a team credential).
 	JoinedBefore bool
+	// OnAnnounceVerdict is called ONCE per client, after the announce loop
+	// reaches its first membership verdict: any first heartbeat outcome,
+	// success or refusal. The caller sees it strictly AFTER the not-member
+	// hint (NotAMemberHint) has been written for that verdict, so a
+	// subscriber that starts follow-up reporting on this signal can never
+	// overtake the hint the verdict produced. Nil is the normal value:
+	// only a join that runs SEVERAL networks in one process subscribes,
+	// to hold its renewal-off warnings behind every network's first
+	// answer (see runJoinNetworkGroup).
+	OnAnnounceVerdict func()
 	// Logger receives heartbeat and stream outcomes.
 	Logger *slog.Logger
 }
@@ -233,6 +243,11 @@ type Client struct {
 	// Without the gate every heartbeat for the rest of the process's
 	// life would repeat the same paragraph into the log.
 	notMemberHinted atomic.Bool
+
+	// verdictOnce fires OnAnnounceVerdict exactly once: the FIRST heartbeat
+	// outcome is the verdict, and later beats are not new information to a
+	// subscriber that held its reporting back for it.
+	verdictOnce sync.Once
 
 	// stopAnnounce cancels the announce loop's context. The departure
 	// uses it to abort an announce that is in flight, without tearing
@@ -588,6 +603,17 @@ func (c *Client) setStopAnnounce(cancel context.CancelFunc) {
 	c.stopAnnounceMu.Unlock()
 }
 
+// markAnnounceVerdict reports the announce loop's FIRST verdict to
+// OnAnnounceVerdict, once, strictly after the verdict's not-member hint has
+// been written (the hint is printed by the same goroutine before this
+// fires). Later beats never re-fire it.
+func (c *Client) markAnnounceVerdict() {
+	if c.cfg.OnAnnounceVerdict == nil {
+		return
+	}
+	c.verdictOnce.Do(c.cfg.OnAnnounceVerdict)
+}
+
 // Run blocks until ctx is cancelled: heartbeat loop plus snapshot stream,
 // each retrying with failover until the context ends. The first announce
 // fires immediately so a joiner is visible without waiting one period.
@@ -623,6 +649,16 @@ func (c *Client) Run(ctx context.Context) error {
 
 	firstErr := c.Announce(announceCtx)
 	if firstErr != nil {
+		// A device re-entering from a saved configuration (JoinedBefore)
+		// hears the rejoin command on its FIRST not-member refusal, not one
+		// retry later: its membership is already lost, and the fast cadence
+		// exists for joiners still waiting out an approval — not for a
+		// member the anchor no longer recognizes. A first-time joiner keeps
+		// the pre-approval silence (the gate below reads JoinedBefore, which
+		// is false for it).
+		if hint := NotAMemberHint(c.Joined() || c.cfg.JoinedBefore, firstErr); hint != "" && !c.notMemberHinted.Swap(true) {
+			c.log.Warn(hint)
+		}
 		// Non-fatal: the loop keeps trying, and a "not a member" failure is
 		// the expected pre-approval state — the FIRST retry must already be
 		// on the fast cadence so the member becomes visible within seconds
@@ -632,6 +668,7 @@ func (c *Client) Run(ctx context.Context) error {
 		// ~30 s to become dialable).
 		c.log.Warn("first announce failed; retrying", "err", firstErr)
 	}
+	c.markAnnounceVerdict()
 	t := time.NewTicker(announceRetryDelay(c.Joined(), firstErr, c.cfg.Heartbeat))
 	defer t.Stop()
 	for {
@@ -652,8 +689,12 @@ func (c *Client) Run(ctx context.Context) error {
 			// back (R40-1, the recovery-visibility batch with C-4).
 			err := c.Announce(announceCtx)
 			if err != nil {
+				if hint := NotAMemberHint(c.Joined() || c.cfg.JoinedBefore, err); hint != "" && !c.notMemberHinted.Swap(true) {
+					c.log.Warn(hint)
+				}
 				c.log.Warn("recovery announce failed", "err", err)
 			}
+			c.markAnnounceVerdict()
 			t.Reset(announceRetryDelay(c.Joined(), err, c.cfg.Heartbeat))
 		case <-t.C:
 			err := c.Announce(announceCtx)
@@ -685,6 +726,7 @@ func (c *Client) Run(ctx context.Context) error {
 			// budget is shared per egress address. Once joined, the
 			// heartbeat cadence carries endpoint freshness and transient
 			// failures do not accelerate it.
+			c.markAnnounceVerdict()
 			t.Reset(announceRetryDelay(c.Joined(), err, c.cfg.Heartbeat))
 		}
 	}

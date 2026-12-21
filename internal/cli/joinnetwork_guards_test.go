@@ -42,8 +42,10 @@ func TestRefuseSharedIdentityKeepsOneKeyPerNetwork(t *testing.T) {
 	}
 
 	// Re-entry must compare the actual identity before opening discovery.
+	// The verdict ledger arguments stay nil: every case below fails before
+	// a discovery client exists, so nothing announces and nothing waits.
 	joinBeta := func() error {
-		return runJoinNetworkGroup(t.Context(), root, joinNetworkSpec{Name: "beta"}, pass, joinAnnounceOpts{}, true)
+		return runJoinNetworkGroup(t.Context(), root, joinNetworkSpec{Name: "beta"}, pass, joinAnnounceOpts{}, true, nil, nil)
 	}
 	if err := joinBeta(); err == nil || !strings.Contains(err.Error(), "needs the device identity") {
 		t.Fatalf("re-entry without a device must fail before discovery: %v", err)

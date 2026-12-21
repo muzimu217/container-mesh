@@ -278,12 +278,41 @@ func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSp
 	}
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
+	// The renewal-off warning a bare re-entry prints (D-1) is held behind
+	// EVERY network's first announce verdict, not just its own. The anchor's
+	// not-member hint and this warning both end in the same rejoin command,
+	// and the operator reading the first lines of a restart must get the
+	// hint's full recovery paragraph before any summary line that repeats
+	// the command: the hint is printed inside the announce loop BEFORE its
+	// verdict fires OnAnnounceVerdict (same goroutine, same order), so
+	// waiting for all verdicts here puts every renewal-off warning strictly
+	// after every hint. A network that fails before it has a client never
+	// sends a verdict; the fail-fast cancel below closes the wait through
+	// its own select so nothing is left blocking.
+	verdicts := make(chan struct{}, len(specs))
+	allVerdicts := make(chan struct{})
+	go func() {
+		defer close(allVerdicts)
+		for i := 0; i < len(specs); i++ {
+			select {
+			case <-verdicts:
+			case <-runCtx.Done():
+				return
+			}
+		}
+	}()
+	notifyVerdict := func() {
+		select {
+		case verdicts <- struct{}{}:
+		default:
+		}
+	}
 	// One result per group, including success. A separate completion signal
 	// could win the select while the last error was still buffered.
 	results := make(chan error, len(specs))
 	for _, spec := range specs {
 		go func(spec joinNetworkSpec) {
-			results <- runJoinNetworkGroup(runCtx, root, spec, pass, opts, noExec)
+			results <- runJoinNetworkGroup(runCtx, root, spec, pass, opts, noExec, notifyVerdict, allVerdicts)
 		}(spec)
 	}
 	var firstErr error
@@ -340,7 +369,13 @@ func joinedByCredentialRecord(network, savedEntry string) bool {
 // process: entry (credential enrollment or saved-configuration re-entry),
 // discovery client, view reporting, and the graceful leave. It returns only
 // when the context ends — a member is resident — or with an entry failure.
-func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool) error {
+//
+// notifyAnnounceVerdict / allAnnounceVerdicts are the shared-process
+// announcement ledger (see runJoinMultiNetwork): this network reports its
+// announce loop's first verdict through the callback, and a re-entry with
+// no credential holds its renewal-off warning behind ALL networks' first
+// verdicts so it can never overtake a sibling's not-member hint.
+func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool, notifyAnnounceVerdict func(), allAnnounceVerdicts <-chan struct{}) error {
 	label := spec.Name
 	if label == "" {
 		label = defaultNetworkName
@@ -468,6 +503,7 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		AllowPrivateDiscovery: discoveryAllowPrivate(),
 		Logger:                setupLogging(false),
 		JoinedBefore:          joinedByCredentialRecord(spec.Name, savedEntry),
+		OnAnnounceVerdict:     notifyAnnounceVerdict,
 	}))
 	if err != nil {
 		return fmt.Errorf("network %s: %w", label, err)
@@ -503,8 +539,33 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 	var trunk memberTrunk
 	defer trunk.stopAndWait(stopRun)
 	go func() { _ = cl.Run(runCtx) }()
+	// The loop starts on a re-entry WITHOUT a credential too, when this
+	// network's record says it joined by one: the saved state keeps the
+	// device, but nothing renews its certificate, and the loop's nil branch
+	// is where the operator hears that (D-1). The record decides — not the
+	// credential alone — because an invite device never had one, and the
+	// loop has never run for it.
+	//
+	// The nil-credential branch's warning waits for EVERY network's first
+	// announce verdict (allAnnounceVerdicts) instead of printing the moment
+	// the goroutine starts. The warning ends in the same rejoin command the
+	// anchor's not-member hint hands over, and a lapsed sibling's hint is
+	// the line that says WHY — dropped first, the warning would fill the
+	// operator's screen with the command alone and bury the hint it came
+	// from. A network with a credential starts the loop immediately: its
+	// first beat is an expiry check, and holding that behind a verdict
+	// would only delay it.
 	if credJoined != nil {
 		go certRenewLoop(runCtx, credJoined, dev, enrollTransport())
+	} else if joinedByCredentialRecord(label, savedEntry) {
+		go func() {
+			select {
+			case <-allAnnounceVerdicts:
+			case <-runCtx.Done():
+				return
+			}
+			certRenewLoop(runCtx, nil, dev, enrollTransport())
+		}()
 	}
 
 	gracefulLeave := func() {
