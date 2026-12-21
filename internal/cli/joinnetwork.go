@@ -310,6 +310,32 @@ func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSp
 	return firstErr
 }
 
+// joinedByCredentialRecord says whether a device re-entering a network from
+// its saved configuration is one the re-enroll command brings back — a
+// device that enrolled with a team credential.
+//
+// The answer decides whether the discovery client may read a 401
+// not-member as a LOST membership and print the rejoin command, or must
+// keep reading it as the pre-approval wait. Wrong one way, a device whose
+// certificate lapsed while it was offline restarts into 401s with no next
+// step. Wrong the other way, an invite device waiting for approval is told
+// to fetch a credential it was never given. So the record decides, not a
+// guess:
+//
+//   - a NAMED network joins by credential only (its --network value is a
+//     credential or a bare re-entry), so its saved configuration — which
+//     carries no marker — is a credential record by construction;
+//   - the default network has two ways in, and its saved configuration
+//     says which: the credential marker or, for a file written before the
+//     raw string was scrubbed, the credential itself. Anything else (an
+//     invite, or nothing recorded) is not a credential record.
+func joinedByCredentialRecord(network, savedEntry string) bool {
+	if network != "" && network != defaultNetworkName {
+		return true
+	}
+	return savedEntry == credentialMarker || looksLikeCredential(savedEntry)
+}
+
 // runJoinNetworkGroup is ONE network's member lifecycle inside the shared
 // process: entry (credential enrollment or saved-configuration re-entry),
 // discovery client, view reporting, and the graceful leave. It returns only
@@ -340,6 +366,13 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 	var inv discovery.Invite
 	var dev *identity.Device
 	var credJoined *credential.Credential
+	// savedEntry is the saved configuration's record of HOW this device
+	// joined (the credential marker, or an invite). A re-entry writes the
+	// configuration back, and it used to write it back WITHOUT that record:
+	// the first restart of a default-network member erased the marker, and
+	// the next one could no longer tell a credential device from an
+	// invite device (joinedByCredentialRecord needs exactly that).
+	var savedEntry string
 	if spec.hasEntry() {
 		credStr, err := resolveCredentialFrom(spec.Cred, spec.CredFile, false)
 		if err != nil {
@@ -372,6 +405,16 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		fmt.Fprintf(os.Stderr, "[%s] enrolled as device %s\n", label, dev.ID())
 		inv = inviteFromCredential(cred)
 		credJoined = cred
+		// Record HOW this network was entered, the same mark the legacy
+		// join writes: without it the saved configuration carries an empty
+		// invite, and the first bare re-entry of a default network joined
+		// as `--network default=<credential>` loses the credential record —
+		// joinedByCredentialRecord then answers false, and a member back
+		// from an outage longer than its certificate sits in silent 401s
+		// instead of the rejoin command. Writing it for a named network is
+		// harmless: named networks are credential records by construction
+		// (joinedByCredentialRecord answers true before it reads this).
+		savedEntry = credentialMarker
 	} else {
 		// Re-enter from the saved configuration: the identity and the
 		// account/anchor record the FIRST join left behind.
@@ -399,6 +442,7 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		if err != nil {
 			return fmt.Errorf("network %s: saved join configuration is unusable: %w", label, err)
 		}
+		savedEntry = cfg.Invite
 		// A bare restart must not relax the policy saved for this network.
 		noExec = noExec || cfg.NoExec
 		if spec.TrunkEndpoint == "" && (cfg.TrunkEndpoint != "" || cfg.TrunkID != "") {
@@ -423,6 +467,7 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 		AllowLocalDiscovery:   discoveryAllowLocal(),
 		AllowPrivateDiscovery: discoveryAllowPrivate(),
 		Logger:                setupLogging(false),
+		JoinedBefore:          joinedByCredentialRecord(spec.Name, savedEntry),
 	}))
 	if err != nil {
 		return fmt.Errorf("network %s: %w", label, err)
@@ -435,6 +480,7 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 	// Persisted only after every check passed (review F9): a failed join
 	// must not leave a config file that looks approved.
 	if _, err := saveDiscoveryConfig(dir, discoveryConfig{
+		Invite:         savedEntry,
 		AccountID:      string(inv.AccountID),
 		AccountPub:     inv.AccountPub,
 		DiscoveryAddrs: inv.DiscoveryAddrs,

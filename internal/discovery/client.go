@@ -147,6 +147,23 @@ type ClientConfig struct {
 	// loopback and link-local ranges are allowed, while the reserved and
 	// documentation ranges stay refused.
 	AllowPrivateDiscovery bool
+	// JoinedBefore says this device already joined this network in an
+	// EARLIER process (a saved join configuration put it back) and that its
+	// way back from a lost membership is the re-enroll command NotAMemberHint
+	// names.
+	//
+	// A fresh process starts with Joined() false, and a device whose
+	// certificate lapsed while it was offline never sees it turn true: the
+	// node drops a lapsed certificate from every view it pushes. Without
+	// this flag that device reads as "never joined", the hint stays gated
+	// off, and the operator gets 401s with no next step — the one case the
+	// hint was written for.
+	//
+	// Leave it false for a first-time joiner: there a not-member answer is
+	// the normal pre-approval wait, and a hint would fire on every joiner.
+	// Set it only for a device whose recovery really is the re-enroll
+	// command (one that enrolled with a team credential).
+	JoinedBefore bool
 	// Logger receives heartbeat and stream outcomes.
 	Logger *slog.Logger
 }
@@ -646,7 +663,12 @@ func (c *Client) Run(ctx context.Context) error {
 				// than the renewal window). The generic "announce failed"
 				// line says nothing about recovery; the hint names the
 				// one command that re-enrolls the SAME device key. Once.
-				if hint := NotAMemberHint(c.Joined(), err); hint != "" && !c.notMemberHinted.Swap(true) {
+				//
+				// JoinedBefore counts as joined here: a device re-entering
+				// from a saved configuration was a member before this
+				// process existed, and a lapsed certificate keeps
+				// Joined() false for the whole process.
+				if hint := NotAMemberHint(c.Joined() || c.cfg.JoinedBefore, err); hint != "" && !c.notMemberHinted.Swap(true) {
 					c.log.Warn(hint)
 				}
 				c.log.Warn("announce failed", "err", err)

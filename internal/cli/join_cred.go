@@ -25,6 +25,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,21 @@ import (
 // enrollTimeout bounds one enrollment attempt. The node is right there on
 // the network; a minute is generous.
 const enrollTimeout = 60 * time.Second
+
+// The two ways an enrollment ends without a certificate, as sentinels a
+// caller classifies with errors.Is. The message text did not change; what
+// changed is that the renewal loop does not have to read this file's own
+// wording back out of the error to tell "no node answered" from "a node
+// said no". The two ask different things of the operator, and a match on
+// wording hands out the wrong advice the moment a message is reworded.
+var (
+	// errEnrollRefused: a node answered, and the answer was no. The node's
+	// reason follows the colon.
+	errEnrollRefused = errors.New("enrollment refused")
+	// errEnrollUnreachable: no node gave an enrollment answer at all. What
+	// followed the last address tried follows the colon.
+	errEnrollUnreachable = errors.New("could not enroll at the discovery node")
+)
 
 // enrollWithCredential admits this device at the discovery node.
 //
@@ -200,12 +216,12 @@ func enrollWithCredentialUsing(ctx context.Context, cred *credential.Credential,
 		}
 		// The node answered with a reason — that is the verdict, not a
 		// transport problem: trying the next address would only repeat it.
-		return fmt.Errorf("enrollment refused: %s", res.Message)
+		return fmt.Errorf("%w: %s", errEnrollRefused, res.Message)
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("no discovery address in the credential answered")
 	}
-	return fmt.Errorf("could not enroll at the discovery node: %w", lastErr)
+	return fmt.Errorf("%w: %w", errEnrollUnreachable, lastErr)
 }
 
 // ensureDeviceIdentity returns the device identity, creating it when the

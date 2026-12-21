@@ -2553,6 +2553,69 @@ func certRenewInterval(credentialRemaining time.Duration) time.Duration {
 	return interval
 }
 
+// rejoinCommand is the one command that brings a device back after its
+// certificate lapsed or its credential stopped working: the SAME state
+// directory keeps the device key, so the anchor refreshes the entry it
+// already holds instead of admitting a stranger. Only the SHAPE is printed —
+// the credential itself is the network's front door and never goes to a log.
+const rejoinCommand = "cmesh join --state <dir> --cred-file <credential>"
+
+// rejoinWithNewCredential ends both terminal notices: an expired and a
+// revoked credential are both beyond renewing, and in both cases the way
+// back is a NEW credential under the same device key.
+const rejoinWithNewCredential = "  To rejoin with a NEW credential (same state directory keeps this device key):\n" +
+	"    " + rejoinCommand + "\n"
+
+// certRenewFailureAdvice names WHY one renewal failed, in the category the
+// operator acts on, and what to run next.
+//
+// THE LINE IT REPLACED. Every failure that was neither an expired nor a
+// revoked credential printed "certificate renewal failed (%v); will retry"
+// and nothing else. The raw error names an address or carries the node's
+// sentence verbatim, but it does not say which of two very different
+// situations the device is in, and it never said what to run:
+//
+//   - no node ANSWERED (the node is down, or this device lost its path to
+//     it): nothing is wrong with the credential, the loop's own retry is
+//     the recovery, and the device stays a member until its CURRENT
+//     certificate lapses;
+//   - a node ANSWERED NO: the credential or the roster is the problem, and
+//     retrying is not what fixes it — the owner is. A full quota is called
+//     out on its own because since the same-key carve-out it can only mean
+//     the node no longer holds this device on the roster.
+//
+// The category comes from the sentinel enrollWithCredentialUsing wraps into
+// the error (errors.Is), not from reading the message back; only the node's
+// own refusal reason is matched by its wording, because the node is another
+// process and that sentence is all it sends.
+func certRenewFailureAdvice(err error) string {
+	var cause, next string
+	switch {
+	case errors.Is(err, errEnrollUnreachable):
+		cause = "the discovery node did not answer (this device cannot reach it, or the node is not running)"
+		next = "the renewal retries on its own, and this device stays a member until its current certificate lapses; " +
+			"check the path with cmesh doctor. If the device drops out with 401 before the node is back, " +
+			"re-enroll with the SAME state directory:"
+	case errors.Is(err, errEnrollRefused):
+		reason := strings.TrimPrefix(err.Error(), "enrollment refused: ")
+		if strings.HasPrefix(reason, "credential quota exhausted") {
+			cause = "the credential's device quota is full: the node no longer holds this device on its roster, " +
+				"so the renewal counts as a new device"
+			next = "ask the account owner for a credential with a free slot (cmesh cred create --disc host:port --max-devices <count>), " +
+				"then re-enroll with the SAME state directory:"
+		} else {
+			cause = "the discovery node refused the renewal: " + reason
+			next = "that refusal is the account owner's to fix; once it is, re-enroll with the SAME state directory:"
+		}
+	default:
+		cause = "the enrollment did not complete for a reason this device cannot classify (see the error above)"
+		next = "if it keeps failing, re-enroll with the SAME state directory:"
+	}
+	return "  cause: " + cause + "\n" +
+		"  next:  " + next + "\n" +
+		"    " + rejoinCommand + "\n"
+}
+
 // certRenewLoop re-enrolls this device before its certificate lapses.
 //
 // The certificate's lifetime used to be the whole membership: when it
@@ -2590,13 +2653,19 @@ func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identi
 	if cred == nil || dev == nil {
 		return
 	}
+	// expiredNotice is what both exits on an expired credential print,
+	// whether the clock is found to have passed before an attempt or by
+	// one. It names the next step: the membership ends with the current
+	// certificate, and only a NEW credential under the same device key
+	// brings the device back.
+	expiredNotice := fmt.Sprintf("credential expired at %s; this device's membership ends when its certificate lapses\n%s",
+		cred.Public.ExpiresAt.UTC().Format(time.RFC3339), rejoinWithNewCredential)
 	for {
 		remaining := time.Until(cred.Public.ExpiresAt)
 		if remaining <= 0 {
 			// The credential is over. The current certificate still works
 			// until IT lapses; nothing can extend it past its authority.
-			fmt.Fprintf(os.Stderr, "credential expired at %s; this device's membership ends when its certificate lapses\n",
-				cred.Public.ExpiresAt.UTC().Format(time.RFC3339))
+			fmt.Fprint(os.Stderr, expiredNotice)
 			return
 		}
 		interval := certRenewInterval(remaining)
@@ -2625,18 +2694,18 @@ func certRenewLoop(ctx context.Context, cred *credential.Credential, dev *identi
 			// one line the operator needs. Any other failure is worth a
 			// retry.
 			if time.Until(cred.Public.ExpiresAt) <= 0 {
-				fmt.Fprintf(os.Stderr, "credential expired at %s; this device's membership ends when its certificate lapses\n",
-					cred.Public.ExpiresAt.UTC().Format(time.RFC3339))
+				fmt.Fprint(os.Stderr, expiredNotice)
 				return
 			}
 			if strings.Contains(err.Error(), "has been revoked") {
 				fmt.Fprintf(os.Stderr, "certificate renewal stopped: %v\n"+
-					"  this credential was revoked by the owner, so this device cannot renew its certificate.\n"+
-					"  To rejoin with a NEW credential (same state directory keeps this device key):\n"+
-					"    cmesh join --state <dir> --cred-file <credential>\n", err)
+					"  this credential was revoked by the owner, so this device cannot renew its certificate.\n%s", err, rejoinWithNewCredential)
 				return
 			}
-			fmt.Fprintf(os.Stderr, "certificate renewal failed (%v); will retry\n", err)
+			// Anything else gets another attempt — and the operator gets the
+			// category and the command, because the raw error alone did not
+			// say whether to wait for the node or to call the owner.
+			fmt.Fprintf(os.Stderr, "certificate renewal failed (%v); will retry\n%s", err, certRenewFailureAdvice(err))
 			select {
 			case <-ctx.Done():
 				return
