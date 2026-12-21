@@ -97,8 +97,9 @@ func newCLIRelayFixture(t *testing.T) *cliRelayFixture {
 		time.Sleep(50 * time.Millisecond)
 	}
 
+	transport, heartbeat := heartbeatWitness(meshDiscoveryTestTransport(t, base))
 	oldTransport := discoveryClientTransportHook
-	discoveryClientTransportHook = meshDiscoveryTestTransport(t, base)
+	discoveryClientTransportHook = transport
 	t.Cleanup(func() { discoveryClientTransportHook = oldTransport })
 	logicalDiscAddr := "mesh.example:" + strings.TrimPrefix(discAddr, "127.0.0.1:")
 
@@ -128,7 +129,11 @@ func newCLIRelayFixture(t *testing.T) *cliRelayFixture {
 		joined <- Run([]string{"join", "--state", joinerDir,
 			"--device-passphrase", pass, "--once", "--timeout", "30s", strings.TrimSpace(invite)})
 	}()
-	time.Sleep(500 * time.Millisecond)
+	// The joiner must be WAITING at the anchor — refused as a non-member —
+	// before the approval below is issued, or the join takes the path of a
+	// device that is already a member at its first contact, which is not the
+	// shape this fixture builds.
+	waitForJoinHeartbeat(t, heartbeat, joined)
 	joinerDev := loadJoinerDevice(t, joinerDir, pass)
 	captureStdout(t, func() {
 		if err := Run([]string{"account", "authorize", "--state", ownerDir,

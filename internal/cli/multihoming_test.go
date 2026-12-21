@@ -248,6 +248,31 @@ func captureRunOK(t *testing.T, what string, args []string) string {
 	})
 }
 
+// joinRun is one resident join this test starts through goJoin.
+//
+// done is CLOSED when the join's Run has returned, never sent to: a closed
+// channel can be received from any number of times, so the test body and
+// the cleanup's drain both see the same return of the same join. The
+// buffered one-shot channel this replaces could be received exactly once —
+// the body took the multi-network join's result, and the drain then waited
+// on the emptied channel until its whole budget had gone, with nothing left
+// to arrive. err is written before done is closed and read only after.
+type joinRun struct {
+	done chan struct{}
+	err  error
+}
+
+// outcome reports without blocking whether the join has returned, and
+// carries its error once it has.
+func (j *joinRun) outcome() (ended bool, err error) {
+	select {
+	case <-j.done:
+		return true, j.err
+	default:
+		return false, nil
+	}
+}
+
 func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 	anchorA := startMultiNetAnchor(t, "mesh.example")
 	anchorB := startMultiNetAnchor(t, "mesh2.example")
@@ -276,7 +301,7 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 	// each its own context so a phase can be ended without the others.
 	var lifeMu sync.Mutex
 	var lifeCancels []context.CancelFunc
-	var joinDones []<-chan error
+	var joinDones []*joinRun
 	oldLife := joinLifetimeHook
 	joinLifetimeHook = func() (context.Context, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -285,13 +310,16 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 		lifeMu.Unlock()
 		return ctx, cancel
 	}
-	goJoin := func(args []string) <-chan error {
-		done := make(chan error, 1)
+	goJoin := func(args []string) *joinRun {
+		run := &joinRun{done: make(chan struct{})}
 		lifeMu.Lock()
-		joinDones = append(joinDones, done)
+		joinDones = append(joinDones, run)
 		lifeMu.Unlock()
-		go func() { done <- Run(args) }()
-		return done
+		go func() {
+			run.err = Run(args)
+			close(run.done)
+		}()
+		return run
 	}
 	stopAllJoins := func() {
 		lifeMu.Lock()
@@ -306,14 +334,27 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 		joinLifetimeHook = oldLife
 		stopAllJoins()
 		lifeMu.Lock()
-		dones := append([]<-chan error(nil), joinDones...)
+		dones := append([]*joinRun(nil), joinDones...)
 		joinDones = nil
 		lifeMu.Unlock()
-		deadline := time.Now().Add(20 * time.Second)
-		for _, done := range dones {
+		// The budget starts here, at the drain, and no join's lifetime is
+		// cancelled later than this point: the ones the test body stopped
+		// were cancelled earlier and have had longer, the rest are
+		// cancelled by the stopAllJoins right above. Every join this test
+		// started is in dones — the member machines, whose result the body
+		// never takes, and the multi-network joins, whose result it does.
+		drainBudget := 20 * time.Second
+		deadline := time.Now().Add(drainBudget)
+		for i, run := range dones {
 			select {
-			case <-done:
+			case <-run.done:
 			case <-time.After(time.Until(deadline)):
+				// A join that outlives its cancelled lifetime outlives the
+				// fixtures too — the transport hook, the anchors, the state
+				// directories. Walking away here without a word hid exactly
+				// that: the test passed with a member still running behind it.
+				t.Errorf("drain: join %d of %d did not return within %s of its "+
+					"lifetime being cancelled", i+1, len(dones), drainBudget)
 				return
 			}
 		}
@@ -321,15 +362,13 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 
 	// waitFor polls cond until it holds; a join named in failOn that ENDS
 	// early aborts the wait with its error instead of burning the budget.
-	waitFor := func(what string, budget time.Duration, failOn []<-chan error, cond func() bool) {
+	waitFor := func(what string, budget time.Duration, failOn []*joinRun, cond func() bool) {
 		t.Helper()
 		deadline := time.Now().Add(budget)
 		for time.Now().Before(deadline) {
-			for _, done := range failOn {
-				select {
-				case err := <-done:
+			for _, run := range failOn {
+				if ended, err := run.outcome(); ended {
 					t.Fatalf("%s: a join ended early: %v", what, err)
-				default:
 				}
 			}
 			if cond() {
@@ -400,7 +439,7 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 	}
 
 	waitFor("the two group identities to be created", 30*time.Second,
-		[]<-chan error{xJoin}, func() bool {
+		[]*joinRun{xJoin}, func() bool {
 			_, errA := os.Stat(filepath.Join(groupDir("a"), "device.json"))
 			_, errB := os.Stat(filepath.Join(groupDir("b"), "device.json"))
 			return errA == nil && errB == nil
@@ -412,7 +451,7 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 	}
 
 	waitFor("both networks' views to carry two online members", 120*time.Second,
-		[]<-chan error{xJoin}, func() bool {
+		[]*joinRun{xJoin}, func() bool {
 			doc, err := runStatusMultiJSON(t, root)
 			if err != nil {
 				return false
@@ -595,7 +634,7 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 			leg.target.String(),
 		})
 		waitFor("the message to arrive at the network "+leg.name+" member", 15*time.Second,
-			[]<-chan error{xJoin}, func() bool {
+			[]*joinRun{xJoin}, func() bool {
 				msgMu.Lock()
 				defer msgMu.Unlock()
 				for _, m := range arrived {
@@ -661,8 +700,8 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 	// both networks from the saved per-network configurations.
 	stopAllJoins()
 	select {
-	case err := <-xJoin:
-		if err != nil {
+	case <-xJoin.done:
+		if err := xJoin.err; err != nil {
 			t.Fatalf("the multi-network join ended with an error on shutdown: %v", err)
 		}
 	case <-time.After(25 * time.Second):
@@ -674,7 +713,7 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 
 	xJoin2 := goJoin([]string{"join", "--state", root, "--device-passphrase", multiNetPass})
 	waitFor("the bare rejoin to put this machine back online in BOTH networks", 120*time.Second,
-		[]<-chan error{xJoin2}, func() bool {
+		[]*joinRun{xJoin2}, func() bool {
 			doc, err := runStatusMultiJSON(t, root)
 			if err != nil {
 				return false
@@ -691,8 +730,8 @@ func TestMultiNetworkOneProcessTwoGroupsOutbound(t *testing.T) {
 		})
 	stopAllJoins()
 	select {
-	case err := <-xJoin2:
-		if err != nil {
+	case <-xJoin2.done:
+		if err := xJoin2.err; err != nil {
 			t.Fatalf("the bare rejoin ended with an error on shutdown: %v", err)
 		}
 	case <-time.After(25 * time.Second):

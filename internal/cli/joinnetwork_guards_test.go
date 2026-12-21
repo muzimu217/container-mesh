@@ -155,15 +155,45 @@ func TestMultiNetworkJoinRejectsServingFlags(t *testing.T) {
 // rejection must cancel the sibling that DID join (bounded graceful leave)
 // and surface the rejection as the join's error.
 func TestMultiNetworkJoinFailsFastWhenOneNetworkCannotEnroll(t *testing.T) {
+	// The failing anchor below holds its refusal until the healthy sibling's
+	// join narration shows up, and that narration goes to os.Stderr. The
+	// capture is installed before the anchors, so its cleanup runs after
+	// theirs: os.Stderr is put back only once the anchors are closed.
+	live := newLiveStderr(t)
 	// The healthy network: a real anchor with auto-approval.
 	okAnchor := startMultiNetAnchor(t, "ok.example")
 	// The failing network: reachable discovery, but enrollment is rejected
-	// AFTER a delay, so the healthy network joins FIRST and then gets
-	// cancelled — the fail-fast cancel of an already-joined sibling is the
+	// only once the healthy network has JOINED, and the sibling is cancelled
+	// right after — the fail-fast cancel of an already-joined sibling is the
 	// half this guard exists to pin.
+	//
+	// "Joined" is the sibling's own report of its first verified view —
+	// runJoinNetworkGroup prints siblingJoined the moment cl.Joined() turns
+	// true — and not its saved config: the config is written before the
+	// sibling's client starts, and a refusal landing in between cancels a
+	// sibling that holds no view yet, which takes the other branch of its
+	// loop, the one without the graceful leave.
+	//
+	// The budget is the same allowance the test gives the sibling's saved
+	// config further down, and it stays under enrollTimeout (60s): the joiner
+	// has to receive the anchor's refusal, not its own request timing out.
 	badAnchor := startMultiNetAnchor(t, "bad.example")
+	const siblingJoined = "[ok] in the network: this device is a member"
+	const siblingJoinBudget = 30 * time.Second
+	// refusedAfterJoin carries the handler's one verdict — whether the
+	// sibling's line was there when it refused — to the test, which reads it
+	// only after the join has returned.
+	refusedAfterJoin := make(chan bool, 1)
 	badAnchor.srv.SetEnrollHandler(func(req discovery.EnrollRequest) discovery.EnrollResponse {
-		time.Sleep(1500 * time.Millisecond) // let the healthy sibling join first
+		deadline := time.Now().Add(siblingJoinBudget)
+		for !strings.Contains(live.String(), siblingJoined) && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		sawJoin := strings.Contains(live.String(), siblingJoined)
+		select {
+		case refusedAfterJoin <- sawJoin:
+		default:
+		}
 		return discovery.EnrollResponse{OK: false, Message: "guard: enrollment refused by test"}
 	})
 	// Production keeps the egress policy; a test that opts into loopback
@@ -194,7 +224,7 @@ func TestMultiNetworkJoinFailsFastWhenOneNetworkCannotEnroll(t *testing.T) {
 	// The healthy network DID join: its group identity and saved config
 	// land on disk before the cancellation tears it back down.
 	groupDir := filepath.Join(root, "groups", "ok")
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(siblingJoinBudget)
 	joined := false
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(filepath.Join(groupDir, "discovery.json")); err == nil {
@@ -217,6 +247,18 @@ func TestMultiNetworkJoinFailsFastWhenOneNetworkCannotEnroll(t *testing.T) {
 		}
 	case <-time.After(90 * time.Second):
 		t.Fatal("the multi-network join hung past its fail-fast budget")
+	}
+	// The refusal was ordered behind the sibling's join: when the cancel
+	// reached the healthy network, its member held a verified view.
+	select {
+	case behind := <-refusedAfterJoin:
+		if !behind {
+			t.Fatalf("the enrollment refusal was not ordered behind the healthy sibling's join: "+
+				"its join did not report a verified view (%q) within %s, so the cancel did not "+
+				"provably reach a joined member", siblingJoined, siblingJoinBudget)
+		}
+	default:
+		t.Fatal("the failing anchor's enrollment handler never recorded how it refused")
 	}
 	if elapsed := time.Since(started); elapsed > 90*time.Second {
 		t.Fatalf("fail-fast did not bound the run: %v", elapsed)

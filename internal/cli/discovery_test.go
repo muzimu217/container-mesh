@@ -128,6 +128,70 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+// heartbeatWitness wraps a fixture transport's HTTP leg so a test can see a
+// joiner's first heartbeat: the returned channel is signalled once the first
+// POST to /mesh/register has completed its round trip. It is buffered by one,
+// so every heartbeat after the first is dropped.
+//
+// That answer is the one observable moment of a PENDING joiner. The anchor
+// refuses a non-member at both of its gates — the register and the members
+// stream, which is rejected before the upgrade — so a joiner that is waiting
+// for its approval holds no stream and has no snapshot. Its heartbeat is all
+// it produces, and an approval test has to see that heartbeat before it
+// issues the approval: an approval that lands first puts the join on the
+// other product path, the one where the device is already a member at its
+// first contact.
+func heartbeatWitness(tr discoveryClientTransport) (discoveryClientTransport, <-chan struct{}) {
+	first := make(chan struct{}, 1)
+	if tr.httpClient == nil {
+		return tr, first
+	}
+	hc := *tr.httpClient
+	inner := hc.Transport
+	if inner == nil {
+		inner = http.DefaultTransport
+	}
+	hc.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		resp, err := inner.RoundTrip(r)
+		if r.Method == http.MethodPost && r.URL.Path == "/mesh/register" {
+			select {
+			case first <- struct{}{}:
+			default:
+			}
+		}
+		return resp, err
+	})
+	tr.httpClient = &hc
+	return tr, first
+}
+
+// joinHeartbeatBudget bounds the wait for a joiner's first heartbeat. It is
+// a wait bound, never a measured duration: the wait returns the moment the
+// heartbeat is answered.
+const joinHeartbeatBudget = 10 * time.Second
+
+// waitForJoinHeartbeat returns once the joiner's first heartbeat has been
+// answered by the anchor.
+//
+// The join saves its configuration before its client starts, and the client's
+// first heartbeat fires immediately at start, so this one moment covers both
+// halves of what the old fixed grace allowed time for ("save its config and
+// start announcing"). The join has no approval yet, so it cannot legitimately
+// return while this wait is running: if it does, its error is the finding.
+func waitForJoinHeartbeat(t *testing.T, heartbeat <-chan struct{}, joined <-chan error) {
+	t.Helper()
+	select {
+	case <-heartbeat:
+	case err := <-joined:
+		t.Fatalf("the join ended before any approval was issued (it has to be pending "+
+			"at the anchor first): %v", err)
+	case <-time.After(joinHeartbeatBudget):
+		t.Fatalf("the anchor did not answer the joiner's first heartbeat within %s "+
+			"(the joiner has to be pending at the anchor before the approval is issued)",
+			joinHeartbeatBudget)
+	}
+}
+
 func mustRun(t *testing.T, args ...string) string {
 	t.Helper()
 	out := captureStdout(t, func() {
@@ -181,8 +245,9 @@ func TestMeshBootstrapApprovalFlow(t *testing.T) {
 	// The invite must carry the public logical origin that production accepts.
 	// Test-only transports route that origin to the in-process listener without
 	// weakening normalizeBaseURL or teaching production code to trust loopback.
+	transport, heartbeat := heartbeatWitness(meshDiscoveryTestTransport(t, base))
 	oldTransport := discoveryClientTransportHook
-	discoveryClientTransportHook = meshDiscoveryTestTransport(t, base)
+	discoveryClientTransportHook = transport
 	t.Cleanup(func() { discoveryClientTransportHook = oldTransport })
 	logicalDiscAddr := "mesh.example:" + strings.TrimPrefix(discAddr, "127.0.0.1:")
 
@@ -216,9 +281,11 @@ func TestMeshBootstrapApprovalFlow(t *testing.T) {
 			"--once", "--timeout", "30s", strings.TrimSpace(invite)})
 	}()
 
-	// Give the joiner a moment to save its config and start announcing, then
-	// run the approval on the owner machine: authorize the remote key.
-	time.Sleep(500 * time.Millisecond)
+	// The joiner must be WAITING at the anchor — refused as a non-member —
+	// before the approval is issued, or this is no longer the approval story
+	// the test exists for. Then run the approval on the owner machine:
+	// authorize the remote key.
+	waitForJoinHeartbeat(t, heartbeat, joined)
 	joinerDev := loadJoinerDevice(t, joinerDir, pass)
 	certOut := captureStdout(t, func() {
 		if err := Run([]string{"account", "authorize", "--state", ownerDir,
