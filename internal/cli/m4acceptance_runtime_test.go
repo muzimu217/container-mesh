@@ -455,7 +455,7 @@ func TestTheStartupBannerSaysWhetherTheTrunkIsOn(t *testing.T) {
 	}
 
 	// ① The OFF state: no --relay-trunk.
-	off := runBannerProbe(t, false)
+	off, offAddr := runBannerProbe(t, false)
 	if !strings.Contains(off, "relay trunk: off") {
 		t.Fatalf("an anchor started WITHOUT --relay-trunk did not say "+
 			"\"relay trunk: off\":\n%s", off)
@@ -467,7 +467,7 @@ func TestTheStartupBannerSaysWhetherTheTrunkIsOn(t *testing.T) {
 	}
 
 	// ② The ON state: with --relay-trunk.
-	on := runBannerProbe(t, true)
+	on, onAddr := runBannerProbe(t, true)
 	if !strings.Contains(on, "relay trunk: ON") {
 		t.Fatalf("an anchor started WITH --relay-trunk did not say "+
 			"\"relay trunk: ON\":\n%s", on)
@@ -477,15 +477,62 @@ func TestTheStartupBannerSaysWhetherTheTrunkIsOn(t *testing.T) {
 		t.Fatalf("an anchor started WITH --relay-trunk claimed the trunk "+
 			"was off:\n%s", on)
 	}
+
+	// ③ The port self-check. The banner's last block is the operator's
+	// answer to "which port do I open?": the discovery port this node was
+	// started on, and whether it is bound. It prints in BOTH states, after
+	// the trunk lines — which is why the four checks above say nothing
+	// about it.
+	//
+	// ★ THE MUTATION THAT MAKES THIS RED.
+	//
+	// In internal/cli/portcheck.go, drop the line that prints
+	// "port self-check:". The trunk lines are untouched, the four checks
+	// above stay green, and this block goes red.
+	//
+	// ★ EACH BANNER IS READ AGAINST THE ADDRESS OF THE NODE THAT PRINTED IT.
+	//
+	// runBannerProbe starts every anchor on a port of its own — freePort
+	// asks the system for a fresh one on each call — so the two banners
+	// normally name two different ports. Reading both against one probe's
+	// port asks the other banner for a port its node never had: the first
+	// version of this block read the ON banner against the OFF node's
+	// port, and went red whenever the two ports differed.
+	probes := []struct{ state, banner, addr string }{
+		{"off", off, offAddr}, {"on", on, onAddr},
+	}
+	for _, probe := range probes {
+		if !strings.Contains(probe.banner, "port self-check:") {
+			t.Fatalf("an anchor started with the trunk %s printed no port self-check:\n%s",
+				probe.state, probe.banner)
+		}
+		_, port, err := net.SplitHostPort(probe.addr)
+		if err != nil {
+			t.Fatalf("the anchor's address %q has no port: %v", probe.addr, err)
+		}
+		line, state := bannerPortCheckLine(probe.banner, port)
+		if line == "" {
+			t.Fatalf("the port self-check of an anchor started with the trunk %s does not name "+
+				"its own discovery port %s/tcp:\n%s", probe.state, port, probe.banner)
+		}
+		// The state is the word after the port, compared whole: the node
+		// prints "not bound" when the port is down, and that contains
+		// "bound".
+		if state != "bound" {
+			t.Fatalf("the port self-check of an anchor started with the trunk %s does not report its own "+
+				"discovery port as bound:\n%s", probe.state, line)
+		}
+	}
 }
 
 // runBannerProbe starts a real anchor with (or without) --relay-trunk,
-// collects its stderr, and stops it.
+// collects its stderr, stops it, and returns the stderr together with the
+// address the node was started on.
 //
 // The stderr is read WHILE the node runs — a full pipe would block the
 // child — and the node is stopped with SIGTERM, which the product
 // handles gracefully.
-func runBannerProbe(t *testing.T, withTrunk bool) string {
+func runBannerProbe(t *testing.T, withTrunk bool) (string, string) {
 	t.Helper()
 
 	ownerDir := t.TempDir()
@@ -566,7 +613,29 @@ func runBannerProbe(t *testing.T, withTrunk bool) string {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the anchor's stderr was never collected")
 	}
-	return out
+	return out, addr
+}
+
+// bannerPortCheckLine returns the self-check's discovery line — the one
+// that names the TCP port — out of an anchor's stderr, and the state it
+// reports: the word after "<port>/tcp", "bound" or "not bound". Both are ""
+// when the banner carries no self-check or the check does not name that
+// port.
+func bannerPortCheckLine(stderr, port string) (line, state string) {
+	i := strings.Index(stderr, "port self-check:")
+	if i < 0 {
+		return "", ""
+	}
+	for _, l := range strings.Split(stderr[i:], "\n") {
+		if !strings.Contains(l, "discovery") || !strings.Contains(l, port+"/tcp") {
+			continue
+		}
+		if f := strings.Fields(l); len(f) > 2 && f[1] == port+"/tcp" {
+			state = f[2]
+		}
+		return l, state
+	}
+	return "", ""
 }
 
 // ---------------------------------------------------------------------------

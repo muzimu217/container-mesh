@@ -98,6 +98,67 @@ func TestRunCatIsFencedIntoTheShareRoot(t *testing.T) {
 		t.Fatalf("@cat through an escaping symlink was not refused with the reason:\n%s", got.Stderr)
 	}
 
+	// A directory is refused too, and the refusal says why. @cat of one
+	// used to exit 0 and print nothing: the open succeeds, the read fails
+	// with EISDIR, the loop dropped that error and the exit frame said
+	// success — the same answer an empty file gives. The fence itself is
+	// in (the IsRegular refusal in internal/mesh/exec.go); what this block
+	// adds is the process-level view of it, and the refusal's shape. The
+	// red arm is that refusal switched off.
+	sub := filepath.Join(dir, "share", "docs")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "inner.txt"), []byte("inside the directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	shareRoot, err := filepath.EvalSymlinks(filepath.Join(dir, "share"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A subdirectory, then the share root itself.
+	for _, asked := range []string{"docs", "."} {
+		got = runUntil(t, "the directory cat was refused: "+asked, dir, dev, 1, "@cat", asked)
+		refusal := ""
+		for _, l := range strings.Split(got.Stderr, "\n") {
+			if strings.Contains(l, "is not a regular file") {
+				refusal = l
+				break
+			}
+		}
+		if refusal == "" {
+			t.Fatalf("@cat %s (a directory) was not refused with the reason:\n%s", asked, got.Stderr)
+		}
+		if !strings.Contains(refusal, asked+" is not a regular file") {
+			t.Fatalf("@cat %s (a directory) was refused without naming the path that was asked for:\n%s",
+				asked, refusal)
+		}
+		// The refusal is the whole answer. Nothing on stdout, and no
+		// entry name or file content anywhere — a listing is @ls's
+		// answer, never a refusal's.
+		if got.Stdout != "" {
+			t.Fatalf("@cat %s (a directory) wrote to stdout:\n%s", asked, got.Stdout)
+		}
+		if out := got.Stdout + got.Stderr; strings.Contains(out, "inner.txt") || strings.Contains(out, "hello.txt") ||
+			strings.Contains(out, "inside the directory") {
+			t.Fatalf("@cat %s (a directory) leaked what is in it:\n%s", asked, out)
+		}
+		// And the reason names the path as asked and no other: not one
+		// path separator in it, so not the member's own path to its
+		// share root, resolved or not.
+		if strings.ContainsAny(refusal, "/\\") {
+			t.Fatalf("@cat %s (a directory) named a path of the member's own instead of the one asked for "+
+				"(its share root is %s):\n%s", asked, shareRoot, refusal)
+		}
+	}
+
+	// The directory is not out of reach: listing it is @ls's job. The
+	// refusal above is @cat's, not the fence's.
+	got = runUntil(t, "the in-root directory ls answered", dir, dev, 0, "@ls", "docs")
+	if !strings.Contains(got.Stdout, "inner.txt") {
+		t.Fatalf("@ls of a directory inside the share root did not list inner.txt:\n%s", got.Stdout)
+	}
+
 	// @ls fences the same way: the root itself lists, escapes refuse.
 	got = runUntil(t, "the in-root ls answered", dir, dev, 0, "@ls")
 	if !strings.Contains(got.Stdout, "hello.txt") {
