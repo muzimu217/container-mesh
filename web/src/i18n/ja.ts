@@ -3,7 +3,7 @@
 
 import type { Dict } from './zh';
 
-export const ja: Dict = {
+export const ja: Partial<Dict> = {
   'common.cancel': 'キャンセル',
   'common.close': '閉じる',
   'common.local': 'ローカル',

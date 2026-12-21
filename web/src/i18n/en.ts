@@ -40,7 +40,7 @@ export const en: Dict = {
   'skeleton.slot3': 'Total traffic & channel mix',
   'skeleton.slot4': 'Relay node',
 
-  'strip.prompt1': 'Enter the panel credential to load data · printed by the discovery node at startup (',
+  'strip.prompt1': 'This network reads data with a panel credential · printed by the discovery node at startup (',
   'strip.prompt2': ') — keep it private',
 
   'status.online': 'online',
@@ -91,8 +91,8 @@ export const en: Dict = {
   'settings.theme': 'Theme',
   'settings.guide': 'Guide',
   'settings.guide1': 'Start the discovery node.',
-  'settings.guide2': 'The terminal prints the panel token.',
-  'settings.guide3': 'Enter the access point URL and the panel credential.',
+  'settings.guide2': 'Open the panel and sign in; deployments without a panel password let you straight in.',
+  'settings.guide3': 'To reach another network, enter the access point URL and the panel credential.',
   'settings.guide4': 'Save and connect.',
 
   'modal.title': 'Add network',
@@ -300,4 +300,19 @@ export const en: Dict = {
   'lite.failed': 'Connection failed',
   'lite.retry': 'Cannot reach the discovery node. Retrying…',
   'lite.wait': 'Waiting for panel token.',
+
+  'login.title': 'Sign in',
+  'login.account': 'Account',
+  'login.accountOptional': 'Optional',
+  'login.password': 'Password',
+  'login.submit': 'Sign in',
+  'login.submitting': 'Signing in…',
+  'login.logout': 'Sign out',
+  'login.hint': 'After signing in you can read this host\'s panel data; other networks still need an access point URL and a panel credential.',
+  'login.errPassword': 'Enter the password',
+  'login.errWrong': 'Wrong account or password',
+  'login.errNetwork': 'Cannot reach the server; check your network',
+  'login.failed': 'Sign-in failed. Try again later.',
+  'login.rateLimited': 'Too many attempts. Retry in {seconds}s.',
+  'login.fallbackHint': 'Panel sign-in is not configured on this deployment; add a network instead.',
 };

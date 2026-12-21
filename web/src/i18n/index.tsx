@@ -32,7 +32,7 @@ type LangContextValue = {
 
 const LangContext = createContext<LangContextValue | null>(null);
 
-type ActiveLanguage = { lang: Lang; dict: Dict };
+type ActiveLanguage = { lang: Lang; dict: Partial<Dict> };
 
 function LangBootPlaceholder() {
   return (

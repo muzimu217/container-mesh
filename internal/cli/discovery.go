@@ -38,6 +38,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -252,6 +253,57 @@ func readTokenFile(path string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(blob)), nil
+}
+
+// resolvePanelPassword reads the panel's browser-login password from its
+// only allowed source: the --panel-password-file. Same reader and same
+// trimming as readTokenFile (a systemd credential carries a trailing
+// newline).
+//
+// There is no --panel-password flag and no environment fallback, and that
+// is the whole design: the password opens the panel's login, so it must
+// not sit where every local process can read it. A flag value is visible
+// through /proc/<pid>/cmdline and an exported variable through
+// /proc/<pid>/environ — both were measured on the real machine (see
+// resolvePanelTokenFrom, which documents the same exposure for the panel
+// token). The file is the one channel that keeps the value out of both.
+//
+// A file that was CONFIGURED but cannot be read — or that holds nothing —
+// is an ERROR, never a fall-through, for the same reason the token file's
+// misconfiguration is: the operator asked for a login gate, and silently
+// starting without one (or with a different, guessable credential) is
+// worse than refusing to start. The same doctrine as
+// resolvePanelTokenFrom, applied to a credential with a bigger blast
+// radius: the token reads the roster, the password unlocks the login.
+//
+// On POSIX systems a file that is group- or other-readable is refused
+// outright (mode&0o077 != 0): every local account could read the login
+// password. Windows has no such permission bits, so the check is skipped
+// there — and the flag's help text says so, rather than claiming a
+// protection the platform cannot provide.
+func resolvePanelPassword(path string) (string, error) {
+	tok, err := readTokenFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read the panel password file %s: %w", path, err)
+	}
+	if tok == "" {
+		return "", fmt.Errorf(
+			"the panel password file %s is empty: the password opens the panel's login, "+
+				"and an empty file must not silently start the node without a login gate", path)
+	}
+	if runtime.GOOS == "windows" {
+		return tok, nil
+	}
+	info, statErr := os.Stat(path)
+	if statErr != nil {
+		return "", fmt.Errorf("read the panel password file %s: %w", path, statErr)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf(
+			"the panel password file %s is group/other-readable (mode %04o): every local account "+
+				"could read the login password — chmod 600 it", path, info.Mode().Perm())
+	}
+	return tok, nil
 }
 
 // resolveCredential decides where the team credential comes from.
@@ -1670,9 +1722,19 @@ func runServeDiscovery(args []string) error {
 	// The panel is the product's face: "how many of my devices are online".
 	// It is OFF unless asked for, and its data endpoint is protected by a
 	// token — the page itself is a static shell that carries no state.
-	panel := fs.Bool("panel", false, "serve the visualization panel at /panel (its data endpoint /api/mesh needs the panel token)")
-	panelToken := fs.String("panel-token", "", "token for the panel's data endpoint; generated and printed when --panel is set and this is empty. CMESH_PANEL_TOKEN is the fallback, so a service can keep the token OUT of its command line")
-	panelTokenFile := fs.String("panel-token-file", "", "read the panel token from this file (the systemd credential way: the token is in neither the command line nor the process environment)")
+	panel := fs.Bool("panel", false, "serve the visualization panel at /panel (its data endpoint /api/mesh needs the panel token; browser login needs --panel-password-file; X-Panel-Token is for scripts/monitoring)")
+	panelToken := fs.String("panel-token", "", "token for the panel's data endpoint; generated and printed when --panel is set and this is empty. CMESH_PANEL_TOKEN is the fallback, so a service can keep the token OUT of its command line. Browser login uses --panel-password-file; X-Panel-Token serves scripts/monitors")
+	panelTokenFile := fs.String("panel-token-file", "", "read the panel token from this file (the systemd credential way: the token is in neither the command line nor the process environment). Browser login uses --panel-password-file; X-Panel-Token serves scripts/monitors")
+	// The panel's browser login password. The file is its ONLY source — no
+	// --panel-password flag, no environment variable — for the same reason
+	// the token prefers a file: a flag value lands in /proc/<pid>/cmdline
+	// and an exported variable in /proc/<pid>/environ, both readable by
+	// every local process (measured, see resolvePanelTokenFrom). With the
+	// password set the relay mounts POST /api/login and POST /api/logout
+	// and accepts the login's session cookie alongside the X-Panel-Token
+	// header; without it those routes do not exist and the token-only gate
+	// is unchanged byte for byte.
+	panelPasswordFile := fs.String("panel-password-file", "", "read the panel LOGIN password from this file (its only source: no flag value, no environment — command line and environment are readable by every local process); mounts POST /api/login + /api/logout and lets the browser hold a session cookie while X-Panel-Token keeps serving scripts/monitors. Requires --panel. The file must not be group/other-readable (chmod 600; Windows skips the permission check). Sessions are in-memory: a restart logs browsers out again")
 	// The Web layer (TWO-LAYER-INSTALL §①): the panel's built assets live
 	// on DISK, not in the binary — the core binary embeds no frontend
 	// (PM-1). A missing Web layer must NOT block startup: /panel answers an
@@ -1726,6 +1788,26 @@ func runServeDiscovery(args []string) error {
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return ExitError{Code: 2, Err: errors.New(
 			"--tls-cert and --tls-key must be given together; one alone would silently serve plaintext")}
+	}
+	// Half a login gate is worse than none: a password the operator believes
+	// guards the panel, mounted on a panel that does not exist. Same
+	// half-config doctrine as the TLS pair above.
+	var panelPassword string
+	if *panelPasswordFile != "" {
+		if !*panel {
+			return ExitError{Code: 2, Err: errors.New(
+				"--panel-password-file needs --panel; half a login gate (a password with no panel to log into) is worse than none")}
+		}
+		// A configured file that cannot be read, holds nothing, or lets the
+		// group/others read the password is a startup error, never a
+		// fall-through: the same doctrine as --panel-token-file (see
+		// resolvePanelPassword), because a login gate the operator believes
+		// is up must not silently not exist.
+		pw, err := resolvePanelPassword(*panelPasswordFile)
+		if err != nil {
+			return ExitError{Code: 2, Err: err}
+		}
+		panelPassword = pw
 	}
 	var accountPubKey []byte
 	if *accountPub != "" {
@@ -1809,11 +1891,12 @@ func runServeDiscovery(args []string) error {
 	fmt.Fprintf(os.Stderr, "  pairing relay and dashboard unchanged: %s%s, /dashboard\n", scheme, *addr)
 
 	srv := relay.New(relay.Config{
-		Addr:    *addr,
-		Path:    *path,
-		TLSCert: *tlsCert,
-		TLSKey:  *tlsKey,
-		Logger:  setupLogging(*verbose),
+		Addr:          *addr,
+		Path:          *path,
+		TLSCert:       *tlsCert,
+		TLSKey:        *tlsKey,
+		PanelPassword: panelPassword,
+		Logger:        setupLogging(*verbose),
 	})
 	// The Web layer's directory: flag > CMESH_WEB_ROOT > <exe-dir>/web.
 	// Missing does not block startup (see resolveWebRoot) — the relay
@@ -1862,7 +1945,14 @@ func runServeDiscovery(args []string) error {
 		// "not installed".
 		switch installed, statErr := webUIState(webRoot); {
 		case installed:
-			fmt.Fprintf(os.Stderr, "  panel: %s   (paste the token into the page)\n", panelURL)
+			// With a login password the browser signs in and holds a
+			// session cookie; the token stays the scripts'/monitors'
+			// credential. Without one the page still asks for the token.
+			if panelPassword != "" {
+				fmt.Fprintf(os.Stderr, "  panel: %s（浏览器打开登录；panel token 供脚本/监控用）\n", panelURL)
+			} else {
+				fmt.Fprintf(os.Stderr, "  panel: %s   (paste the token into the page)\n", panelURL)
+			}
 			fmt.Fprintf(os.Stderr, "  web root: %s\n", webRoot)
 		case statErr != nil && !errors.Is(statErr, os.ErrNotExist):
 			fmt.Fprintf(os.Stderr, "  web root %s is not readable: %v (real error, not reported as \"not installed\")\n", webRoot, statErr)

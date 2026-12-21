@@ -11,7 +11,7 @@
 // 设备共享同一网络视图。接入点（锚点）只是网络的公网地址，不是权限主体。
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, KeyRound, LogOut, Plus, Trash2 } from 'lucide-react';
 import { KeyringEntry, normalizeBaseUrl } from '../data/keyring';
 import { useLang } from '../i18n';
 import { SettingsPanel } from './SettingsPanel';
@@ -230,7 +230,7 @@ export function OnboardingRoom({
   );
 }
 
-/** 顶栏的多网络切换器：当前网络名 + 下拉列表 + 添加 / 移除。 */
+/** 顶栏的多网络切换器：当前网络名 + 下拉列表 + 添加 / 移除 / 退出登录。 */
 export function RoomSwitcher({
   isDark,
   entries,
@@ -238,6 +238,7 @@ export function RoomSwitcher({
   onSelect,
   onAdd,
   onRemove,
+  onLogout,
 }: {
   isDark: boolean;
   entries: KeyringEntry[];
@@ -245,6 +246,8 @@ export function RoomSwitcher({
   onSelect: (id: string) => void;
   onAdd: () => void;
   onRemove: (id: string) => void;
+  /** 存在登录会话条目时由宿主提供；纯令牌钥匙串没有「退出登录」可按。 */
+  onLogout?: () => void;
 }) {
   const { t } = useLang();
   const [open, setOpen] = useState(false);
@@ -324,6 +327,22 @@ export function RoomSwitcher({
             <Plus className="w-3.5 h-3.5" />
             {t('switcher.add')}
           </button>
+          {onLogout && (
+            <button
+              onClick={() => {
+                onLogout();
+                setOpen(false);
+              }}
+              className={`flex items-center gap-2 w-full px-3 py-2.5 text-xs font-semibold border-t cursor-pointer ${
+                isDark
+                  ? 'border-white/10 hover:bg-white/5 text-slate-300 hover:text-slate-100'
+                  : 'border-slate-200 hover:bg-slate-50 text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              {t('login.logout')}
+            </button>
+          )}
         </div>
       )}
     </div>

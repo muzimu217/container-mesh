@@ -7,6 +7,7 @@
 > 本文余下部分仍是设计，安装器旗标在现网不存在。当前装 Web 层的途径：
 > `--web-root` 旗标 / `CMESH_WEB_ROOT` 环境变量 / 可执行文件旁 `web/` 目录。
 > 落实原则：PLAN §10 **PM-1**（界面是可选展示层，核心二进制不含前端资源；第三方界面只依赖带版本号的 /api/mesh 契约）与 **PM-R2**（诚实行为，缺失不伪造）。
+> 登录门（2026-12-21 随 rc7 批落库）：`serve-discovery --panel-password-file` 挂载 POST /api/login、/api/logout；/api/mesh、/api/probe 同时认会话 cookie 与 X-Panel-Token——浏览器登录与脚本/监控（X-Panel-Token）两条通道并存；未配密码时登录路由不存在、原令牌流逐字节不变。
 > 已拍板形态：**第一类 = 纯 CLI 层安装（默认）**；**第二类 = 可选 Web 层加装**；可单装 CLI、可齐装 CLI+Web、可在已装 CLI 上后装 Web；**禁止脱离 CLI 单独安装 Web**（它伺服的是锚点的 /api/mesh）。
 
 ## 0. 现状盘点（@2009e80 核实）

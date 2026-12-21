@@ -26,6 +26,12 @@ export interface KeyringEntry {
   baseUrl: string;
   token: string;
   addedAt: number;
+  /**
+   * 鉴权方式判别字段。缺省（undefined）= 令牌条目：X-Panel-Token 取数。
+   * 'session' = 登录会话条目：baseUrl ''（本来源）+ token ''，取数靠同源
+   * 会话 cookie，不发令牌头。仅登录成功后由 makeSessionEntry 写入。
+   */
+  auth?: 'session';
 }
 
 const KEYRING_KEY = 'cmesh.keyring.v1';
@@ -68,6 +74,27 @@ export function makeEntry(name: string, baseUrl: string, token: string): Keyring
     token: token.trim(),
     addedAt: Date.now(),
   };
+}
+
+/**
+ * 登录成功后写入的「本来源」会话条目：baseUrl ''（= 本地）+ token ''，
+ * 取数走同源会话 cookie（见 panelRequest 的 credentials 契约），不发
+ * X-Panel-Token。钥匙串为空时登录页是首屏，登录成功即接入本条。
+ */
+export function makeSessionEntry(): KeyringEntry {
+  return {
+    id: newId(),
+    name: DEFAULT_NETWORK_NAME,
+    baseUrl: '',
+    token: '',
+    auth: 'session',
+    addedAt: Date.now(),
+  };
+}
+
+/** 该条目是否为登录会话条目（而非令牌条目）。 */
+export function isSessionEntry(entry: KeyringEntry): boolean {
+  return entry.auth === 'session';
 }
 
 export function loadKeyring(): { entries: KeyringEntry[]; activeId: string | null } {

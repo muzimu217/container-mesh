@@ -20,12 +20,15 @@ import { type PanelLimit, scheduleAt } from './data/panelRequest';
 import { RetryNotice } from './components/RetryNotice';
 import {
   DEFAULT_NETWORK_NAME,
+  isSessionEntry,
   KeyringEntry,
   loadKeyring,
   makeEntry,
+  makeSessionEntry,
   persistKeyring,
 } from './data/keyring';
 import { OnboardingRoom, RoomKeyForm, RoomSwitcher, type RoomKeySubmit } from './components/KeyringUI';
+import { LoginScreen } from './components/LoginScreen';
 import { NestedHierarchyInspector } from './components/NestedHierarchyInspector';
 import {
   MinimalistProbeDashboard,
@@ -235,6 +238,9 @@ export default function App() {
   const [keyring, setKeyring] = useState<{ entries: KeyringEntry[]; activeId: string | null }>(
     () => loadKeyring()
   );
+  // 登录首屏探测到 404 后置位：本部署未配置面板登录，此后钥匙串清空时
+  // 直接回落「添加网络」首屏，不再闪登录页（旧行为）。
+  const [loginUnavailable, setLoginUnavailable] = useState<boolean>(false);
   // 默认网络名在 storage 里是词典 key 哨兵（DEFAULT_NETWORK_NAME，语言
   // 无关）；展示层在这里换成当前语言的文本，语言切换即时跟随。其余网络
   // 名是用户输入原文，原样透传。持久化始终走 keyring 里的原始条目，译文
@@ -431,6 +437,48 @@ export default function App() {
     [keyring, enterRoom]
   );
 
+  // 登录成功：登记「本来源」会话条目并立即接入（复用 enterRoom 的清零
+  // 语义）。取数从此走同源会话 cookie，见 panelRequest 的凭证契约。
+  const loginSuccess = useCallback(() => {
+    const entry = makeSessionEntry();
+    enterRoom([...keyring.entries, entry], entry.id);
+  }, [keyring.entries, enterRoom]);
+
+  // 登录探测/提交答 404：本部署未配置面板登录。原地回落「添加网络」
+  // 首屏并直接打开添加弹层——与旧部署的首屏动作一致。引用需稳定
+  // （LoginScreen 的探测 effect 依赖它），故用空依赖的 useCallback。
+  const loginFallback = useCallback(() => {
+    setLoginUnavailable(true);
+    setShowAddRoomModal(true);
+  }, []);
+
+  // 会话过期（会话条目收到 401）：清掉本来源条目 → 钥匙串清空时回登录
+  // 页（enterRoom 的清零语义顺带清数据与各选择）；剩余令牌条目时落到
+  // 剩余第一个，与 removeRoom 的落点语义一致。
+  const expireSession = useCallback(() => {
+    const entries = keyring.entries.filter((e) => !isSessionEntry(e));
+    enterRoom(entries, entries[0]?.id ?? null);
+  }, [keyring.entries, enterRoom]);
+
+  // 会话条目被节点拒绝（401）即会话过期：回登录页，而不是令牌钥匙条。
+  useEffect(() => {
+    if (needsToken && activeEntry !== null && isSessionEntry(activeEntry)) {
+      expireSession();
+    }
+  }, [needsToken, activeEntry, expireSession]);
+
+  // 退出登录：尽力通知服务端结束会话（失败以本地清理为准），删掉本来源
+  // 条目并清态；剩余令牌条目时落到剩余第一个，否则回登录页。
+  const logout = useCallback(() => {
+    void fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(
+      () => {}
+    );
+    const entries = keyring.entries.filter((e) => !isSessionEntry(e));
+    enterRoom(entries, entries[0]?.id ?? null);
+  }, [keyring.entries, enterRoom]);
+
+  const hasSessionEntry = keyring.entries.some(isSessionEntry);
+
   // Automatic retry countdown when the discovery node is unreachable.
   useEffect(() => {
     if (needsToken || limit || meshData.discovery_status !== 'disconnected_cached') return;
@@ -454,10 +502,14 @@ export default function App() {
   // missing or refused, or nothing ever loaded and the last fetch failed
   // (so the page can say why it is empty). Once a roster is on screen,
   // ordinary errors fall back to the cached banner instead.
+  // 会话条目（auth:'session'）不参与令牌钥匙条：它没有令牌可补，401 由
+  // 上面的过期逻辑接手回登录页；token === '' 是它的常态而非缺钥匙。
+  // 纯取数失败的提示分支（liveError 且无任何数据）保持原样。
+  const sessionActive = activeEntry !== null && isSessionEntry(activeEntry);
   const showKeyStrip =
     hasRooms &&
-    (needsToken ||
-      (activeEntry !== null && activeEntry.token === '') ||
+    ((needsToken && !sessionActive) ||
+      (activeEntry !== null && activeEntry.token === '' && !sessionActive) ||
       (liveError !== null && totalCount === 0));
   // True only when the strip condition holds AND no roster ever arrived.
   // With a last-good roster in hand (key revoked mid-session) the
@@ -469,9 +521,9 @@ export default function App() {
   const normalizedIntensity = Math.max(0, Math.min(1, ambientIntensity / 100));
   const speedMultiplier = Math.max(0.25, 0.4 + normalizedIntensity * 1.1);
 
-  // 还没有任何凭证：整页即「添加网络」首屏——打开系统先添加凭证
-  // （网主裁定 2026-12-11）。页壳与数据区一概不渲染；保存第一条
-  // 凭证后立即接入该网络。
+  // 还没有任何凭证：整页即登录首屏（探测到服务端答 404 = 未配置面板
+  // 登录时，原地回落「添加网络」首屏——未配置登录的部署首屏行为不变）。
+  // 页壳与数据区一概不渲染；登录成功或保存第一条凭证后立即接入。
   if (!hasRooms) {
     return (
       <div
@@ -497,17 +549,39 @@ export default function App() {
           />
         </div>
         <main className="relative z-10 flex-1 flex items-center justify-center max-w-[1440px] w-full mx-auto px-6 py-10">
-          <OnboardingRoom
-            isDark={resolvedDark}
-            onAdd={() => setShowAddRoomModal(true)}
-            colorSchemePref={colorSchemePref}
-            onChangeColorSchemePref={setColorSchemePref}
-          />
-          {showAddRoomModal && (
-            <AddNetworkModal
+          {loginUnavailable ? (
+            <div className="w-full max-w-4xl mx-auto space-y-3">
+              <div
+                role="status"
+                className={`mx-auto max-w-md rounded-xl border px-4 py-2.5 text-xs text-center ${
+                  resolvedDark
+                    ? 'border-white/[0.08] bg-slate-900/60 text-slate-300'
+                    : 'border-slate-200/80 bg-white/80 text-slate-600'
+                }`}
+              >
+                {t('login.fallbackHint')}
+              </div>
+              <OnboardingRoom
+                isDark={resolvedDark}
+                onAdd={() => setShowAddRoomModal(true)}
+                colorSchemePref={colorSchemePref}
+                onChangeColorSchemePref={setColorSchemePref}
+              />
+              {showAddRoomModal && (
+                <AddNetworkModal
+                  isDark={resolvedDark}
+                  onSubmit={addRoom}
+                  onClose={() => setShowAddRoomModal(false)}
+                />
+              )}
+            </div>
+          ) : (
+            <LoginScreen
               isDark={resolvedDark}
-              onSubmit={addRoom}
-              onClose={() => setShowAddRoomModal(false)}
+              colorSchemePref={colorSchemePref}
+              onChangeColorSchemePref={setColorSchemePref}
+              onSuccess={loginSuccess}
+              onUnavailable={loginFallback}
             />
           )}
         </main>
@@ -693,6 +767,7 @@ export default function App() {
             onSelect={(id) => enterRoom(keyring.entries, id)}
             onAdd={() => setShowAddRoomModal(true)}
             onRemove={removeRoom}
+            onLogout={hasSessionEntry ? logout : undefined}
           />
 
           {/* Fluid intensity: settings/gear-adjacent popover, desktop only (out of top bar on mobile — lives in the mobile menu) */}

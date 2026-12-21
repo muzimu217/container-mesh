@@ -623,16 +623,30 @@ type MeshResponse struct {
 	Teams []PanelTeam `json:"teams,omitempty"`
 }
 
-// panelAuthorized reports whether the request carries the panel token.
+// panelAuthorized reports whether the request may read the panel's data
+// surface, by either of two credentials:
+//
+//   - the panel token in the X-Panel-Token header, compared in constant
+//     time — the original path, byte for byte unchanged, and the one
+//     scripts and monitors use; or
+//   - a valid browser-login session cookie, looked up by id with a plain
+//     map hit and an expiry comparison. No constant-time care applies
+//     here: the session id is 192 bits of CSPRNG output, not a password
+//     the client chose — it cannot be guessed, so there is nothing for a
+//     timing side channel to leak.
 //
 // The token is accepted in the HEADER only. A query parameter would put it
 // into the node's access log and into any Referer the browser sends — and
 // the panel's own page keeps it in localStorage and sends the header, so
 // nothing legitimate needs the query form (oh-no-agent round 56 flagged the
 // mismatch with the documented "the token never travels in a URL").
+//
+// Without a configured login password the cookie channel is never
+// consulted: the gate behaves exactly as it did before the login existed.
 func (s *Server) panelAuthorized(r *http.Request) bool {
 	s.mu.Lock()
 	want := s.panelToken
+	pw := s.panelPassword
 	s.mu.Unlock()
 	if want == "" {
 		// No token configured: the panel data surface stays closed. A
@@ -640,8 +654,25 @@ func (s *Server) panelAuthorized(r *http.Request) bool {
 		// roster to anyone who finds the port.
 		return false
 	}
-	got := r.Header.Get("X-Panel-Token")
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Panel-Token")), []byte(want)) == 1 {
+		return true
+	}
+	if pw == "" {
+		// No login gate configured: the header was the only credential and
+		// it did not match.
+		return false
+	}
+	c, err := r.Cookie(panelSessionCookie)
+	if err != nil || c.Value == "" {
+		return false
+	}
+	s.mu.Lock()
+	exp, ok := s.panelSessions[c.Value]
+	s.mu.Unlock()
+	if !ok {
+		return false
+	}
+	return time.Now().Before(exp)
 }
 
 // countUnassigned counts member rows without a verified team.

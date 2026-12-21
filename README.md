@@ -51,6 +51,12 @@ The variables are yours to fill in: `STATE` is the state directory, `~/.cmesh` b
 
 A passphrase can also be supplied through `CMESH_PASSPHRASE`, which keeps it off the command line. For an anchor on a private network or on localhost, set `CMESH_ALLOW_PRIVATE_DISCOVERY=1` on the member side. The full sequence, the systemd units and private deployments are in [deploy/MESH-NET.md](deploy/MESH-NET.md); the documentation index is [docs/README.md](docs/README.md).
 
+### Dashboard and login
+
+`--panel` on the anchor serves the dashboard; scripts and monitors read the API with `X-Panel-Token` (`--panel-token-file` or `CMESH_PANEL_TOKEN`; without a token flag, `--panel` prints a generated token to stderr once). For browser login, add `--panel-password-file <file>` (requires `--panel`): that mounts `POST /api/login` and `/api/logout`, the panel page then takes the password, and `/api/mesh` and `/api/probe` accept either the session cookie or `X-Panel-Token` — the two channels do not interfere.
+
+The password is read from the file only — there is no `--panel-password` flag and no environment variable, for the same reason as `--panel-token-file`: the command line lands in `/proc/<pid>/cmdline` and the environment in `/proc/<pid>/environ`, both readable by other users of the host. A group- or world-readable file refuses to start (`chmod 600`; Windows has no permission bits and skips the check); a password without `--panel` also refuses to start. On success the browser holds a `cmesh_panel_session` cookie (HttpOnly; SameSite=Lax; Path=/; 7 days; Secure only under TLS — set in plain HTTP the browser rejects it, and the cookie then travels unencrypted, so prefer `--tls-cert/--tls-key` or a reverse proxy). Logout is idempotent and the session table is in memory: **after an anchor restart, browsers log in again**. Reads are rate-limited per source IP; wrong-token attempts and wrong-password logins share one budget, and the 429 body names which one.
+
 ### How it works
 
 Each device generates an Ed25519 key pair; the public key is its identity and derives a 16-character device ID, and device certificates are signed by your account key. Members connect out to the anchor, which keeps the roster, the liveness state and the endpoints, and every member view is verified against the account public key, so the anchor can refuse service but cannot invent a member. Data takes a peer-to-peer QUIC link when both ends are reachable and the anchor's relay trunk when they are not, sealed end to end so the trunk only sees ciphertext.
@@ -141,6 +147,12 @@ cmesh join --state "$STATE" --cred-file "$CRED_FILE" --device-passphrase "$PASSP
 `--relay-trunk` 让锚点替只出站的成员中转，默认同时 20 条流、转发 50 MiB/s（`--relay-max-streams`、`--relay-max-bytes-per-sec`）。把速率调低时有一处要留意：2026-12-17 的一次运行里，干道限到测试用的 2 MiB/s 档时，传输中断后立即续传被拒，报 `this node's forwarding budget is spent; try another relay`，等预算回满再试就成功。默认的 50 MiB/s 档不会遇到。
 
 口令也可以用环境变量 `CMESH_PASSPHRASE` 给，不进命令行。锚点在私网或本机时，成员一侧要设 `CMESH_ALLOW_PRIVATE_DISCOVERY=1`。完整流程、systemd 单元和私网部署见 [deploy/MESH-NET.md](deploy/MESH-NET.md)，文档索引见 [docs/README.md](docs/README.md)。
+
+### 面板与登录
+
+锚点加 `--panel` 起面板；脚本与监控用 `X-Panel-Token` 读 API（`--panel-token-file` 或 `CMESH_PANEL_TOKEN`；不带令牌旗标时 `--panel` 生成一个并在 stderr 打印**一次**）。浏览器登录：再加 `--panel-password-file <文件>`（需配合 `--panel`），`/api/login` 与 `/api/logout` 才会挂载，面板页面即可用密码登录。密码**只从文件读**——没有 `--panel-password` 旗标、没有环境变量，理由与 `--panel-token-file` 相同：命令行进 `/proc/<pid>/cmdline`，环境进 `/proc/<pid>/environ`，同机用户都能读。文件组/其他位可读会拒绝启动（`chmod 600`；Windows 无此权限位，跳过该检查）；只配密码不开 `--panel` 同样拒绝启动。
+
+登录成功后浏览器拿到 `cmesh_panel_session` 会话 cookie（HttpOnly；SameSite=Lax；Path=/；7 天；Secure 仅在 TLS 下置位——明文 HTTP 下置了浏览器会拒收，也因此该部署下 cookie 随明文传输，建议 `--tls-cert/--tls-key` 或反代）。之后 `/api/mesh` 与 `/api/probe` 同时认 cookie 与 `X-Panel-Token`，两条通道互不影响。登出幂等：删服务端会话 + 过期 cookie，不花预算。会话表在内存里，**锚点重启后浏览器需要重新登录**。读取按来源 IP 限速：错误令牌的尝试与密码错的登录**共享同一个预算**，超限回 429 带 `Retry-After`，正文说明是哪个预算，日志里没有令牌也没有密码。
 
 ### 工作原理
 

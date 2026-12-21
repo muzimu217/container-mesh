@@ -38,7 +38,7 @@ export const zh = {
   'skeleton.slot3': '累计总流量 & 通道结构',
   'skeleton.slot4': '中转节点',
 
-  'strip.prompt1': '输入面板凭证载入数据 · 启动发现节点的终端会打印 ',
+  'strip.prompt1': '此网络以面板凭证取数 · 启动发现节点的终端会打印 ',
   'strip.prompt2': '，请勿外传',
 
   'status.online': '在线',
@@ -89,8 +89,8 @@ export const zh = {
   'settings.theme': '主题',
   'settings.guide': '使用指引',
   'settings.guide1': '启动发现节点。',
-  'settings.guide2': '终端打印面板凭证（panel token）。',
-  'settings.guide3': '填入接入点地址与面板凭证。',
+  'settings.guide2': '打开面板并登录；未配置登录密码时直接进入。',
+  'settings.guide3': '需要接入其他网络时，填入接入点地址与面板凭证。',
   'settings.guide4': '保存并接入。',
 
   'modal.title': '添加网络',
@@ -298,6 +298,21 @@ export const zh = {
   'lite.failed': '连接失败',
   'lite.retry': '无法连接发现节点，正在重试…',
   'lite.wait': '等待面板令牌。',
+
+  'login.title': '登录',
+  'login.account': '账号',
+  'login.accountOptional': '选填',
+  'login.password': '密码',
+  'login.submit': '登录',
+  'login.submitting': '登录中…',
+  'login.logout': '退出登录',
+  'login.hint': '登录后可读取本机面板数据；接入其他网络仍需接入点地址与面板凭证。',
+  'login.errPassword': '请输入密码',
+  'login.errWrong': '账号或密码不正确',
+  'login.errNetwork': '无法连接服务器，请检查网络',
+  'login.failed': '登录失败，请稍后重试',
+  'login.rateLimited': '尝试过于频繁，{seconds} 秒后再试',
+  'login.fallbackHint': '本部署未配置面板登录，请添加网络接入。',
 };
 
 export type Dict = typeof zh;

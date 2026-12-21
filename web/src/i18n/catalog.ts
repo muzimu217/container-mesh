@@ -16,17 +16,20 @@ export type Translate = (key: TKey, params?: Record<string, string | number>) =>
 export const languageKeys = Object.keys(languages) as Lang[];
 const LANG_KEY = 'cmesh.lang';
 
-const localeLoaders: Record<Exclude<Lang, 'zh'>, () => Promise<Dict>> = {
+// 词典类型按 Partial<Dict> 放宽：zh 是基准（必有全量词条），en 跟随；
+// 其余语言（zh-TW/ja/es）允许缺词条——translator 查不到时回退 zh，而不是
+// 显示裸 key。回退默认（裁定）：新词条只补 zh/en，其余语言自然回退。
+const localeLoaders: Record<Exclude<Lang, 'zh'>, () => Promise<Partial<Dict>>> = {
   'zh-TW': () => import('./zh-TW.ts').then(({ zhTW }) => zhTW),
   en: () => import('./en.ts').then(({ en }) => en),
   ja: () => import('./ja.ts').then(({ ja }) => ja),
   es: () => import('./es.ts').then(({ es }) => es),
 };
 
-const dictionaries: Partial<Record<Lang, Dict>> = { zh };
-const dictionaryLoads = new Map<Lang, Promise<Dict>>();
+const dictionaries: Partial<Record<Lang, Partial<Dict>>> = { zh };
+const dictionaryLoads = new Map<Lang, Promise<Partial<Dict>>>();
 
-export function loadDictionary(lang: Lang): Promise<Dict> {
+export function loadDictionary(lang: Lang): Promise<Partial<Dict>> {
   const loaded = dictionaries[lang];
   if (loaded) return Promise.resolve(loaded);
   const pending = dictionaryLoads.get(lang);
@@ -61,9 +64,14 @@ export function saveLang(lang: Lang) {
   try { localStorage.setItem(LANG_KEY, lang); } catch { /* Session only. */ }
 }
 
-export function translator(lang: Lang, dict: Dict = dictionaries[lang] ?? zh): Translate {
+export function translator(lang: Lang, dict: Partial<Dict> = dictionaries[lang] ?? zh): Translate {
   return (key, params) => {
-    const text = Object.hasOwn(dict, key) ? dict[key] : key;
+    // 查不到当前语言的词条时先回退 zh 词典，最后才落 key 本身：让只补
+    // 了 zh/en 的词条在其他语言下显示中文而非 'login.title'。
+    const text =
+      (Object.hasOwn(dict, key) ? dict[key] : undefined) ??
+      (Object.hasOwn(zh, key) ? zh[key] : undefined) ??
+      key;
     return params ? text.replace(/\{(\w+)\}/g, (match, name) => String(params[name] ?? match)) : text;
   };
 }

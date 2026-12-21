@@ -33,9 +33,18 @@ export async function panelRequest(
   if (pending && pending.retryAt > Date.now()) return pending;
   limits.delete(key);
 
+  // 凭证契约（钉死，勿改）：
+  //   - 令牌条目：token 非空时发 X-Panel-Token 头；token 为空时不发任何
+  //     凭证头。
+  //   - 会话条目（keyring 的 auth:'session'，token === ''）：不发令牌头，
+  //     靠显式 credentials:'same-origin' 携带登录建立的同源会话 cookie。
+  //     绝不能改成 'omit'（会话条目将全部 401），也不必用 'include'
+  //     （Cookie 默认不跨源；本来源之外的锚点依旧只认令牌，ACAO:* 的
+  //     跨源读对带凭证请求浏览器本就拒绝——双保险，跨源条目不带 cookie）。
   const res = await fetch(`${room.baseUrl}${path}`, {
     method: path === '/api/mesh' ? 'GET' : 'POST',
     headers: room.token ? { 'X-Panel-Token': room.token } : {},
+    credentials: 'same-origin',
     cache: 'no-store',
     signal,
   });

@@ -91,6 +91,15 @@ type Config struct {
 	// mounted, so an operator who did not ask for a panel cannot leak the
 	// roster by running a discovery node on a public port.
 	PanelToken string
+	// PanelPassword enables the panel's browser login gate when set together
+	// with PanelToken (and discovery): POST /api/login and POST /api/logout
+	// are mounted, and GET /api/mesh accepts the login's session cookie in
+	// addition to the X-Panel-Token header. Empty keeps the token-only gate
+	// byte for byte: the login routes do not exist (an honest 404) and the
+	// header is the only credential. The value comes from a file the
+	// operator points at (--panel-password-file), never from the command
+	// line or the environment — both are readable by every local process.
+	PanelPassword string
 	// WebRoot is the directory of the Web UI layer on disk (index.html,
 	// panel-lite.html, assets/). Empty means "no Web layer installed":
 	// /panel answers an honest 404 JSON while /api/mesh works unchanged.
@@ -144,6 +153,25 @@ type Server struct {
 	// means the panel data stays closed: a node that was not explicitly
 	// given a token must not leak its roster to whoever finds the port.
 	panelToken string
+	// panelPassword is the panel's browser-login password (read from
+	// --panel-password-file). Empty means no login gate: POST /api/login
+	// and POST /api/logout are not mounted and the session table is never
+	// consulted. Read PER REQUEST under s.mu like every other panel field.
+	panelPassword string
+	// panelSessions maps a login session id (crypto/rand 24-byte hex) to
+	// its expiry instant. Purely in-memory: a process restart invalidates
+	// every session, and the browser must sign in again — an accepted
+	// trade-off, documented in the flag text. Guarded by s.mu; swept by
+	// StartMaintenance; capped at maxPanelSessions entries.
+	panelSessions map[string]time.Time
+	// panelSessionIPs maps the same session id to the clientIP it was
+	// issued to. A logout request may carry no cookie at all (a dropped or
+	// already-expired cookie must not make logout a no-op), and then the
+	// source IP is the only channel left to find the sessions to kill —
+	// the same address the login charged its failed attempts to. Guarded
+	// by s.mu; every panelSessions delete removes the matching entry here
+	// and vice versa, so the two maps never disagree.
+	panelSessionIPs map[string]string
 	// webRoot is the Web UI layer's directory on disk; empty means "not
 	// installed" and /panel answers an honest 404 JSON. Read PER REQUEST
 	// under s.mu, so a Web layer installed after the anchor started takes
@@ -305,20 +333,23 @@ func New(cfg Config) *Server {
 		cfg.Logger = slog.Default()
 	}
 	srv := &Server{
-		cfg:            cfg,
-		log:            cfg.Logger,
-		panelToken:     cfg.PanelToken,
-		webRoot:        cfg.WebRoot,
-		anchorDeviceID: cfg.AnchorDeviceID,
-		rooms:          make(map[string]*room),
-		contested:      make(map[string]contestState),
-		limiter:        newIPLimiter(cfg.ConnectRatePerMin, cfg.MaxConnsPerIP),
-		apiReads:       newIPLimiter(apiReadsPerMin, apiReadsInflight),
-		apiFails:       newIPLimiter(apiFailedTokensPerMin, apiReadsInflight),
-		startedAt:      time.Now(),
-		ready:          make(chan struct{}),
-		streams:        make(map[identity.DeviceID]map[*wsconn.Conn]struct{}),
-		live:           make(map[*wsconn.Conn]struct{}),
+		cfg:             cfg,
+		log:             cfg.Logger,
+		panelToken:      cfg.PanelToken,
+		panelPassword:   cfg.PanelPassword,
+		panelSessions:   make(map[string]time.Time),
+		panelSessionIPs: make(map[string]string),
+		webRoot:         cfg.WebRoot,
+		anchorDeviceID:  cfg.AnchorDeviceID,
+		rooms:           make(map[string]*room),
+		contested:       make(map[string]contestState),
+		limiter:         newIPLimiter(cfg.ConnectRatePerMin, cfg.MaxConnsPerIP),
+		apiReads:        newIPLimiter(apiReadsPerMin, apiReadsInflight),
+		apiFails:        newIPLimiter(apiFailedTokensPerMin, apiReadsInflight),
+		startedAt:       time.Now(),
+		ready:           make(chan struct{}),
+		streams:         make(map[identity.DeviceID]map[*wsconn.Conn]struct{}),
+		live:            make(map[*wsconn.Conn]struct{}),
 	}
 	// ONE trust decision for every limiter on the server: forwarded headers
 	// are believed only from these CIDRs, and all budgets must key on the
@@ -366,6 +397,17 @@ func (s *Server) Handler() http.Handler {
 			// The on-demand probe rides the panel's gate (same token, same
 			// header rule): a node without a panel has no probe either.
 			mux.HandleFunc("/api/probe", s.handleAPIProbe)
+			// The browser login gate exists only when the operator
+			// configured a password: without it the routes are simply not
+			// there (an honest 404), and the X-Panel-Token header is the
+			// only credential. With it, --panel implies a non-empty
+			// panelToken (resolvePanelTokenFrom generates one when nothing
+			// was supplied), so the gate and the token-only channel always
+			// coexist.
+			if s.panelPassword != "" {
+				mux.HandleFunc("/api/login", s.handleAPILogin)
+				mux.HandleFunc("/api/logout", s.handleAPILogout)
+			}
 		}
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -643,6 +685,7 @@ func (s *Server) StartMaintenance() {
 				s.limiter.sweep(4 * interval)
 				s.apiReads.sweep(4 * interval)
 				s.apiFails.sweep(4 * interval)
+				s.sweepPanelSessions()
 				s.sweepContested()
 			case <-stop:
 				return
