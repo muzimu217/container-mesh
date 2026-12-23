@@ -744,7 +744,7 @@ func TestTheShippedUnitStopsGracefullyOnSigtermWithStatusZero(t *testing.T) {
 // ★ ⇒ ★ ⇒ ★ ★ ★ way. ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ ★ ★ ★ ★
 // ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ (packaging/mutation_test.go says the same thing
 // ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ about F5's mutation and F6 — ★ ★ it refuses to
-// ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ be reused here.) ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★ ★
+// ★ ⇒ ★ ⇒ ★ ★ ★ ★ ★ be reused here.) This guard's RED is pinned below. ★
 func TestTheShippedUnitComesBackByItselfAfterAKillNine(t *testing.T) {
 	out := runSystemdLifecycle(t, "cmesh-discovery.service", "packaging/systemd/cmesh-discovery.service")
 	for _, want := range []string{
