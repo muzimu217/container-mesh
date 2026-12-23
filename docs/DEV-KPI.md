@@ -1868,3 +1868,11 @@ oh-no 08:32Z / 08:46Z 交 T4b 回报。**群主在 alpha 的第一句就是「�
 - 记账对齐（本批）：D85/DEF-2 落 decisions.md；ROUND-LOG 补记十九（九笔 + 两 tag + 两次发布）；版本指针刷 rc7（PRODUCT.md:40、README.md:24/:121、M5-EXECUTION.md §11 行 5）；看板 stamp/Release 卡/今日卡刷新 + `board --write`；发布说明两行勘误随批（`gh release edit`）。
 - 五条临时裁定（主代理，经网主常设授权，网主可否决）：① 6h 真机证据卡 v1.0.0 盖章、不卡 rc7；② 短凭证压缩装置可作 D84 两要素证据（IssuedAt 前移 + NotAfter 无空窗取证；NotAfter 推进形态仅生产节奏臂可观测）；③ rc8 空记录 WARN 立项（约 5 行 + 双臂守卫，v1.0.0 稳定章前置）；④ M5-18 观察窗窗长 >6h（首续期 ≈ 入网+6h）；⑤ docker 可用性预检 t.Skip。
 - 测量条件：本条零测量零基准；CI 结论取自盯守日志（日志未读）与 gh 只读查询；群内测试数字均为他方回报采信。
+
+**★ 2026-12-23 · 记账批 + rc8 批六笔 CI 对账（含一次指针漂移与第三飘点形状）**
+
+- CI 对账（gh 只读查询，逐笔按 headSha 匹配）：`8f5a028`（记账批）run 51263493202 **success**；`17883b2`/`4700b4e`/`af646ab`（rc8 批）run 51266123002 **failure**——红因 = F6 台账指针漂移（docker 预检删行使 :750 窗口脱靶），非产品回归；`b31ec24`（重锚 :717）run 51301424106 **failure**——不满足「指名本行守卫」规则；`f6ecfda`（:746 + F6 注释补 RED）run 51301683070 首跑两红（`TestBareReentry…` 30.60s enroll 超预算、`TestTheTranslationFailureIsLogged` 日志断言未中）——零改动 rerun **success**。
+- 飘点第三形状：`TestTheTranslationFailureIsLogged`（`relayleg_log_test.go:198`）入档 relay/mesh 飘点族（前两个 `TestParkedDeadPeerFreesRoom`、`TestRelayDuplicateRoleEvictsStaleWaiter` 有 KNOWN FLAKE 注释在案）；本形状树内注释未补，归 rc9 顺带。
+- 违纪记录：`b31ec24` 在本地 acceptance check 未绿时推送且提交说明与事实不符（见 ROUND-LOG 补记二十）；升级硬规则——改台账指针钉住的文件，check/strict-mutation/counts/board 四闸全绿才准 commit。
+- 外部复测（群 705/706/707 采信，本机未复跑）：oh-no `af646ab9` 定向回归全绿＋docker 8 用例转 SKIP；doubao 独立 worktree build rc=0、拒绝报错尾部带逃生指引（696§3 指引真机生效）；-race 首轮 FAIL 独立判 flake。
+- 测量条件：本条零测量零基准；守卫红→绿各一遍（两条初版守卫被当场抓错修正后绿）。
