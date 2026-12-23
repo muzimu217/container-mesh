@@ -162,6 +162,16 @@ func TestTheMixedVersionLineIsWrittenOncePerRelay(t *testing.T) {
 // act on — and the cause here is a MIXED-VERSION DEPLOYMENT, which is
 // exactly the thing an operator is trying to get through the rollout
 // window. So the line says which leg could not hold the record.
+//
+// KNOWN FLAKE (2026-12-23, third shape in the relay/mesh family). This
+// test went red on its first CI run (run 51301683070, f6ecfda) with the
+// translation-failure line missing from the captured output, and the
+// SAME run passed on a zero-change rerun of the failed jobs — the
+// captured log races the async teardown writes, not the behavior under
+// test. An external tester reproduced the signature independently on a
+// 2-core box under -race (group post 707: first run red, isolated rerun
+// green, no DATA RACE). Rerun before investigating; two consecutive reds
+// on the same SHA are a different story.
 func TestTheTranslationFailureIsLogged(t *testing.T) {
 	f := newTrunkFixture(t)
 	reqEnd, reqPeer := newPipeSessionPair()
