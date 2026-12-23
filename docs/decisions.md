@@ -1572,3 +1572,11 @@ oh-no 的 rc5 底层体验报告（alpha id=494）五条，逐条实测后三个
 **依据**：`git ls-remote origin refs/tags/v1.0.0-rc5` 返回 `34fb7de7848e2d27428ed79c8c0bb1a52ee10d06`。用 `gh release download` 取回六个版本化二进制，摘要均与 `SHA256SUMS` 一致，但 `go version -m` 均报告 `vcs.revision=2484a224cfe2a1cf75a482de7d82884a942fc973`、`vcs.modified=true`。无法从 Tag 确定当时未提交的改动。保留原 Tag 和文件，下一版说明中勘误，不再推荐 rc5。
 
 **决定**：从 rc6 开始执行 `CONVENTIONS.md` §8。先锁定通过 CI 的提交，再逐个核对构建信息、远端 Tag 和发布文件。任何一项不一致都不发布。
+
+## D85. 面板浏览器登录门（账号密码先行，令牌留作服务端凭证）（2026-12-22）
+
+登录门（`be18d88`，随 v1.0.0-rc7 发布）按网主裁定落地：看板前置账号密码登录，`--panel-password-file` 唯一密码来源（无旗标、无环境变量，文件须 600），`/api/login`、`/api/logout` 挂载，`cmesh_panel_session` 会话 cookie（HttpOnly、SameSite=Lax、7 天、Secure 仅 TLS）；`/api/mesh`、`/api/probe` 同时认会话 cookie 与 `X-Panel-Token`，双通道并存；未配密码时登录路由不存在，令牌流逐字节不变；错密码与错令牌共享限速预算；登出幂等并结束同一来源 IP 全部会话（有意取舍，README 已披露）。归属：并入 R-6.6（下次 T-0.6 基线修订时加能力句，v1.0.0 稳定章前必须完成该次修订——硬前置）。登录界面当前有「账号（选填）」框而服务端不判账号（401 文案按密码门措辞），账号框去留留 rc8 裁定。
+
+## DEF-2. saved-state 裸重入无续期能力（HIGH，随 v1.0.0-rc7 修复）（2026-12-22）
+
+缺陷（群 681 登记 HIGH，当时无编号；群内旧称「P-2」、代码注释旧称「D-1」均弃用——`REQUIREMENTS.md:184` 的 P-2 是中转 RTT KPI，历史 D-1 已多次撞号）：saved-state 重入不带 `--cred`/`--cred-file` 时，`certRenewLoop` 对 `cred==nil` 静默返回，设备无续期能力；证书到期后锚点以 401 not a member 应答，设备持续 announce 无提示（工作室真机实测 17,546 次 announce 失败零提示）。修复（`16abff7` 随 rc7）：裸重入打 WARN（原因/后果/重入命令）后保持原行为、不自我愈合；`7407dc2` 补续期失败分类与 rejoin 指引；双臂守卫钉死（红臂=干净基线注守卫同错必红，绿臂=全树守卫绿，变异配方在 `cert_renew_reentry_warn_test.go` 文件头）。**残余面**：rc6 时代旧版抹过凭证标记的存量设备升级 rc7 后 WARN 与 401 提示双静默（标记为空则续期循环根本不启动），恢复=原状态目录带凭证重入一次（rc7 发布说明已带指引）；空记录 WARN（约 5 行+双臂守卫）经主代理 2026-12-22 临时裁定归 rc8、v1.0.0 稳定章前置（经网主常设授权，可否决）；>6h 存量形状 e2e 臂同归稳定章前置。修复验证：远端 2 核机 cli -race 383.7 s / relay 28.3 s 全绿、红臂在档（群 695/697/698 采信）；rc7 tip 全量 go test 首次全绿（群 702）。

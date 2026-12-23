@@ -21,7 +21,7 @@ It is not a VPN. It does not take over system routes, `ping` and `ssh user@host`
 
 ### Quick start
 
-The current pre-release is `v1.0.0-rc6` (2026-12-20). Its binaries are under `https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc6/` as `cmesh-v1.0.0-rc6-<os>-<arch>` (`.exe` appended on Windows), next to `SHA256SUMS`; check the file with `sha256sum -c SHA256SUMS --ignore-missing` (`shasum -a 256 -c` on macOS), then put it on your `PATH`.
+The current pre-release is `v1.0.0-rc7` (2026-12-22). Its binaries are under `https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc7/` as `cmesh-v1.0.0-rc7-<os>-<arch>` (`.exe` appended on Windows), next to `SHA256SUMS`; check the file with `sha256sum -c SHA256SUMS --ignore-missing` (`shasum -a 256 -c` on macOS), then put it on your `PATH`.
 
 On the anchor, create the device identity and the account key once (the commands prompt for the passphrases):
 
@@ -118,7 +118,7 @@ AGPL-3.0-or-later. See [LICENSE](LICENSE).
 
 ### 快速开始
 
-当前预发布版是 `v1.0.0-rc6`（2026-12-20）。二进制在 `https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc6/`，文件名是 `cmesh-v1.0.0-rc6-<os>-<arch>`（Windows 带 `.exe` 后缀），旁边有 `SHA256SUMS`；用 `sha256sum -c SHA256SUMS --ignore-missing` 核对（macOS 用 `shasum -a 256 -c`）后放到 `PATH` 上。
+当前预发布版是 `v1.0.0-rc7`（2026-12-22）。二进制在 `https://github.com/muzimu217/container-mesh/releases/download/v1.0.0-rc7/`，文件名是 `cmesh-v1.0.0-rc7-<os>-<arch>`（Windows 带 `.exe` 后缀），旁边有 `SHA256SUMS`；用 `sha256sum -c SHA256SUMS --ignore-missing` 核对（macOS 用 `shasum -a 256 -c`）后放到 `PATH` 上。
 
 锚点上先把设备身份和账号密钥各建一次（这几条命令都会提示输入口令，`account device-add` 要设备和账号两个）：
 
