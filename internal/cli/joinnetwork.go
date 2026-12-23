@@ -486,6 +486,18 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 			}
 			spec.TrunkEndpoint, spec.TrunkID = cfg.TrunkEndpoint, cfg.TrunkID
 		}
+		// A default-network re-entry whose record is EMPTY is the shape an
+		// older version left behind: its first restart wrote the
+		// configuration back without the credential marker, and without
+		// that record this device can neither renew (the loop never
+		// starts) nor be told why (the 401 reads as a pre-approval wait).
+		// Say so once, at start-up, while the operator still holds the
+		// identity and the credential — the fix is the one rejoin command.
+		// Named networks are credential records by construction and
+		// invite devices carry a non-empty invite; neither reaches this.
+		if label == defaultNetworkName && savedEntry == "" {
+			fmt.Fprintf(os.Stderr, "[%s] WARNING: the saved configuration does not record how this device joined — an older version erased that record on its first restart. Certificate renewal is disabled and the certificate will run to expiry (the anchor will then answer 401 with no further hint). Renewal comes back after ONE re-entry with the credential:\n  %s\n", label, rejoinCommand)
+		}
 	}
 
 	// No direct listener: incoming transfers require this network's trunk.
@@ -622,25 +634,28 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 // runs the multi-network orchestration. Stage one is pure outbound: the
 // flags below all describe inbound reachability, and pretending to accept
 // them while serving nothing would be a lie the operator finds out about
-// from a peer's side.
+// from a peer's side. Every refusal carries the escape hatch: the flags
+// are the ONLY thing standing between a re-entering operator and the same
+// join working again (field report: group post 696 §3).
 func rejectMultiNetworkServingFlags(listen, endpoints int, relayTrunk, once bool) error {
+	const hint = "\n  re-entering an existing network? drop these flags and run the same join again — stage one re-enters without them"
 	if listen > 0 {
 		return errors.New(
 			"stage one of the multi-network join is OUTBOUND only: several networks in one process cannot bind --listen " +
 				"(inbound links need per-handshake certificate routing — stage two); " +
-				"run the network that needs inbound links as its own join process")
+				"run the network that needs inbound links as its own join process" + hint)
 	}
 	if endpoints > 0 {
 		return errors.New(
-			"--endpoint announces a listener's address; a multi-network join has no listener, so there is nothing to announce")
+			"--endpoint announces a listener's address; a multi-network join has no listener, so there is nothing to announce" + hint)
 	}
 	if relayTrunk {
 		return errors.New(
-			"--relay-trunk is ambiguous: specify one trunk per network with --network-trunk <name>=<host:port>,<trunk-device-id>")
+			"--relay-trunk is ambiguous: specify one trunk per network with --network-trunk <name>=<host:port>,<trunk-device-id>" + hint)
 	}
 	if once {
 		return errors.New(
-			"--once ends the process at the first approval; several networks have no single approval to wait for — drop --once")
+			"--once ends the process at the first approval; several networks have no single approval to wait for — drop --once" + hint)
 	}
 	return nil
 }
