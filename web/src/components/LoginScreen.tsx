@@ -9,9 +9,9 @@
 //                     「添加网络」首屏（未配置登录的部署首屏行为不变）。
 //                     Go ServeMux 注册 "POST /api/login" 后对 GET 自动答
 //                     405，同样算「已启用」。
-//   POST /api/login   JSON { account?, password }。
+//   POST /api/login   JSON { password }。
 //                     200 → onSuccess（宿主写入会话条目并接入）；
-//                     401 → 账号或密码不正确；
+//                     401 → 密码不正确；
 //                     429 → 按 Retry-After 倒计时；
 //                     404 → 同探测，未配置登录，回落。
 //   POST /api/logout  结束会话（宿主的退出登录控件调用，不在本组件）。
@@ -41,7 +41,6 @@ export function LoginScreen({
   onUnavailable: () => void;
 }) {
   const { t } = useLang();
-  const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -105,10 +104,7 @@ export function LoginScreen({
     if (retryAt !== null) return;
     setFormError(null);
     setSubmitting(true);
-    // 账号选填：留空时不发 account 字段，服务端按默认账号校验。
-    const body = account.trim()
-      ? { account: account.trim(), password: trimmed }
-      : { password: trimmed };
+    const body = { password: trimmed };
     void fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -169,23 +165,6 @@ export function LoginScreen({
             <div className={`text-sm font-semibold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
               {t('login.title')}
             </div>
-          </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className={labelClass} htmlFor="login-account">
-                {t('login.account')}
-              </label>
-              <span className={`text-[11px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
-                {t('login.accountOptional')}
-              </span>
-            </div>
-            <input
-              id="login-account"
-              value={account}
-              onChange={(e) => setAccount(e.target.value)}
-              className={fieldClass}
-              autoComplete="username"
-            />
           </div>
           <div className="space-y-1.5">
             <label className={labelClass} htmlFor="login-password">
