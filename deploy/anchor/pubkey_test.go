@@ -186,9 +186,7 @@ func TestTheTwoEncodingsOfOneKeyAreTheSameKey(t *testing.T) {
 // and the payload is run again. The second run must NOT say the keys do
 // not match.
 func TestThePayloadDoesNotWarnAboutAKeyThatDoesMatch(t *testing.T) {
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker is not available: the scenario needs a container (root + a real identity)")
-	}
+	skipWithoutDocker(t, "the scenario needs a container (root + a real identity)")
 
 	repoRoot, err := filepath.Abs("../..")
 	if err != nil {

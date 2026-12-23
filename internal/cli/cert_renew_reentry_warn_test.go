@@ -126,4 +126,10 @@ func TestBareReentryWithoutACredentialWarnsThatRenewalIsDisabled(t *testing.T) {
 	if got := renewSavedEntry(t, root); got != "credential" {
 		t.Fatalf("the re-entry erased the record of how this device joined (saved entry %q): the next restart would never start the loop, and the warning would be gone", got)
 	}
+	// Exactly once: the warning belongs to the loop's single nil branch,
+	// and the loop starts once and returns. A second copy would mean the
+	// loop restarted — a behavior change hiding behind the same words.
+	if got := strings.Count(stderr.String(), "renewal is disabled"); got != 1 {
+		t.Fatalf("the renewal-disabled warning printed %d times, want exactly 1; stderr:\n%s", got, stderr.String())
+	}
 }

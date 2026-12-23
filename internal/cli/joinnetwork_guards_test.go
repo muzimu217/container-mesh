@@ -147,6 +147,12 @@ func TestMultiNetworkJoinRejectsServingFlags(t *testing.T) {
 	if err := rejectMultiNetworkServingFlags(0, 0, false, false); err != nil {
 		t.Fatalf("an outbound-only multi-network join must be accepted: %v", err)
 	}
+	// The refusal must also hand the re-entering operator the escape
+	// hatch: dropping the flags brings the same join back to life (the
+	// field report that named this shape is group post 696 §3).
+	if hint := rejectMultiNetworkServingFlags(1, 0, false, false); !strings.Contains(hint.Error(), "drop these flags") {
+		t.Fatalf("the refusal must tell the operator the flags can simply be dropped:\n%v", hint)
+	}
 }
 
 // TestMultiNetworkJoinFailsFastWhenOneNetworkCannotEnroll: half a

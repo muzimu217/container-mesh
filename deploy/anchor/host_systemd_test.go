@@ -176,6 +176,21 @@ echo "FAILURES=$FAILURES"
 exit $FAILURES
 `
 
+// skipWithoutDocker skips unless the docker CLI is present AND the daemon
+// answers this user. The second check is the one that matters: the test
+// machines report docker.sock permission denials (2026-12-23, eight same-
+// source failures), and a bare LookPath said "available" and lied — six
+// tests then failed on an environment they were written to skip.
+func skipWithoutDocker(t *testing.T, reason string) {
+	t.Helper()
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker is not available: " + reason)
+	}
+	if err := exec.Command("docker", "info", "--format", "ok").Run(); err != nil {
+		t.Skipf("the docker daemon is not usable by this user (%v): %s", err, reason)
+	}
+}
+
 // runHostSystemdScenario runs the harness in a container.
 //
 // The container is the sandbox: it gives the payload root, it lets
@@ -185,9 +200,7 @@ exit $FAILURES
 func runHostSystemdScenario(t *testing.T) {
 	t.Helper()
 
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker is not available: the systemd scenario needs a container (root + /run/systemd/system)")
-	}
+	skipWithoutDocker(t, "the systemd scenario needs a container (root + /run/systemd/system)")
 
 	repoRoot, err := filepath.Abs("../..")
 	if err != nil {

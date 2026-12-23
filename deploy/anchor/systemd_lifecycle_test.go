@@ -503,9 +503,7 @@ var lifecycleCache = map[string]*lifecycleRun{}
 func runSystemdLifecycle(t *testing.T, unitName, unitFileRel string) string {
 	t.Helper()
 
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker is not available: the systemd lifecycle needs a container with a real systemd as PID 1")
-	}
+	skipWithoutDocker(t, "the systemd lifecycle needs a container with a real systemd as PID 1")
 
 	if cached, ok := lifecycleCache[unitName]; ok {
 		t.Logf("the scenario output (the run already made for this unit):\n%s", cached.out)
@@ -1013,9 +1011,7 @@ func TestTheSystemdLifecycleScenarioNamesNoRemoteHost(t *testing.T) {
 // rather than a skip. So the image is checked for a real systemd
 // before any cell is claimed.
 func TestTheSystemdLifecycleImageCarriesARealSystemd(t *testing.T) {
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker is not available")
-	}
+	skipWithoutDocker(t, "the image check runs a container")
 	out, err := exec.Command("docker", "run", "--rm", systemdImage,
 		"systemctl", "--version").CombinedOutput()
 	if err != nil {
@@ -1224,9 +1220,7 @@ func TestTheSystemdLifecycleContainerIsBootedTheWaySystemdNeeds(t *testing.T) {
 	// ★ A CONTAINER THAT RUNS SYSTEMD NEVER EXITS, so the check cannot
 	// be "docker run …" and wait for the exit: that would hang
 	// forever. It is a start-and-look instead.
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker is not available")
-	}
+	skipWithoutDocker(t, "the flags probe starts a container")
 	name := "cmesh-systemd-lifecycle-flags-probe"
 	_ = exec.Command("docker", "rm", "-f", name).Run()
 	run := exec.Command("docker", "run", "--rm", "--name", name,
@@ -1533,9 +1527,7 @@ func TestTheLifecycleTestIsPartOfTheTreeTheLedgerPointsAt(t *testing.T) {
 // the BUILT BINARY rather than the source, so it cannot be satisfied
 // by a string in this file.
 func TestTheGoSideBuildsABinaryTheContainerCanRun(t *testing.T) {
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker is not available")
-	}
+	skipWithoutDocker(t, "the built binary runs in a container")
 	bin := buildForLinuxContainer(t)
 	out, err := exec.Command("docker", "run", "--rm",
 		"-v", bin+":/opt/cmesh.bin:ro", systemdImage,
