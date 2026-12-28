@@ -43,7 +43,7 @@
 | 项 | 事实 | 来源 |
 |---|---|---|
 | 代码 | 17 个内部包：`cli` `identity` `credential` `discovery` `mesh` `relay` `mux` `peer` `p2p` `p2pquic` `probe` `secure` `version` `wire` `wsconn` `forward` `cmeshtest` · 生产 34,025 行（`p2p2` 已于 2026-11-25 按 D79 删除，减 4,710 行） | `internal/` |
-| CLI 动词 | `init` `account` `show-pub` `invite` `join` `cred` `team` `verify` `serve-discovery` `status` `overview` `doctor` `probe` `relay` `mesh`（`ping`/`msg`/`send-to`/`run`）`dial` `msg` `send-to` `send` `recv` `bench` `forward` `run` `exec`（24 个，`internal/cli/cli.go:55-106` dispatch 实数） | `internal/cli` |
+| CLI 动词 | `init` `account` `show-pub` `invite` `join` `cred` `team` `verify` `serve-discovery` `status` `overview` `doctor` `probe` `relay` `mesh`（`ping`/`msg`/`send-to`/`run`）`dial` `msg` `send-to` `send` `recv` `forward` `get` `bench` `run` `exec`（25 个，`internal/cli/cli.go:55-110` dispatch 实数，2026-12-24 勘误：旧记 24 漏 `get`） | `internal/cli` |
 | 需求编号 | `R-1.1`~`R-6.9` 共 47 条（D81 批 R-4.6/R-4.7/R-6.9）+ `P-1`~`P-7`（含 `P-5b`）+ `C-1`~`C-5` + `O-1`~`O-8` + `N-1`~`N-10` | `REQUIREMENTS.md` |
 | 技术决策 | `D1`~`D85`（另缺陷登记 DEF-1/DEF-2） | `decisions.md` |
 | 迭代记录 | Round 1~172 | `ROUND-LOG.md`（每日 KPI 另见 `DEV-KPI.md`） |
@@ -123,7 +123,7 @@
 **★ 2026-11-26 实测已把前两个缺口答掉**：起 1 锚点 + **20 个真实 join 子进程**，**名册 21 台 / 面板 online 21 / 20 个进程全程存活**（三项都验过）——**锚点 RSS（Linux 容器 · 负载安静 load ≤ 1.07）**：post-GC 稳态 **30.29 MiB**（PASS，余量 70 MiB）· **GC 前峰值 99.62 MiB（距 100 MiB 线只差 0.38 MiB，擦线）**；macOS（footprint 口径）post-GC 17.9 MiB · 峰值 96–97 MB。**增量**：每台成员 ≈ **+729 KiB**（Linux）/ +204 KiB（macOS）。**gctrace 复现 D74 的机制**：`gc 2 @120.047s … 89->89->4 MB` ⇒ 启动后前两分钟读数必然偏大 |
 | B-4 | ~~`internal/p2p2` 是孤儿包~~ **已删除**（D79，2026-11-25）：零导入者，而 `go test` 实测 92 秒/轮。逐轮实验记录归档为 `research/p2p2-kpi-log.md` | — | 已解决 |
 | B-5 | ~~Release 资产已上传但过期、README 指不到当前版本~~ **已解决（2026-12-23 勘误结）**：rc6/rc7 两次发布后资产与 tip 对齐；README 下载地址随 `87b5094` 指向 rc6、随本批勘误改指 rc7 | ~~README 指不到当前版本~~ | 已解决 |
-| B-6 | reboot 恢复验收未做（systemd 停在 16/17） | M4 完成判定第 4 条 | **网主授权** |
+| B-6 | ~~reboot 恢复验收未做（systemd 停在 16/17）~~ **已解决（2026-12-06，见 §7-5 与 F8）**：网主改派可重启测试机，reboot ×2 全自动恢复（新进程自起、NRestarts=0、名册与身份不变）＋ Mac 常驻成员自动回归；175 生产锚点维持不重启裁定 | M4 完成判定第 4 条 | **已解决** |
 | B-7 | ~~生产网站 / 容器 / 数据库未恢复~~ **已解决（2026-12-13 只读核验）**：站点 200、chat 401 鉴权应答、生产 postgres healthy 6 天、生产前后端容器 healthy、锚点 active——生产已全量恢复并服务中 | — | **已解决** |
 | B-8 | ~~安全组未开入站 UDP 4500/4502~~ **已解决（2026-12-18）**：网主开安全组，主代理只读核验 10/10 到达（主机侧 `NoPorts` 1561→1571 逐包吻合，群 601/602）；4502 临时侦听实测可达 | M5-15 的合成 A/B 跨机跑 | **已解决** |
 | B-9 | ★ 中转路径在真实公网上传 >8 KiB 的文件会挂 —— **根因已定位（Round 108）**：**不是中转数据面**（注入实测路径形状后每腿丢 175–321 个数据报仍 sha256 逐字节一致）；**是 hairpin 拓扑的「队列溢出尾丢弃」× 节点的 socket 缓冲天花板**（产品从不申请接收缓冲、从不核对内核实际给了多少 ⇒ 「缓冲不够」只能表现为一个 30 秒超时，**已修：申请 + 回读 + 把缺口写进启动输出与失败信息**） | 中转路径的文件传输（**产品的部分已修并已突变验证**） | ~~**需网主抬 `net.core.rmem_max` 到 ≥16 MiB**~~ **服务器侧已闭环（2026-12-18）**：47.113 已持久化 `net.core.rmem_max`/`wmem_max`=16777216（16 MiB），优雅重启后锚点读回 7340032，开机后复验同值（群 621/624，值守回报，本机未实测）；网主 2026-12-18 裁定「④B-9 锚点 UDP 缓冲统一 16 MiB（覆盖测试官 7 MiB 建议；上限不预占内存；实际改服务器仍需当轮请示，改完重启锚点生效）」。**产品侧常量已改（2026-12-21，随 rc7 落库）**：`internal/mesh/udpbuffer.go` 现为 `udpBufferTargetBytes = 16 << 20`（下限 4 MiB）；**终验前置：锚点先升到含 `81b2d47` 的构建再重启**——现役 `f0a3936` 是它的祖先，不升级直接重启读回值不变；申请值落在 4–16 MiB 区间时产品静默不打告警，读回帖必须带版本戳（`go version -m` = be18d880）与具体数字；「抬上去后私网路径突发丢包归零」是 Round 108 实测，仍在案 |
@@ -225,8 +225,8 @@
 | **M5-26** | 多连接聚合 | **进行中**。第一期 `a34ca49` 与 P0 补强 `66c75ce` 已推送，CI 通过；`send-to --aggregation 2` 显式启用两条直连，默认单连接。回环分块组装、摘要校验、旧端回落、显式覆盖传递、接收端限额、同名拒、中断关 fd 有守卫（13 守卫 + 8 变异全过）。工作区补齐成功回执：`link`、`requested`、`established`、`used`、`fallback`、`resume_from`、`restart`（不改线上 JSON），单流/单块双连/空文件/中转回落四场景已验。后续做失连重领、自动扩容、资源开销和同窗公网对照。见 [设计稿](design/M5-26-AGGREGATION.md) 与 ROUND-LOG ㊳ 及补记。 |
 | **M5-27** | 文件拉取与中转续传 | **进行中，已落库 `933b5ac`**。`cmesh get <ID> --remote --out [--force]`：新 Kind `file-get`，直连与中转同帧（trunk Kind 透传）。源端 deny-by-default share-root（含符号链接逃逸拒绝）+ OnGet 审计；`.part`+`.part.meta` 簿记、manifest sha256 比对源变、终验含前缀、no-clobber。10 守卫 + 4 变异红 + race 窗 RC=0（13.881s）。外部 oh-no 551 在 e3e4ae5 实测正向拉取、manifest sha256、同名保护、路径逃逸拒绝通过。**★ 2026-12-17 中转面缺陷 580（新容器-01 两轮复现）已修（`3e6cef0`+`0bfa3b1`）：joinRelayTrunk 的 ListenerConfig 漏传 ShareRoot，deny-by-default 见空 root 拒一切中转拉取（直连门传了、干道门漏了）——纯出站成员（干道唯一门）完全不可被 get。修复 shareRoot 穿 trunk 调用链（单网 --share-root/默认、多网各自 <state>/share）；守卫 TestGetOverATrunkServesTheShareRoot（真锚点+干道+无 --listen+默认 share+真 cmesh get，sha256 逐位一致）变异红→绿已证，报错原文与 580 逐字同。** ★ 2026-12-17 晚：⑤ 档中转续传 589 双轮全 PASS，独立双臂复验 585/586 采信；G11 失败三形态（中断/失配/已存在）文案可区分守卫 `TestGetFailureShapesAreDistinguishable` 变异红→绿已证。**M5-27 全部判据关闭。**见 [设计稿](design/M5-27-GET-RESUME.md) 与 ROUND-LOG ㊳ 补记五。 |
 | **M5-28** | 交互终端 | 待实现。与现有非交互执行分开授权，验证输入、窗口调整、退出和断线回收。 |
-| **M5-29** | 按需更新 | 待实现。核对来源和校验清单，原子替换，失败回滚，返回实际版本。 |
-| **M5-30** | 周期更新 | 依赖 M5-29。默认关闭，支持暂停与固定版本，验证失败后保留可用版本。 |
+| **M5-29** | 按需更新 | 待实现（主代理 2026-12-23 裁定、待网主追认：**v1.0.0 盖章不含本项**——零实现无估算，不进盖章关键路径；波二开发不叫停，落库后随 rc 版本发出）。核对来源和校验清单，原子替换，失败回滚，返回实际版本。 |
+| **M5-30** | 周期更新 | 依赖 M5-29（同上去向）。默认关闭，支持暂停与固定版本，验证失败后保留可用版本。 |
 
 #### 实施顺序与扩展条件
 
@@ -318,7 +318,7 @@
 
 1. **今天推了几笔到 develop？**（当日完成、当日推）
 2. **门禁在哪个 SHA 上是绿的？**（不是「CI 绿了」，是「绿在哪个 SHA」）
-3. **当前候选验收还剩几项？**（rc6 批 3/3、rc7 批 6/6 已收，见补记十九；现焦点是 v1.0.0 稳定章前置：B-9 终验读回、M5-18 观察窗、真机冒烟、存量形状关）
+3. **当前候选验收还剩几项？**（rc6 批 3/3、rc7 批 6 项验收格已收——「6」指验收格数，rc7 批提交为 7 笔，见补记十九；现焦点是 v1.0.0 稳定章前置：B-9 终验读回、M5-18 观察窗、真机冒烟、存量形状关）
 
 ### 3.2 每日 17:00 看板（自动刷新，人不写）
 
@@ -445,6 +445,8 @@
 | **人设审核增补（2026-12-13 三视角：小白 / homelab / DevOps，各自读 README/REQUIREMENTS/M5-EXECUTION 后产出）**——只登记新想法（已点名的 SSH 三差距、join-UX、需求审计项不重复）：**运维面**：exec 权限模型立项（按方向授权 + 白名单，DevOps 明言「不等 M5 之后团队权限模型」）· exec 持久审计（结构化事件落盘：时间/双方 ID/argv/退出码）· 批量执行 `exec --group/--all` + 逐台 JSON 结果 + 失败续跑 · send-to 多目标分发 + 源端限速/并发旗标 · `/metrics` 或钉死 `status --json` schema · exec 命令时长上限旗标（现 `--timeout` 只管连接）· 直连传输速率旗标（P-7 只护中继）· 更新编排（按组灰度 / 维护窗口 / 镜像源）。**自托管面**：`cmesh backup/export + import`（一键备份恢复 account.json/members.json/certs——恢复现在靠外部快照拼手工）· 版本钉住 hold（自动更新配 hold 某版）· 成员端重装/迁移一页文档 · IPv6-only 全路径实测 · 状态文件原子性（fsync/rename）说明 · `doctor --network`（一屏：锚点可达/凭证 TTL/续期/trunk 连通）。**小白面**：人话排错（join 失败给「下一步做什么」，M5-5 关联）· 凭证过期指引（M5-18 判据关联）。**共性发现**：三个视角都把网主点名的 SSH 三差距排进各自前三——优先级判断获独立验证 | 三人设审核产出；登记不排期；DevOps 的「exec 权限模型 + 持久审计」与 homelab 的「backup/export」建议随 M5 编号申请一并提请；详见 M5-EXECUTION.md 文末「修订 2026-12-13」 |
 | 桌面壳 Wails · 移动端最小宿主 | M6 |
 | MagicDNS 类解析 | 不做（`N-7`） |
+| **竞品雷达五期（699）登记**：① `cmesh check` 入网预检子命令（一屏：锚点可达/凭证 TTL/续期/trunk 连通——与 homelab 面的 `doctor --network` 同族合并）；② 载体阶梯 443 兜底（TCP-only 出站环境的数据面通道，属 PM-7 外部代理通道族）；③ 身份证书化（wss 场景受信 CA）。 | 登记不排期（v1.1 评估） |
+| **竞品雷达六期（711）登记**：内网穿透/tunnel 工具对照（frp/zrok/wstunnel/Tunnel.to）——建议「临时分享原语＋声明式配置＋入网 preflight」；明确不建议公开匿名隧道（与我们边界一致）。临时分享原语为有价值的候选方向。 | 登记不排期（v1.1 评估） |
 | 自研 L3 / TUN / 全局虚拟 IP | 不做（`N-1`~`N-3`） |
 
 ---
