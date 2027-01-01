@@ -1,0 +1,67 @@
+[Unit]
+Description=container-mesh member (deploy bundle)
+Wants=network-online.target
+After=network-online.target
+
+# StartLimit* are [Unit] directives: under [Service] systemd silently
+# ignores them (measured on real systemd 255 — the full story is in
+# packaging/systemd/cmesh-member.service, the canonical member unit).
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=cmesh
+Group=cmesh
+
+# Logs go to the journal, stated explicitly so a hardened manager
+# (DefaultStandardOutput=null) cannot throw the diagnostics away.
+# Read them with: journalctl -u cmesh-member.service -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cmesh-member
+
+# The member's OWN state directory. Never the anchor's /var/lib/cmesh:
+# two units naming the same StateDirectory share one directory, and the
+# member's device private key must not land in the anchor's trust
+# domain. 0700 rather than the anchor's 0750 — the member's state holds
+# the device private key and the credential, and is nobody else's to read.
+StateDirectory=cmesh-member
+StateDirectoryMode=0700
+
+# The deploy-bundle ExecStart: fixed paths, no environment file.
+#
+#   --cred-file  the credential SLOT. The bundle ships no credential —
+#                the operator puts the `cmesh1.` string printed by
+#                `cmesh cred create` into /var/lib/cmesh-member/cred.txt
+#                (one line of plain text). A missing or empty file makes
+#                cmesh join FAIL — it never falls back to another source.
+#
+# install-deploy.sh rewrites the binary path below when the install
+# PREFIX is not /usr/local.
+#
+# This is the MINIMAL shape: no --listen and no --relay-trunk, so this
+# member is outbound-only (it can reach the others; nothing can dial it).
+# The full deployment shape — relay-trunk guard, environment file,
+# LoadCredential — lives in packaging/systemd/cmesh-member.service.
+ExecStart=/usr/local/bin/cmesh join --state /var/lib/cmesh-member --cred-file /var/lib/cmesh-member/cred.txt
+
+Restart=on-failure
+RestartSec=5s
+
+# The member announces its own departure on SIGTERM; give the broadcast
+# a moment to leave.
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+# StateDirectory= above already excludes /var/lib/cmesh-member from
+# ProtectSystem=strict; this line is belt and braces.
+ReadWritePaths=/var/lib/cmesh-member
+
+[Install]
+WantedBy=multi-user.target

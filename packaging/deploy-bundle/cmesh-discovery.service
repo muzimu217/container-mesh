@@ -1,0 +1,75 @@
+[Unit]
+Description=container-mesh discovery anchor (deploy bundle)
+After=network-online.target
+Wants=network-online.target
+# StartLimit* are [Unit] directives: under [Service] systemd silently
+# ignores them (measured on real systemd 255 — the full story is in
+# packaging/systemd/cmesh-discovery.service, the canonical anchor unit).
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=cmesh
+Group=cmesh
+
+# Logs go to the journal, stated explicitly so a hardened manager
+# (DefaultStandardOutput=null) cannot throw the diagnostics away.
+# Read them with: journalctl -u cmesh-discovery.service -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=cmesh-discovery
+
+# The anchor's load-bearing values come from the operator's environment
+# file. It is NOT optional and the "-" prefix is omitted on purpose: a
+# missing file must fail the unit loudly, never start it with everything
+# empty (an empty ${CMESH_STATE} would silently fall back to ~/.cmesh).
+#
+#   CMESH_STATE        the anchor's state directory (/var/lib/cmesh)
+#   CMESH_ADDR         the local listen address (host:port)
+#   CMESH_ANNOUNCE     the public address members dial (host:port)
+#   CMESH_ACCOUNT_PUB  the account public key printed by
+#                      `cmesh account show --state /var/lib/cmesh`.
+#                      NOT a secret — but without it the enrollment
+#                      endpoint is NOT installed at all and no member can
+#                      ever join while the node looks perfectly healthy.
+#   CMESH_PASSPHRASE   the account passphrase (a service has no tty; an
+#                      empty value makes the CLI read EOF and exit).
+#                      Fill it from the operator's secret process.
+# The keys are documented in packaging/systemd/cmesh-discovery.env.example.
+EnvironmentFile=/etc/cmesh/discovery.env
+
+# StateDirectory creates /var/lib/cmesh with the right owner and mode, so
+# ReadWritePaths below has something to point at on a fresh machine.
+StateDirectory=cmesh
+StateDirectoryMode=0750
+
+# The panel token is in NEITHER the command line NOR the environment:
+# both are readable by every local user (/proc/<pid>/cmdline and
+# /proc/<pid>/environ). LoadCredential gives the service a private copy
+# of a root-owned 0600 file — the operator puts the token into
+# /etc/cmesh/panel-token. The data endpoint hands out the whole roster.
+LoadCredential=panel-token:/etc/cmesh/panel-token
+
+# install-deploy.sh rewrites the binary path below when the install
+# PREFIX is not /usr/local.
+ExecStart=/usr/local/bin/cmesh serve-discovery --state ${CMESH_STATE} --addr ${CMESH_ADDR} --announce ${CMESH_ANNOUNCE} --account-pub ${CMESH_ACCOUNT_PUB} --relay-trunk --panel --panel-token-file ${CREDENTIALS_DIRECTORY}/panel-token
+
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+
+# The relay switch: without ExecReload= the documented "systemctl reload"
+# sends nothing and the operator concludes the switch is broken.
+ExecReload=/bin/kill -HUP $MAINPID
+
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/cmesh
+
+[Install]
+WantedBy=multi-user.target
