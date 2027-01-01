@@ -12329,3 +12329,12 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
   - 看板 stamp 与今日卡刷新（tip 记 `e1208c4` / run 51412595015）。
 - **【群务】**：B-9 读回与 6h 臂自 12-23T11:24Z 派工起无应答（>24h），SOP §1 阶梯仍未执行——催办文字与模板预授权提请仍在网主侧待批；游标停 681；rc8 切版随本批 CI 绿后进行。
 - 测量条件：本段零测量零基准；CI 结论取自 gh 只读查询（run 51322800437 / 51412595015，日志未读）；群内数字均为他方回报采信。
+
+**㊻ 补记二十二 · M5-31/32 第一波双代理批（部署包 + cmesh check）（2027-01-01）**
+
+- **补记缘由**：网主 2027-01-01 批「把相关的清单列好之后，开始分代理去进行工作和测试验证」——新能力四件套立项（M5-31 部署包 / M5-32 `cmesh check` / M5-33 守护安装器 / M5-34 MCP），第一波两代理并行开工，本段记两笔落地与各自代理事故。
+- **【落库】M5-32 `cmesh check` 入网预检**（`internal/cli/check.go` 804 行 + `check_test.go` 700 行 + cli.go dispatch/usage +12）：四节一屏（状态目录/身份、凭证与续期记录、锚点发现通道、干道），退出码 0/1/2，`--json` 未采集=键缺席。设计要点：探测预算 <15s（= 握手上限）<拨号预算（reverse-pin 仓库教训）；空记录 WARN 与 join 警告同源带 rejoinCommand；锚点角色豁免（不给「去 join」的错误指引）；与 doctor 分工=doctor 答机器、check 答入网件；只读不改状态。11 守卫全绿（真值表五脸/预算闸/回环锚点真拨号/干道黑洞/锚点豁免/凭证缺席独立节）。**主代理独立复核**：fmt/vet/build 亲测过、TestCheck 11 项亲测 19.0s 绿、cli.go diff 逐行审（仅 dispatch+usage，零产品变异）。
+- **【落库】M5-31 凭证预置部署包**（`packaging/build-deploy-bundle.sh` + `deploy-bundle/` 六模板 + `deploy_bundle_test.sh` 94 项）：`cmesh-deploy-<role>-<版本>-<平台>.tar.gz`（role=member/anchor；第一波 linux amd64/arm64）+ 独立 `SHA256SUMS.deploy`（4 行，不混入 release 20 资产 SUMS）。安装脚本 PREFIX/DESTDIR 沙箱、无 systemd 明确跳过；成员单元 `join --state … --cred-file …` Restart=on-failure；锚点单元参照现役（EnvironmentFile/LoadCredential）。守卫与 build-release.sh 同族（真 $TMPDIR 白名单+仓库围栏+删前拒绝）。**主代理独立复核**：bash -n 3/3、shellcheck clean、94 检亲测绿、凭证形态字面量独立扫描零命中、既有文件零改动核验（git diff 空）、rm 守卫逐行亲读。
+- **【代理事故，如实记】M5-31 代理调试期自删 worktree**：测试脚本的变异副本误放工作树且未套 stub-PATH 屏障，真 `rm -rf` 删掉 `/tmp/cm-m5-31` 工作树。无提交损失（分支未动），代理手术移除陈旧 worktree 登记后重建并从上下文重写全部文件；主仓库与其他工作树零波及。主代理因此对重建产物做全量亲测（上述 94 检/扫描/守卫逐行）而非采信回报。仓库 `build_release_test.sh` 头注释记载的正是此类事故——stub-PATH 屏障本应第一版就有。教训与 [[destructive-guard-tests-need-a-sandbox]] 同族：测「会跑 rm 的守卫」必须先让 rm 够不着。
+- **已知边界（两件各自如实声明）**：M5-31——LICENSE 未随包（AGPL 二进制分发合规，待补后随批落）；systemd 真机行为本机不可验（macOS），归外部测试官 Linux 宿主验收。M5-32——干道「能握手但 join record 被拒」形态探不出（不为探测暴露 mesh 未导出 API）；`--cred-file` 7 天 WARN 阈值与锚点延迟口径（首个 verified view，非纯 RTT）为本命令自定策略，网主可改常数。
+- 测量条件：两批各自定向测试（cli 19.0s / shell 94 检）由主代理在本机亲跑（负载 <3.3，未跑全量门禁——整包 cli 回归随批另跑，全量 race 归 CI 与远程）；外部验证待 CI 与测试官。

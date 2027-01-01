@@ -43,7 +43,7 @@
 | 项 | 事实 | 来源 |
 |---|---|---|
 | 代码 | 17 个内部包：`cli` `identity` `credential` `discovery` `mesh` `relay` `mux` `peer` `p2p` `p2pquic` `probe` `secure` `version` `wire` `wsconn` `forward` `cmeshtest` · 生产 34,025 行（`p2p2` 已于 2026-11-25 按 D79 删除，减 4,710 行） | `internal/` |
-| CLI 动词 | `init` `account` `show-pub` `invite` `join` `cred` `team` `verify` `serve-discovery` `status` `overview` `doctor` `probe` `relay` `mesh`（`ping`/`msg`/`send-to`/`run`）`dial` `msg` `send-to` `send` `recv` `forward` `get` `bench` `run` `exec`（25 个，`internal/cli/cli.go:55-110` dispatch 实数，2026-12-24 勘误：旧记 24 漏 `get`） | `internal/cli` |
+| CLI 动词 | `init` `account` `show-pub` `invite` `join` `cred` `team` `verify` `serve-discovery` `status` `overview` `doctor` `probe` `relay` `mesh`（`ping`/`msg`/`send-to`/`run`）`dial` `msg` `send-to` `send` `recv` `forward` `get` `bench` `run` `exec` `check`（26 个，`internal/cli/cli.go` dispatch 实数，2027-01-01 M5-32 落 `check`；2026-12-24 勘误：旧记 24 漏 `get`） | `internal/cli` |
 | 需求编号 | `R-1.1`~`R-6.9` 共 47 条（D81 批 R-4.6/R-4.7/R-6.9）+ `P-1`~`P-7`（含 `P-5b`）+ `C-1`~`C-5` + `O-1`~`O-8` + `N-1`~`N-10` | `REQUIREMENTS.md` |
 | 技术决策 | `D1`~`D85`（另缺陷登记 DEF-1/DEF-2） | `decisions.md` |
 | 迭代记录 | Round 1~172 | `ROUND-LOG.md`（每日 KPI 另见 `DEV-KPI.md`） |
@@ -227,6 +227,10 @@
 | **M5-28** | 交互终端 | 待实现。与现有非交互执行分开授权，验证输入、窗口调整、退出和断线回收。 |
 | **M5-29** | 按需更新 | 待实现（主代理 2026-12-23 裁定、待网主追认：**v1.0.0 盖章不含本项**——零实现无估算，不进盖章关键路径；波二开发不叫停，落库后随 rc 版本发出）。核对来源和校验清单，原子替换，失败回滚，返回实际版本。 |
 | **M5-30** | 周期更新 | 依赖 M5-29（同上去向）。默认关闭，支持暂停与固定版本，验证失败后保留可用版本。 |
+| **M5-31** | 凭证预置部署包 | **进行中，已实现待合入（2027-01-01，网主批「分代理开工」）**。`cmesh-deploy-<role>-<版本>-<平台>.tar.gz`（role=member/anchor，两形态同版本会撞名故带角色；第一波 linux amd64/arm64）：二进制 + `install-deploy.sh`（PREFIX/DESTDIR 沙箱、无 systemd 安全降级）+ 凭证槽位 README（**包内零真实凭证**，打包前有字面量扫描门）+ systemd 单元模板（成员 `join --state … --cred-file …` Restart=on-failure；锚点参照现役单元含 EnvironmentFile/LoadCredential）。独立产物族 + 独立 `SHA256SUMS.deploy`（4 行），不动 release 20 资产矩阵。守卫与 build-release.sh 同族（真 $TMPDIR 白名单+仓库围栏+删前拒绝）；94 项 shell 测试全绿（含守卫红检与 stub-PATH 屏障）。待办：LICENSE 未随包（AGPL 分发合规，待补）、Linux 真机 systemd 行为待外部测试官验证（本机 macOS 无 systemd）。 |
+| **M5-32** | 入网预检 `cmesh check` | **进行中，已实现待合入（2027-01-01，网主批「分代理开工」）**。四节一屏：状态目录/身份、凭证与续期记录（空记录 WARN 带 rejoinCommand，与 join 警告同源）、锚点发现通道（延迟=首个 verified view，仅显示不断言）、干道（拨通即证：QUIC+relay ALPN+钉证书，未配置则说明跳过原因）。探测预算 <15s（= 握手上限）<拨号预算，`--timeout` ≥15s 拒绝；失败探测各带下一步提示（含转介 doctor）；退出码 0 绿/1 黄/2 红；`--json` 键固定、未采集=键缺席；与 doctor 分工：doctor 答机器体检、check 答入网件健康；只读不改状态。11 守卫全绿（真值表/预算闸/回环锚点真拨号/锚点角色豁免）。已知边界：干道「能握手但 join record 被拒」形态探不出（不为探测暴露 mesh 未导出 API）；`--cred-file` 7 天 WARN 阈值为本命令自定策略。 |
+| **M5-33** | 通用守护安装器 | 待实现（已立项 2027-01-01，第二波）。`cmesh install-service`：任意节点一键装成 systemd 常驻（开机自起、Restart 策略），与 M5-31 的单元模板/部署包衔接。 |
+| **M5-34** | MCP 接口 | 待实现（已立项 2027-01-01，第三波）。`cmesh mcp`：stdio MCP server 把 cmesh 动词暴露给 AI 助手；先出设计稿（SDK 选型、动词→工具映射、授权边界）再实现。 |
 
 #### 实施顺序与扩展条件
 
