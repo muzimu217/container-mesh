@@ -60,6 +60,8 @@ func Run(args []string) error {
 		return runOverview(args[1:])
 	case "doctor":
 		return runDoctor(args[1:])
+	case "check":
+		return runCheck(args[1:])
 	case "relay":
 		return runRelay(args[1:])
 	case "send":
@@ -137,6 +139,16 @@ Usage:
   cmesh doctor [--json] [--skip-network]
         Check local capability and outbound-network health. Exit codes match
         cmesh probe.
+
+  cmesh check [--state DIR] [--network NAME] [--device-passphrase PASS]
+              [--cred-file PATH] [--timeout 5s] [--json]
+        Answer one question about THIS device's join state: is it healthy?
+        Four sections, one verdict each — the state directory and identity,
+        the credential (--cred-file) and the saved renewal record, the
+        anchor's discovery channel with its latency, and the relay trunk
+        (checked only when one is configured; otherwise the section says
+        why it is skipped). Every failing probe carries the next step.
+        Exit codes: 0 healthy, 1 warnings, 2 any section failed.
 
   cmesh relay [--addr :8080] [--path /ws]
         Run the rendezvous server. Only the first and last hop of a transfer
