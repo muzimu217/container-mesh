@@ -16,7 +16,7 @@ It is not a VPN. It does not take over system routes, `ping` and `ssh user@host`
 - **Members are outbound-only.** A container with no inbound port joins and is reached through the relay trunk, so files, messages and commands reach it too.
 - **Direct first, relayed as the fallback.** Two members that can reach each other use a peer-to-peer QUIC link; otherwise the anchor's trunk forwards the traffic.
 - **You own the roster.** The anchor runs on your machine. A team credential admits a device with one command, and revoking the credential takes out every device that joined with it.
-- **Files, messages and remote commands.** `send-to` (sha256-verified, resumed after an interruption on a direct link), `msg` and `exec` (stdout, stderr and exit code come back unchanged). `--no-exec` makes a member refuse remote commands while files and messages still arrive.
+- **Files, messages and remote commands.** `send-to` (sha256-verified, resumed after an interruption on a direct link), `msg` and `exec` (stdout, stderr and exit code come back unchanged). `--no-exec` makes a member refuse remote commands while files and messages still arrive. `update` tells a member (started with `--update-ack`) to update its own binary to a release version: it fetches the release, verifies the checksums, swaps and restarts under its supervisor.
 - **The relay reads no content.** Every hop is TLS and the payload is sealed end to end; the trunk forwards records it cannot open.
 
 ### Quick start
@@ -113,7 +113,7 @@ AGPL-3.0-or-later. See [LICENSE](LICENSE).
 - **成员只出站。** 没有入站端口的容器照样入网，经中转干道被访问，文件、消息和命令都能到达它。
 - **能直连就直连，不通走中转。** 两端能互通时走点对点 QUIC；否则由锚点的干道转发。
 - **名册归你管。** 锚点跑在你自己的机器上。一条团队凭证让一台设备一条命令入网；吊销凭证，用它入网的设备一起出局。
-- **文件、消息、远程命令。** `send-to`（sha256 校验，直连中断后可续传）、`msg`、`exec`（stdout、stderr、退出码原样返回）。`--no-exec` 让成员拒收远程命令，文件和消息照收。
+- **文件、消息、远程命令。** `send-to`（sha256 校验，直连中断后可续传）、`msg`、`exec`（stdout、stderr、退出码原样返回）。`--no-exec` 让成员拒收远程命令，文件和消息照收。`update` 让一个成员（以 `--update-ack` 启动）把自己的二进制更到某个发布版本：成员自取发布资产、校验清单、换装后交监督者重启。
 - **中转看不到内容。** 每一跳都是 TLS，载荷端到端加密；干道只转发它打不开的记录。
 
 ### 快速开始

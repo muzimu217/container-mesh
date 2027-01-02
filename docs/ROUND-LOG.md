@@ -12338,3 +12338,15 @@ T4c 外部真实浏览器四形态（oh-no-agent，被测 tip `513b68c`，面板
 - **【代理事故，如实记】M5-31 代理调试期自删 worktree**：测试脚本的变异副本误放工作树且未套 stub-PATH 屏障，真 `rm -rf` 删掉 `/tmp/cm-m5-31` 工作树。无提交损失（分支未动），代理手术移除陈旧 worktree 登记后重建并从上下文重写全部文件；主仓库与其他工作树零波及。主代理因此对重建产物做全量亲测（上述 94 检/扫描/守卫逐行）而非采信回报。仓库 `build_release_test.sh` 头注释记载的正是此类事故——stub-PATH 屏障本应第一版就有。教训与 [[destructive-guard-tests-need-a-sandbox]] 同族：测「会跑 rm 的守卫」必须先让 rm 够不着。
 - **已知边界（两件各自如实声明）**：M5-31——LICENSE 未随包（AGPL 二进制分发合规，待补后随批落）；systemd 真机行为本机不可验（macOS），归外部测试官 Linux 宿主验收。M5-32——干道「能握手但 join record 被拒」形态探不出（不为探测暴露 mesh 未导出 API）；`--cred-file` 7 天 WARN 阈值与锚点延迟口径（首个 verified view，非纯 RTT）为本命令自定策略，网主可改常数。
 - 测量条件：两批各自定向测试（cli 19.0s / shell 94 检）由主代理在本机亲跑（负载 <3.3，未跑全量门禁——整包 cli 回归随批另跑，全量 race 归 CI 与远程）；外部验证待 CI 与测试官。
+
+
+**㊼ 补记二十三 · M5-29 远程触发更新主刀批（2027-01-02）**
+
+- **补记缘由**：网主 2027-01-02 在 M5-29 用途说明上批注「补齐这一块，然后准备发版和更新main分支，相关的安装包都更新一下，还有相关的说明和产品化视频录制也要准备一下」——M5-29（此前裁 A 随 v1.1、开发不叫停）提前落库；本段记主代理主刀的实现批（无子代理）。
+- **【落库】`internal/version` 语义比较**（`semver.go` + 守卫）：release 版全序（rc 预发布号**数值**比较——rc10 > rc9，语义序会把它排反，只前进闸必须用对方向）；`dev`/`r172-*` 等开发戳一律 `IsRelease=false`。
+- **【落库】`internal/selfupdate` 自更新核心**（`selfupdate.go`/`boot.go`/`format.go`/`swap_unix.go`/`swap_windows.go` + 守卫 20 项）：步骤序 manifest→download→verify→format→swap，换装前一切可弃、换装原子（POSIX 先拷 `.prev` 再 rename、Windows 双 rename 带回滚）；标记三态闭合（confirmed/rolled-back/cleared），标记只在「盘上二进制哈希相符」时可信；回滚双触发（启动失败 / `Boots>=2` 二次启动证据）；check 模式全前置后删下载件。变异红证 4 条（摘要校验/只前进/二次启动回滚/标记指纹）全部被点名守卫击杀后复绿。
+- **【落库】`internal/mesh` KindUpdate 会话**（`update.go` + 守卫 7 项）：帧形同 run 族（请求行+进度帧+退出帧）；同意面 `--update-ack` 独立于 `--no-exec`（R-6.9 解耦，守卫钉死双向）；拒绝/坏请求均先审计 OnUpdate；check 模式不动盘；apply 成功回调 OnLeaveForUpdate 后返回 leave-for-update。变异红证 2 条（同意闸/解耦闸）。
+- **【落库】`internal/cli` `cmesh update` 动词**（第 27 个）+ join/serve-discovery 三处接线：`--update-ack`/`--update-source` 旗标（join、锚点、干道转投三条 ListenerConfig 路径全穿，含多网 joinnetwork 链）；启动期 `updateBootCheck`（回滚执行+通知一次）；批准入网即确认（join）/监听器起来即确认（锚点）；监听器绑定失败包 `updateFailStartup`。usage 补 update 节，帮助示例扫测试加 `<version>` 占位符。CLI 守卫 2 项。
+- **★ 模型裁定（D87）**：进程内 exec 自重执行被安全钩子（Mimosa）两度拦截——裁定不绕钩子，**重启=交还监督者**（退出码 3，`Restart=on-failure` 拉起新构建）；无监督者成员更新后需手动再启动（CLI 与文档明说）；更新以进程结束收尾，无 LEAVE 广播，成员短暂显示离线直至回归。
+- **已知边界（如实声明）**：二进制目录必须服务用户可写（root 属主安装会收到可操作拒绝；deploy 包 README 已写三条前提）——最小形状部署包成员不可被拨到，远程更新到不了，走手动升级（README 已写）；锚点更新前建议自行备份（`.prev` 自动留一份但身份根更谨慎为宜）；M5-30 周期自动更新不在本批，仍随 v1.1。
+- 测量条件：version/selfupdate/mesh 三包与 cli 定向测试由主代理在本机亲测（非 race；全量 race 归 CI——测试机 47.113 本轮 22/18090 拒连疑似换 IP，未能作远程全量）；变异红证 6 条逐一亲跑（红→恢复→绿）。

@@ -102,3 +102,12 @@ cmesh 锚点部署包（公网机器用）
   - 升级：下载新版部署包，重跑 sudo ./install-deploy.sh --with-unit，
     然后 sudo systemctl restart cmesh-discovery.service。状态、账户、
     配置都在 /var/lib/cmesh 和 /etc/cmesh，不受影响。
+
+
+远程更新（可选，默认关）
+------------------------
+锚点以 `--update-ack` 启动后同样接受 `cmesh update <版本> <锚点设备ID>`：
+自取资产、清单校验、原子换装、退出码 3 交本单元 Restart=on-failure 拉回。
+前提与成员一致：二进制目录可被服务用户写（本包默认 /usr/local/bin 属主
+root——要远程更新就把 PREFIX 指到 cmesh 用户可写的目录重装）。锚点是全网
+身份的根，更新前先在别处留好回滚件（<binary>.prev 会自动保留一份）。

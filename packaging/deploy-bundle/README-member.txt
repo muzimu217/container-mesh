@@ -95,3 +95,19 @@ packaging/systemd/cmesh-member.service 和 cmesh-member.env.example 的
   - 升级：下载新版部署包，重跑 sudo ./install-deploy.sh --with-unit
     （会覆盖二进制和单元，凭证和状态在 /var/lib/cmesh-member，不受影响），
     然后 sudo systemctl restart cmesh-member.service。
+
+
+远程更新（可选，默认关）
+------------------------
+以 `--update-ack` 启动的成员接受 `cmesh update <版本> <设备ID>`：它自己从
+官方发布源取资产、按清单校验、原子换装（旧二进制留作 <binary>.prev），
+然后以退出码 3 结束——本单元的 Restart=on-failure 会拉起新版本。
+
+三个前提，缺一不可：
+  1. 成员以 --update-ack 启动（本单元默认没带，加在 ExecStart 里）；
+  2. 成员可被拨到（有 --listen 端点，或挂了 --relay-trunk）——本最小
+     形状不可被拨到，远程更新到不了它，走手动升级（见上）；
+  3. 二进制目录可被 cmesh 用户写（本包默认装到 /usr/local/bin，属主
+     root——要远程更新就把 PREFIX 指到 cmesh 用户可写的目录重装）。
+
+无监督者直跑的成员更新后不会自己回来，要手动再启动一次。

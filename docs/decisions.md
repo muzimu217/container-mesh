@@ -1585,6 +1585,17 @@ oh-no 的 rc5 底层体验报告（alpha id=494）五条，逐条实测后三个
 
 **随批记录**：① CI 飘点第四形状——`TestGetFailureShapesAreDistinguishable`（run 51412595015 首跑红「the truncated pull succeeded」、零改动重跑绿）：守卫靠「取消 vs 传输」赛跑制造截断，快机器上传输先完成；确定性修法（过阈值即掐断源端）归 rc9。② `internal/cli/window_test.go` 假钉证实（测试重抄生产规则、不调生产路径）——修守卫归 rc9。③ DEV-KPI 12-23 条目两句过时补登：第三飘点注释已随 `e1208c4` 落树；`TestRelayDuplicateRoleEvictsStaleWaiter` 树内注释无字面 KNOWN FLAKE（有完整飘点叙事）。④ 群务更正：691/692 雷达已随 694 收悉处置，未处置余 699/711（建议已登记 PLAN §8）；cookie/CSRF 抽查自领在 695 非 697。
 
+## D87. M5-29 远程触发更新的实现裁定（2027-01-02，经网主「补齐这一块，然后准备发版和更新main分支」授权）
+
+R-6.9①（远程触发更新）按以下裁定实现（`internal/selfupdate` + `internal/mesh` KindUpdate + `cmesh update` 动词，第 27 个 CLI 动词）：
+
+1. **触发只携带版本号**：`cmesh update [--check] <version> <deviceID>`。成员从**自己的配置**（`--update-source`，缺省官方 release 源）取资产，清单校验（SHA256SUMS 逐字节）、平台可执行格式核验（ELF/Mach-O/PE 头 + 机器码）、原子换装（旧二进制保留为 `<exe>.prev` 回滚点）。触发方无法投喂字节/URL/命令——只挑「迁到哪个官方版本」。
+2. **同意面与 `--no-exec` 解耦**（R-6.9 明文）：`--update-ack` 独立开关（join / serve-discovery 各自旗标，缺省拒），锁死命令但保持更新的成员正是本旗标存在的理由。
+3. **重启 = 交还监督者**：换装完成后成员以专用退出码 3 结束（`Restart=on-failure` 的 systemd 单元 / 容器重启策略拉起新构建）；进程内 exec 自重执行被安全钩子（Mimosa）两度拦截，裁定不绕钩子，改走受守护重启模型。**无监督者的成员更新后需手动再启动**——CLI 输出与文档明说，不隐藏。无 LEAVE 广播（进程直接结束），成员在网内短暂显示离线直至回归。
+4. **回滚双触发，全自动**：① 启动失败（join/serve-discovery 起不来且标记在挂）：旧构建立即回盘、退出码 3 交监督者；② 二次启动证据（新构建启动后未确认又被打开，`Boots>=2`）：同路径回滚。标记只在「盘上二进制哈希 = 标记所记」时可信，不相符的标记一律丢弃并记 cleared。确认 = 批准入网那一刻（join）/ 监听器起来那一刻（锚点）；`update.history.jsonl` 永久追加审计。
+5. **只前进**：目标版本必须 ≥ 现役 release（语义比较，rc 预发布号数值比较——rc10 > rc9）；`dev`/`r172-*` 等开发戳一律拒绝远程更新（手动升级）。check 模式跑全部前置步骤后删下载件，不动任何东西。
+6. **部署现实**：二进制目录必须可被服务用户写（root 属主的 `/usr/local/bin` 会收到可操作的拒绝信息）——容器内 root 运行、或安装到用户属主目录即满足；deploy 包 README 已写明。M5-30（周期自动更新，默认关）不在本批，仍随 v1.1。
+
 ## DEF-2. saved-state 裸重入无续期能力（HIGH，随 v1.0.0-rc7 修复）（2026-12-22）
 
 缺陷（群 681 登记 HIGH，当时无编号；群内旧称「P-2」、代码注释旧称「D-1」均弃用——`REQUIREMENTS.md:184` 的 P-2 是中转 RTT KPI，历史 D-1 已多次撞号）：saved-state 重入不带 `--cred`/`--cred-file` 时，`certRenewLoop` 对 `cred==nil` 静默返回，设备无续期能力；证书到期后锚点以 401 not a member 应答，设备持续 announce 无提示（工作室真机实测 17,546 次 announce 失败零提示）。修复（`16abff7` 随 rc7）：裸重入打 WARN（原因/后果/重入命令）后保持原行为、不自我愈合；`7407dc2` 补续期失败分类与 rejoin 指引；双臂守卫钉死（红臂=干净基线注守卫同错必红，绿臂=全树守卫绿，变异配方在 `cert_renew_reentry_warn_test.go` 文件头）。**残余面**：rc6 时代旧版抹过凭证标记的存量设备升级 rc7 后 WARN 与 401 提示双静默（标记为空则续期循环根本不启动），恢复=原状态目录带凭证重入一次（rc7 发布说明已带指引）；空记录 WARN（约 5 行+双臂守卫）经主代理 2026-12-22 临时裁定归 rc8、v1.0.0 稳定章前置（经网主常设授权，可否决）；>6h 存量形状 e2e 臂同归稳定章前置。修复验证：远端 2 核机 cli -race 383.7 s / relay 28.3 s 全绿、红臂在档（群 695/697/698 采信）；rc7 tip 全量 go test 首次全绿（群 702）。
