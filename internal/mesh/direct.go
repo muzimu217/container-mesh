@@ -699,6 +699,33 @@ type ListenerConfig struct {
 	// pull's audit record (who pulled which path and how it ended), the
 	// mirror of OnFile for the reverse direction. Nil = silent.
 	OnGet func(from identity.DeviceID, remotePath, verdict string)
+	// UpdateAck accepts update sessions (KindUpdate): a remote trigger
+	// may tell THIS member to update its own binary. The default is to
+	// refuse, with a message that names the flag — the same shape as
+	// the exec refusal, a different flag. Deliberately separate from
+	// ExecDisabled (R-6.9): a member that takes no remote commands may
+	// still be told to update itself, and one that takes commands may
+	// still not be updated remotely — the two consents are independent.
+	UpdateAck bool
+	// UpdateSource is the release download base the member fetches its
+	// own updates from (empty = the official source). A trigger names a
+	// VERSION; where the bytes come from is always this member's own
+	// configuration.
+	UpdateSource string
+	// UpdateStateDir holds the update bookkeeping (pending marker,
+	// history); empty puts it beside the binary.
+	UpdateStateDir string
+	// OnUpdate is the member's own audit record of an update session:
+	// who asked, and what was asked, recorded before any work starts —
+	// an update attempt is worth a line whatever the outcome. Nil = silent.
+	OnUpdate func(from identity.DeviceID, what string)
+	// OnLeaveForUpdate is called when an update session has swapped the
+	// binary (the argument is the version now on disk) and the member
+	// must end so its supervisor can start the new build. The callback
+	// owns the departure — an exit with selfupdate.RestartExitCode;
+	// the session returns a leave-for-update error either way.
+	// Nil = the session just ends.
+	OnLeaveForUpdate func(installed string)
 }
 
 // Listener accepts direct links from fellow members.
@@ -1105,7 +1132,7 @@ func (l *Listener) serveSession(peerID identity.DeviceID, st Session) error {
 		return errors.New("mesh: bad hello")
 	}
 	switch h.Kind {
-	case KindPing, KindDial, KindMsg, KindFile, KindFileAgg, KindFileGet, KindRun, KindExec, KindBench:
+	case KindPing, KindDial, KindMsg, KindFile, KindFileAgg, KindFileGet, KindRun, KindExec, KindBench, KindUpdate:
 	default:
 		return fmt.Errorf("mesh: unknown hello kind %q", h.Kind)
 	}
@@ -1163,6 +1190,8 @@ func serveSession(kind string, peerID identity.DeviceID, br *bufio.Reader, st Se
 		return receiveBench(br, st)
 	case KindExec:
 		return receiveExec(peerID, br, st, cfg)
+	case KindUpdate:
+		return receiveUpdate(peerID, br, st, cfg)
 	default:
 		return fmt.Errorf("mesh: unknown hello kind %q", kind)
 	}
