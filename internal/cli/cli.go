@@ -98,6 +98,8 @@ func Run(args []string) error {
 		return runSendTo(args[1:])
 	case "get":
 		return runGet(args[1:])
+	case "update":
+		return runUpdate(args[1:])
 	case "bench":
 		return runBench(args[1:])
 	case "run":
@@ -313,6 +315,21 @@ Usage:
         Exit codes: the program's own; 126 a member started with --no-exec
         (join, serve-discovery); 127 no such program; 2 bad request;
         255 the command could not be run; 130 interrupted.
+
+  cmesh update [--check] [--timeout 10m] <version> <deviceID>
+        Tell a member to update its own binary to the release version
+        given (e.g. v1.0.1). The member fetches the release from its own
+        configured source, verifies it against the release checksums,
+        swaps its binary (the previous build is kept beside it as
+        <binary>.prev) and ends, so its supervisor starts the new build.
+        The member must have been started with --update-ack; a member
+        that has not refuses, naming the flag. A member with no
+        supervisor must be started again by hand after an update.
+        --check stops before the swap: the release is fetched, verified
+        and inspected, then deleted — nothing on the member changes.
+        The member's progress streams here as it happens. Exit codes:
+        0 the update (or the check) is done; 126 the member does not
+        take remote updates; anything else, the member's own failure.
 
   cmesh version
 

@@ -863,6 +863,13 @@ func runJoin(args []string) error {
 	// reach this device — its own listener, and the relayed sessions it
 	// serves through a trunk — so it is passed to both below.
 	noExec := fs.Bool("no-exec", false, "refuse remote commands (cmesh exec and run verbs like @cat/@ls) from other members; messages and files are still accepted")
+	// M5-29: the update consent, deliberately separate from --no-exec
+	// (R-6.9): a member that takes no remote commands may still be told
+	// to update ITSELF. The swap needs the binary directory writable by
+	// this member's own user — a root-owned install needs the operator's
+	// hand, and this flag would answer every request with that refusal.
+	updateAck := fs.Bool("update-ack", false, "accept remote update requests: another member may tell this one to update its own binary to a release version (the member fetches the release from its own source, verifies it, swaps and ends so its supervisor restarts it; needs the binary directory writable by this member's user, and a supervisor to restart it)")
+	updateSource := fs.String("update-source", "", "where this member fetches its own updates from (default: the official release source; override for a fork or a mirror)")
 	// The timeout bounds the APPROVAL WAIT and nothing else. It used to be
 	// wrapped onto the signal context, which is the whole member process's
 	// lifetime — so an approved member was torn down by the deadline and
@@ -1044,7 +1051,7 @@ func runJoin(args []string) error {
 					rejoinCtx, rejoinStop = testCtx, testCancel
 				}
 				defer rejoinStop()
-				return runJoinMultiNetwork(rejoinCtx, root, specs, rejoinPass, announceOpts, *noExec)
+				return runJoinMultiNetwork(rejoinCtx, root, specs, rejoinPass, announceOpts, *noExec, *updateAck, *updateSource)
 			}
 			return ExitError{Code: 2, Err: errors.New(
 				"usage: cmesh join [flags] <invite-string> | cmesh join --cred <credential> (the invite goes last: flag parsing stops at the first positional argument)")}
@@ -1098,7 +1105,7 @@ func runJoin(args []string) error {
 				multiCtx, multiStop = testCtx, testCancel
 			}
 			defer multiStop()
-			return runJoinMultiNetwork(multiCtx, dir, networkSpecs, multiPass, announceOpts, *noExec)
+			return runJoinMultiNetwork(multiCtx, dir, networkSpecs, multiPass, announceOpts, *noExec, *updateAck, *updateSource)
 		}
 	}
 
@@ -1116,6 +1123,13 @@ func runJoin(args []string) error {
 		return ExitError{Code: 1, Err: lerr}
 	}
 	defer unlockJoin()
+
+	// M5-29: what the update bookkeeping says about THIS start. A
+	// rollback order here ends the process (the previous build is back
+	// on disk and the supervisor — or a plain restart — runs it); a
+	// rollback notice is reported once. A pending marker is confirmed
+	// the moment the approval lands (updateConfirmPending below).
+	updateBootCheck(dir)
 
 	// Two ways in. With a credential the device enrolls ITSELF: it mints a
 	// certificate under the credential's delegator key and asks the
@@ -1237,9 +1251,18 @@ func runJoin(args []string) error {
 			},
 			ExecDisabled: *noExec,
 			OnExec:       remoteExecNotice,
+			// M5-29: the update consent and its audit. A swapped member
+			// ends through leaveForUpdateExit — a process exit, not a
+			// graceful leave: the supervisor (or a plain restart) is
+			// what brings the new build up.
+			UpdateAck:        *updateAck,
+			UpdateSource:     *updateSource,
+			UpdateStateDir:   dir,
+			OnUpdate:         remoteUpdateNotice,
+			OnLeaveForUpdate: leaveForUpdateExit,
 		})
 		if err != nil {
-			return ExitError{Code: 1, Err: err}
+			return ExitError{Code: 1, Err: updateFailStartup(dir, err)}
 		}
 		listener = l
 		defer listener.Close()
@@ -1522,11 +1545,12 @@ func runJoin(args []string) error {
 		case <-cl.Updates():
 			if cl.Joined() {
 				if *relayTrunk != "" && !*once && ctx.Err() == nil {
-					trunk.start(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"), *noExec, getShareRoot)
+					trunk.start(runCtx, dev, resolver, identity.DeviceID(*relayTrunkID), *relayTrunk, filepath.Join(dir, "inbox"), *noExec, getShareRoot, *updateAck, *updateSource, dir)
 				}
 				if approvedAt.IsZero() {
 					approvedAt = time.Now()
 					fmt.Fprintf(os.Stderr, "approved: this device is now a member\n")
+					updateConfirmPending(dir)
 					printSnapshot()
 					lastSig = viewSig()
 					// The approval landed: the deadline has done its job and
@@ -1749,6 +1773,12 @@ func runServeDiscovery(args []string) error {
 	// M5-27: what get requests may read from THIS node (the same
 	// containment rule the join side has — default the state dir's share/,
 	// and the mesh layer refuses a missing root).
+	// M5-29: the anchor takes update consent with the same shape and the
+	// same caveat as a member: the binary directory must be writable by
+	// this service's user, and the unit's Restart= is what brings the
+	// new build up.
+	anchorUpdateAck := fs.Bool("update-ack", false, "accept remote update requests: another member may tell this node to update its own binary to a release version (fetches the release from its own source, verifies it, swaps and ends so the unit's Restart= brings it back; needs the binary directory writable by this service's user)")
+	anchorUpdateSource := fs.String("update-source", "", "where this node fetches its own updates from (default: the official release source; override for a fork or a mirror)")
 	anchorShareRoot := fs.String("share-root", "", "directory get requests may read from on this node (default: <state>/share; it must exist — the mesh layer refuses a missing root)")
 	relayListenPort := fs.Int("relay-port", 0, "UDP port for the relay trunk's own listener (0 = share the direct-link port; ALPN separates the two protocols)")
 	// The relay quota (P-7). The defaults are the requirement's numbers
@@ -1822,6 +1852,11 @@ func runServeDiscovery(args []string) error {
 	if err != nil {
 		return ExitError{Code: 2, Err: err}
 	}
+	// M5-29: the same start-of-run bookkeeping a join does — a rollback
+	// order here ends the process so the unit's Restart= starts the
+	// previous build, and a pending update confirms once the listener is
+	// up (updateConfirmPending below).
+	updateBootCheck(dir)
 	devPath := identity.IdentityPath(dir, identity.DeviceFileName)
 	if _, err := os.Stat(devPath); err != nil {
 		return ExitError{Code: 1, Err: fmt.Errorf(
@@ -2201,10 +2236,15 @@ func runServeDiscovery(args []string) error {
 			//
 			// The relay endpoints are nil here: the SAME address serves
 			// both, so the member view's direct endpoints are enough.
-			ExecDisabled: *noExec,
-			OnExec:       remoteExecNotice,
-			RelayTrunk:   relayTrunkInst,
-			RelayJoiners: relayJoiners,
+			ExecDisabled:     *noExec,
+			OnExec:           remoteExecNotice,
+			UpdateAck:        *anchorUpdateAck,
+			UpdateSource:     *anchorUpdateSource,
+			UpdateStateDir:   dir,
+			OnUpdate:         remoteUpdateNotice,
+			OnLeaveForUpdate: leaveForUpdateExit,
+			RelayTrunk:       relayTrunkInst,
+			RelayJoiners:     relayJoiners,
 			// The discovery node is a full member: it receives messages and
 			// files like any other node (a real deployment has the anchor
 			// receiving the reports and artifacts of the network it
@@ -2874,14 +2914,14 @@ type memberTrunk struct {
 	done chan struct{}
 }
 
-func (m *memberTrunk) start(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, noExec bool, shareRoot string) {
+func (m *memberTrunk) start(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, noExec bool, shareRoot string, updateAck bool, updateSource string, updateStateDir string) {
 	if m.done != nil || ctx.Err() != nil {
 		return
 	}
 	m.done = make(chan struct{})
 	go func() {
 		defer close(m.done)
-		joinRelayTrunk(ctx, dev, resolver, trunkID, endpoint, inboxDir, noExec, shareRoot)
+		joinRelayTrunk(ctx, dev, resolver, trunkID, endpoint, inboxDir, noExec, shareRoot, updateAck, updateSource, updateStateDir)
 	}()
 }
 
@@ -2908,7 +2948,7 @@ func (m *memberTrunk) stopAndWait(stop context.CancelFunc) {
 // exists for) could share, but nobody could pull from it. Found by an
 // external tester (580): the same build, same root, same anchor — a
 // --listen'd member served the pull, a pure-outbound one refused it.
-func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, execDisabled bool, shareRoot string) {
+func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveViewResolver, trunkID identity.DeviceID, endpoint, inboxDir string, execDisabled bool, shareRoot string, updateAck bool, updateSource string, updateStateDir string) {
 	joinRelayTrunkLoop(ctx, relayTrunkRetryInitial,
 		func() error {
 			return mesh.JoinRelayTrunk(ctx, mesh.RelayJoinConfig{
@@ -2936,6 +2976,19 @@ func joinRelayTrunk(ctx context.Context, dev *identity.Device, resolver *liveVie
 						ShareRoot:    shareRoot,
 						ExecDisabled: execDisabled,
 						OnExec:       remoteExecNotice,
+						// M5-29: a relayed update session is served by the
+						// same dispatch as a direct one, so the consent, its
+						// audit AND ITS BOOKKEEPING DIRECTORY travel here
+						// too — the exact lesson the ShareRoot fix (580)
+						// taught: a marker written beside the binary while
+						// the start path reads the state dir would never be
+						// matched, and the rollback protection would be
+						// silently gone.
+						UpdateAck:        updateAck,
+						UpdateSource:     updateSource,
+						UpdateStateDir:   updateStateDir,
+						OnUpdate:         remoteUpdateNotice,
+						OnLeaveForUpdate: leaveForUpdateExit,
 						OnFile: func(from identity.DeviceID, savedPath string, h mesh.FileHeader) {
 							fmt.Fprintf(stderrSink(), "📬 from %s: %s → %s (sha256 %s…, %d bytes)\n",
 								from, h.Name, savedPath, h.SHA256[:12], h.Size)

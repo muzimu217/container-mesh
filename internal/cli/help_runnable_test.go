@@ -160,6 +160,7 @@ func TestTheHelpExamplesParse(t *testing.T) {
 		"<PATH>":          "/tmp/cmesh-help-example",
 		"<FILE>":          "/tmp/cmesh-help-example",
 		"<DIR>":           "/tmp",
+		"<version>":       "v1.0.1",
 		"…":               "hello",
 	}
 

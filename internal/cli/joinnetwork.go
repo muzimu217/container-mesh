@@ -272,10 +272,14 @@ func attachTrunks(specs []joinNetworkSpec, trunkValues []string) ([]joinNetworkS
 // operator believes the machine is in networks it never reached). Networks
 // that ARE members leave gracefully when the process lifetime ends or when
 // a sibling's failure cancels the shared context.
-func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool) error {
+func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool, updateAck bool, updateSource string) error {
 	if len(specs) == 0 {
 		return errors.New("no networks to join")
 	}
+	// M5-29: the same start-of-run bookkeeping the single-network join
+	// does — one process, one update marker, and it lives at the state
+	// root no matter how many networks this process serves.
+	updateBootCheck(root)
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
 	// The renewal-off warning a bare re-entry prints (D-1) is held behind
@@ -312,7 +316,7 @@ func runJoinMultiNetwork(ctx context.Context, root string, specs []joinNetworkSp
 	results := make(chan error, len(specs))
 	for _, spec := range specs {
 		go func(spec joinNetworkSpec) {
-			results <- runJoinNetworkGroup(runCtx, root, spec, pass, opts, noExec, notifyVerdict, allVerdicts)
+			results <- runJoinNetworkGroup(runCtx, root, spec, pass, opts, noExec, updateAck, updateSource, notifyVerdict, allVerdicts)
 		}(spec)
 	}
 	var firstErr error
@@ -375,7 +379,7 @@ func joinedByCredentialRecord(network, savedEntry string) bool {
 // announce loop's first verdict through the callback, and a re-entry with
 // no credential holds its renewal-off warning behind ALL networks' first
 // verdicts so it can never overtake a sibling's not-member hint.
-func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool, notifyAnnounceVerdict func(), allAnnounceVerdicts <-chan struct{}) error {
+func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec, pass string, opts joinAnnounceOpts, noExec bool, updateAck bool, updateSource string, notifyAnnounceVerdict func(), allAnnounceVerdicts <-chan struct{}) error {
 	label := spec.Name
 	if label == "" {
 		label = defaultNetworkName
@@ -604,10 +608,11 @@ func runJoinNetworkGroup(ctx context.Context, root string, spec joinNetworkSpec,
 			if cl.Joined() {
 				if spec.TrunkEndpoint != "" && trunk.done == nil && ctx.Err() == nil {
 					fmt.Fprintf(os.Stderr, "[%s]   trunk    %s (device %s)\n", label, spec.TrunkEndpoint, spec.TrunkID)
-					trunk.start(runCtx, dev, resolver, identity.DeviceID(spec.TrunkID), spec.TrunkEndpoint, filepath.Join(dir, "inbox"), noExec, getShareRoot)
+					trunk.start(runCtx, dev, resolver, identity.DeviceID(spec.TrunkID), spec.TrunkEndpoint, filepath.Join(dir, "inbox"), noExec, getShareRoot, updateAck, updateSource, root)
 				}
 				if approvedAt.IsZero() {
 					approvedAt = time.Now()
+					updateConfirmPending(root)
 					fmt.Fprintf(os.Stderr, "%sin the network: this device is a member\n", networkViewPrefix(label))
 					printNetworkSnapshot(cl, dev, label)
 					lastSig = networkViewSig(cl)
